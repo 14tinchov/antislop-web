@@ -15,6 +15,7 @@ are missing.
 ```sh
 npm ci
 npx --no-install playwright install chromium
+npm run doctor
 npm run example -- runs/first
 ```
 
@@ -25,6 +26,18 @@ for each run. Open `runs/first/prompt.md` for the generated instructions or
 72 px on desktop and tablet and 32 px on mobile. The example's text should not
 appear in the prompt. Keep the run directory private. It also contains screenshots,
 `style.json`, and the raw capture in `evidence.json.gz`.
+
+## Check an installation
+
+Run `npm run doctor` in the checkout. From a project that installed the
+tarball, run `node node_modules/antislop-web/src/doctor.mjs`. The check loads
+the pinned dependencies and launches the full Chromium browser locally.
+It exits with code 0 when basic capture is available or 1 when a required
+check fails. Follow the reported repair and run the check again.
+
+The check does not install software or contact a model provider. Optional
+vision support depends on your host and model. You can run the local example
+without either.
 
 ## Extract and compare
 

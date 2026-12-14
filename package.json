@@ -17,6 +17,7 @@
     "src/cli.mjs",
     "src/detail-architecture.mjs",
     "src/differential-motion.mjs",
+    "src/doctor.mjs",
     "src/editorial-state.mjs",
     "src/entry-availability.mjs",
     "src/hero-motion.mjs",
@@ -56,6 +57,7 @@
     "examples/synthetic.html"
   ],
   "scripts": {
+    "doctor": "node src/doctor.mjs",
     "style": "node src/cli.mjs",
     "test": "node --test",
     "example": "node examples/extract.mjs"
