@@ -56,6 +56,17 @@ test('touch samples distinguish a pinned layer, fixed decoration and a horizonta
   assert.deepEqual(reveal.opacity, [0,.5]);
 });
 
+test('crossing a sticky threshold is not vertical parallax', () => {
+  const trace = capture();
+  for (const {rows,y} of trace.frames) {
+    rows[0].position = 'sticky';
+    rows[0].box[1] = Math.max(0,100-y);
+  }
+  const summary = summarizeOrderedScroll(trace);
+  assert.deepEqual(summary.architecture.scrollJourney.tracks, []);
+  for (const prompt of prompts(summary)) assert.doesNotMatch(prompt, /Use only observed scrollJourney/);
+});
+
 test('repeated text nodes do not crowd media out of the bounded journey', () => {
   const trace = capture(.75);
   for (const {rows} of trace.frames) {

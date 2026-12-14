@@ -33,7 +33,7 @@ function effects(back, forward) {
   if (!resized && forward.position !== 'fixed' && back.position !== 'fixed' && reverses(back.residual, forward.residual, 2)) {
     if (Math.abs(forward.screenDy) <= 2 && Math.abs(back.screenDy) <= 2) {
       if (forward.position === 'sticky' || forward.properties.some(p => p === 'transform' || p === 'translate')) kinds.push('pin');
-    } else if (reverses(back.screenDy, forward.screenDy, 2)) {
+    } else if (forward.position !== 'sticky' && back.position !== 'sticky' && reverses(back.screenDy, forward.screenDy, 2)) {
       kinds.push('vertical-parallax');
     }
   }
