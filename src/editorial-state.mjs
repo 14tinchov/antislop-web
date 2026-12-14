@@ -1,3 +1,5 @@
+import { PNG } from 'pngjs';
+
 const rejection = /^(decline|reject all|reject optional|reject non-essential|only necessary|rechazar todo|rechazar)$/i;
 const consentText = /cookies?|consentimiento|cookie consent/i;
 const openMenu = /^(open menu|menu|open navigation|menú|abrir menú|打开目录)$/i;
@@ -54,7 +56,7 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,remember,prior}) => {
+  return page.evaluate(({open,close,trigger,settled}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
@@ -75,9 +77,6 @@ async function navigationState(page, options = {}) {
         [.25,.75].every(x => [.25,.75].every(y =>
           e.contains(document.elementFromPoint(innerWidth*x,innerHeight*y))));
     });
-    if (remember) {
-      for (const {element,label} of nonTriggers) remember.set(element, label);
-    }
     function probe(element) {
       const b = element.getBoundingClientRect();
       const x = Math.max(0,Math.floor(b.left)), y = Math.max(0,Math.floor(b.top));
@@ -88,8 +87,8 @@ async function navigationState(page, options = {}) {
       return {selector:':root>'+path.join('>'),clip:{x,y,
         width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y}};
     }
-    const probes = prior && nonTriggers.filter(({element,label}) =>
-      prior.get(element) !== label && (!panel || panel.contains(element))).slice(0,3).map(({element}) => probe(element));
+    const probes = settled && nonTriggers.filter(({element}) => !panel || panel.contains(element))
+      .slice(0,3).map(({element}) => probe(element));
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
       ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null}),
@@ -97,16 +96,30 @@ async function navigationState(page, options = {}) {
   }, {open:openMenu.source,close:closeMenu.source,...options});
 }
 
-async function hasPaint(page, probes) {
-  const { PNG } = await import('pngjs');
+function changedInk(normal, hidden, clip, baseline) {
+  if (normal.width !== hidden.width || normal.height !== hidden.height) return false;
+  if (!baseline) return !normal.data.equals(hidden.data);
+  if (clip.x + normal.width > baseline.width || clip.y + normal.height > baseline.height) return false;
+  for (let y = 0; y < normal.height; y++) {
+    for (let x = 0; x < normal.width; x++) {
+      const i = 4 * (y * normal.width + x);
+      const j = 4 * ((clip.y + y) * baseline.width + clip.x + x);
+      const pixel = normal.data.readUInt32LE(i);
+      if (pixel !== hidden.data.readUInt32LE(i) && pixel !== baseline.data.readUInt32LE(j)) return true;
+    }
+  }
+  return false;
+}
+
+async function hasPaint(page, probes, baseline) {
   for (const {selector,clip} of probes) {
     const shot = async (hide = false) => PNG.sync.read(await page.screenshot({
       clip,scale:'css',timeout:800,
       style:`${selector}{outline:none!important;transition:none!important;${hide ? 'opacity:0!important' : ''}}`,
-    })).data;
+    }));
     const normal = await shot();
     const hidden = await shot(true);
-    if (!normal.equals(hidden) && normal.equals(await shot())) return true;
+    if (changedInk(normal, hidden, clip, baseline) && normal.data.equals((await shot()).data)) return true;
   }
   return false;
 }
@@ -129,15 +142,15 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   };
   const url = page.url();
   await context.route('**/*', guard);
-  let before, prior;
+  let before;
   try {
     const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    prior = await page.evaluateHandle(() => new WeakMap());
-    before = await navigationState(page, {remember:prior});
+    before = await navigationState(page);
     if (!comparable(initial,before)) return {status:'inconclusive'};
+    const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
     let opened = 'click';
     if (touch) {
       await open.tap({timeout:650});
@@ -153,7 +166,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     let probes;
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
-      const {probes:choices,...sample} = await navigationState(page, phase === 'settled' ? {prior} : {});
+      const {probes:choices,...sample} = await navigationState(page, {settled:phase === 'settled'});
       probes = choices;
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
@@ -165,7 +178,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
         await closing.count() !== 1 || await closing.evaluate(e => e.closest('form') !== null || e.disabled)) {
       return {status:'inconclusive',before,samples};
     }
-    const revealed = probes.length > 0 && await hasPaint(page, probes).catch(() => false);
+    const revealed = await hasPaint(page, probes, baseline).catch(() => false);
     let closed = 'click';
     if (opened === 'keyboard') {
       await page.keyboard.press('Escape');
@@ -193,7 +206,6 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   } catch {
     return {status:'inconclusive',before};
   } finally {
-    await prior?.dispose();
     await context.unroute('**/*',guard);
   }
 }
