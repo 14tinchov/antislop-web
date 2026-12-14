@@ -38,36 +38,60 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
     const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
-    await t.test('a recolored or remounted utility link cannot reveal an invisible duplicate', async () => {
-      await page.setContent(`${meta}<header>
-        <a href="#home">Home</a><a href="#news">News</a>
-        <button aria-expanded="false" onclick="
-          this.ariaExpanded=String(this.ariaExpanded!=='true');
-          const active=this.ariaExpanded==='true';
-          this.parentElement.firstElementChild.style.color=active?'red':'';
-          this.previousElementSibling.outerHTML=this.previousElementSibling.outerHTML;
-          this.previousElementSibling.style.position='relative';
-          this.previousElementSibling.style.top=active?'24px':'0';
-          const drawer=document.querySelector('nav');
-          if(active) document.body.prepend(drawer); else document.body.append(drawer);
-          drawer.hidden=!active">Menu</button>
-      </header><nav hidden style="position:fixed;top:80px;opacity:0"><a href="#home">Home</a></nav>`);
-      const navigation = await observeNamedNavigation(page, async () => null, touch);
-      assert.equal(navigationFact(navigation), undefined);
+    await t.test('a live drawer keeps its own Home link when the utility nav remounts', async () => {
+      await page.setContent(`<!doctype html>${meta}<header><nav><a href="#home">Home</a></nav></header>
+        <button onclick="document.querySelector('header').replaceWith(document.querySelector('header').cloneNode(true));
+          document.querySelector('body > nav').hidden=false">Menu</button>
+        <nav hidden style="position:fixed;inset:0;padding:80px 32px;background:red">
+          <a href="#home" style="display:block;color:white;font:24px sans-serif">Home</a>
+          <button onclick="this.parentElement.hidden=true">Close menu</button></nav>`);
+      let settled;
+      const navigation = await observeNamedNavigation(page, async phase => {
+        if (phase === 'navigation-settled') settled = await pixel(page, 200);
+        return null;
+      }, touch);
+      assert.deepEqual(settled, red);
+      assert.deepEqual(await pixel(page, 200), white);
+      assert.equal(navigationFact(navigation)?.fullViewportPanel, true, JSON.stringify(navigation));
       for (const prompt of prompts(profile, viewport, { navigation })) {
-        assert.doesNotMatch(prompt, /Se observó navegación discreta reversible/);
+        assert.match(prompt, /Se observó navegación discreta reversible/);
       }
     });
+    for (const remount of ['link', 'header']) {
+      await t.test(`replacing the utility ${remount} cannot reveal an invisible duplicate`, async () => {
+        await page.setContent(`${meta}<header>
+          <a href="#home">Home</a><a href="#news">News</a>
+          <button aria-expanded="false" onclick="
+            this.ariaExpanded=String(this.ariaExpanded!=='true');
+            const active=this.ariaExpanded==='true';
+            this.parentElement.firstElementChild.style.color=active?'red':'';
+            this.previousElementSibling.outerHTML=this.previousElementSibling.outerHTML;
+            this.previousElementSibling.style.position='relative';
+            this.previousElementSibling.style.top=active?'24px':'0';
+            const drawer=document.querySelector('nav');
+            if(active) document.body.prepend(drawer); else document.body.append(drawer);
+            drawer.hidden=!active;
+            if (${remount === 'header'}) this.parentElement.replaceWith(this.parentElement.cloneNode(true))">Menu</button>
+        </header><nav hidden style="position:fixed;top:80px;opacity:0"><a href="#home">Home</a></nav>`);
+        const navigation = await observeNamedNavigation(page, async () => null, touch);
+        assert.equal(navigation.controls?.open, touch ? 'tap' : 'keyboard');
+        assert.equal(navigation.controls?.close, touch ? 'tap' : 'click');
+        assert.equal(navigationFact(navigation), undefined);
+        for (const prompt of prompts(profile, viewport, { navigation })) {
+          assert.doesNotMatch(prompt, /Se observó navegación discreta reversible/);
+        }
+      });
+    }
     for (const [tag, visible] of [['nav', true], ['nav', false], ['div', true], ['div', false]]) {
       await t.test(`utility links do not determine ${visible ? 'visible' : 'transparent'} ${tag} drawer state`, async () => {
         await page.setContent(`${meta}<style>
-          header{display:flex;gap:12px}
-          header:has([aria-expanded=true]) a{transform:translateX(${visible ? 0 : 20}px)}
+          #utility{display:flex;gap:12px}
+          #utility:has([aria-expanded=true]) a{transform:translateX(${visible ? 0 : 20}px)}
           #drawer{position:fixed;top:80px;bottom:0;left:0;width:300px;background:red;opacity:${Number(visible)}}
-        </style><header role="navigation" aria-label="Utility">
+        </style><${tag} id="utility" role="navigation" aria-label="Utility">
           <a href="#a">Home</a><a href="#b">Contact</a><a href="#c">News</a>
           <button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true');document.getElementById('drawer').hidden=this.ariaExpanded==='false'">Menu</button>
-        </header><${tag} id="drawer" hidden><a href="#item">About</a></${tag}>`);
+        </${tag}><${tag} id="drawer" hidden><a href="#item">Home</a></${tag}>`);
         let settled;
         const navigation = await observeNamedNavigation(page, async phase => {
           if (phase === 'navigation-settled') settled = await pixel(page, 200);

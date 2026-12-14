@@ -58,7 +58,8 @@ export function consentFact(value) {
 async function navigationState(page, options = {}) {
   return page.evaluate(({open,close,trigger,collect,controlled,parents}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
-    const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
+    const candidates = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')];
+    const controls = candidates.filter(e => {
       const b = e.getBoundingClientRect();
       const left = Math.max(0,b.left), top = Math.max(0,b.top);
       const right = Math.min(innerWidth,b.right), bottom = Math.min(innerHeight,b.bottom);
@@ -71,7 +72,8 @@ async function navigationState(page, options = {}) {
       return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
     });
     const targets = (controlled ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
-    const regions = [...document.querySelectorAll('nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]')];
+    const regionSelector = 'nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]';
+    const regions = [...document.querySelectorAll(regionSelector)];
     const panel = (targets.length ? targets : regions).find(e => {
       const b = e.getBoundingClientRect();
       return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
@@ -91,12 +93,31 @@ async function navigationState(page, options = {}) {
       }
       return {selector:':root>'+path.join('>'),clip:bounds(element)};
     }
+    function regionScope(parent) {
+      const region = parent.closest(`${regionSelector},header,[role="banner"]`) ?? parent;
+      return JSON.stringify([region.localName,region.id,region.role,region.ariaLabel]);
+    }
+    if (collect === 'before') {
+      for (const element of candidates) {
+        const parent = element.parentElement;
+        if (parent && !parents.has(parent)) parents.set(parent, {id:parents.size,scope:regionScope(parent)});
+      }
+    }
+    const detached = new Map();
+    if (collect === 'settled') {
+      for (const [parent,{id,scope}] of parents) {
+        if (parent.isConnected) continue;
+        if (!detached.has(scope)) detached.set(scope, []);
+        detached.get(scope).push(id);
+      }
+    }
     const probes = collect && nonTriggers.flatMap(({element,label}) => {
       if (collect === 'settled' && panel && !panel.contains(element)) return [];
       if (collect === 'settled' && targets.length && !targets.some(region => region.contains(element))) return [];
       const parent = element.parentElement;
-      if (!parents.has(parent)) parents.set(parent, parents.size);
-      return [{...probe(element), key:JSON.stringify([parents.get(parent),label])}];
+      const prior = parents.get(parent);
+      const ids = prior ? [prior.id] : detached.get(regionScope(parent)) ?? [];
+      return [{...probe(element), keys:ids.map(id => JSON.stringify([id,label]))}];
     });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
@@ -113,7 +134,7 @@ async function paintedBefore(page, choices, baseline) {
     scale:'css', timeout:1000, style:`${selectors}{transition:none!important;opacity:0!important}`,
   }));
   if (hidden.width !== baseline.width || hidden.height !== baseline.height) throw new Error('Viewport changed');
-  for (const {key,clip:{x,y,width,height}} of choices) {
+  for (const {keys:[key],clip:{x,y,width,height}} of choices) {
     for (let row = y; row < y + height; row++) {
       const start = 4 * (row * baseline.width + x);
       const end = start + 4 * width;
@@ -202,7 +223,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
       const {probes:choices,...sample} = await navigationState(page, {controlled, parents, collect:phase === 'settled' && phase});
-      if (choices) probes = choices.filter(choice => !priorPaint.has(choice.key)).slice(0,3);
+      if (choices) probes = choices.filter(({keys}) => !keys.some(key => priorPaint.has(key))).slice(0,3);
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
     const settled = samples.at(-1);
