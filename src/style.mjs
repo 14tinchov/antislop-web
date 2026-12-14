@@ -9,6 +9,7 @@ import { journeyGuidance } from './scroll-journey.mjs';
 
 const profileNames = ['desktop', 'tablet', 'mobile'];
 const roles = ['display', 'heading', 'body', 'control'];
+const paletteLimit = 8;
 const visibleColor = value => value && value !== 'transparent' && !/^rgba\(.*,\s*0(?:\.0+)?\)$/.test(value);
 
 function top(values, limit) {
@@ -19,7 +20,7 @@ function top(values, limit) {
 }
 
 function palette(values) {
-  return top(values.filter(visibleColor), 8);
+  return top(values.filter(visibleColor), paletteLimit);
 }
 
 function librarySignals(assets) {
@@ -49,15 +50,25 @@ function profile(run, name) {
   const { samples } = run;
   const typography = Object.fromEntries(roles.flatMap(role => {
     const nodes = samples.filter(s => s.kind === role && s.text);
-    const recipes = nodes.map(({ type, paint }) => JSON.stringify({
-      family: type.fontFamily.split(',')[0].replace(/^["']|["']$/g, ''),
-      size: type.fontSize, lineHeight: type.lineHeight, weight: type.fontWeight,
-      tracking: type.letterSpacing, transform: type.textTransform, fontStyle: type.fontStyle,
-      color: type.color,
-      ...(visibleColor(paint?.backgroundColor) && { backgroundColor: paint.backgroundColor }),
-    }));
-    if (!recipes.length) return [];
-    const styles = top(recipes, 5).map(({ value, count }) => ({ ...JSON.parse(value), count }));
+    if (!nodes.length) return [];
+    const paintsByType = new Map();
+    for (const { type, paint } of nodes) {
+      const recipe = JSON.stringify({
+        family: type.fontFamily.split(',')[0].replace(/^["']|["']$/g, ''),
+        size: type.fontSize, lineHeight: type.lineHeight, weight: type.fontWeight,
+        tracking: type.letterSpacing, transform: type.textTransform, fontStyle: type.fontStyle,
+      });
+      if (!paintsByType.has(recipe)) paintsByType.set(recipe, []);
+      paintsByType.get(recipe).push(JSON.stringify({
+        color: type.color,
+        ...(visibleColor(paint?.backgroundColor) && { backgroundColor: paint.backgroundColor }),
+      }));
+    }
+    const styles = [...paintsByType].sort((a, b) => b[1].length - a[1].length).slice(0, 5)
+      .map(([recipe, paints]) => ({
+        ...JSON.parse(recipe), count: paints.length,
+        paints: top(paints, paletteLimit).map(({ value }) => JSON.parse(value)),
+      }));
     return [[role, { medianPx: median(nodes.map(s => parseFloat(s.type.fontSize))), styles }]];
   }));
   const structural = samples.filter(s => s.kind === 'surface' || s.kind === 'media');
@@ -111,9 +122,10 @@ export function portableBrief(measured) {
   const data = Object.fromEntries(Object.entries(measured.profiles).map(([name, run]) => {
     if (run.status !== 'observed') return [name, { status: 'unavailable' }];
     const typography = Object.fromEntries(Object.entries(run.typography).map(([role, { styles }]) =>
-      [role, styles.map(({ count, family, ...style }) => ({
-        family: /^[\p{L}\p{M}\p{N} _-]{1,80}$/u.test(family) ? family : 'unspecified', ...style,
-      }))]));
+      [role, styles.flatMap(({ count, family, paints, ...style }) => {
+        const safeFamily = /^[\p{L}\p{M}\p{N} _-]{1,80}$/u.test(family) ? family : 'unspecified';
+        return paints.map(paint => ({ family: safeFamily, ...style, ...paint }));
+      })]));
     return [name, {
       typography, openingTypography: run.openingTypography, viewport: run.viewport,
       ...(run.editorialState && { editorialState: run.editorialState }),

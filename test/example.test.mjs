@@ -95,6 +95,25 @@ test('the local example preserves responsive heading sizes without exporting sou
     }
   }
 
+  await t.test('frequent body paints do not crowd out a rarer size in either prompt', () => {
+    const desktop = structuredClone(evidence.runs.desktop);
+    const body = desktop.samples.find(sample => sample.kind === 'body' && sample.text);
+    const colors = [10, 20, 30, 40, 50].map(red => `rgb(${red}, 0, 0)`);
+    const common = colors.map(color => ({ ...body, type: { ...body.type, fontSize: '16px', color } }));
+    desktop.samples = [...common, ...common, { ...body, type: { ...body.type, fontSize: '24px' } }];
+    const measured = fingerprint({ runs: { desktop } });
+    const variants = portableBrief(measured);
+    for (const text of [promptFor(variants), specialistPrompt(variants, { facts, roles: {} })]) {
+      const data = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
+      const rows = (data.profiles ?? data.measurements).desktop.typography.body;
+      assert.deepEqual(rows.map(({ size, color }) => [size, color]), [
+        ...colors.map(color => ['16px', color]), ['24px', body.type.color],
+      ]);
+    }
+    const { styles } = measured.profiles.desktop.typography.body;
+    assert.deepEqual(styles.map(({ size, count }) => [size, count]), [['16px', 10], ['24px', 1]]);
+  });
+
   await t.test('missing opening evidence does not imply a rendered family', () => {
     const desktop = structuredClone(evidence.runs.desktop);
     delete desktop.typography;
