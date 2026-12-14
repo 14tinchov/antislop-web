@@ -37,14 +37,15 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const viewport = [width, 844];
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch });
     const red = [255, 0, 0], white = [255, 255, 255];
-    for (const state of ['visible', 'transparent', 'occluded', 'pointer-transparent cover']) {
+    for (const state of ['visible', 'transparent', 'unpainted', 'occluded', 'pointer-transparent cover']) {
       await t.test(`${state} navigation`, async () => {
         const visible = state === 'visible';
         await page.setContent(`<button onclick="document.querySelector('nav').hidden=false">Menu</button>
           <nav hidden style="position:fixed;inset:0;background:red;opacity:${state === 'transparent' ? 0 : 1}">
             <a href="#section">Section</a><button onclick="this.parentElement.hidden=true">Close menu</button>
           </nav>
-          <style>nav:not([hidden]) ~ div {position:fixed;inset:0;background:white;
+          <style>${state === 'unpainted' ? 'nav,nav *{color:transparent;background:transparent!important;border-color:transparent}' : ''}
+          nav:not([hidden]) ~ div {position:fixed;inset:0;background:white;
             pointer-events:${state === 'occluded' ? 'auto' : 'none'}}</style>
           ${state.includes('cover') || state === 'occluded' ? '<div></div>' : ''}`);
         let settled;
@@ -65,19 +66,22 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
         }
       });
     }
-    for (const moving of [false, true]) {
-      await t.test(moving ? 'moving pointer-transparent layer' : 'stationary layer', async () => {
+    for (const state of ['stationary', 'moving', 'returning']) {
+      await t.test(`${state} pointer-transparent layer`, async () => {
+        const moving = state !== 'stationary';
         await page.setContent(`<style>html,body{margin:0;overflow:hidden}main{height:100vh}
           aside{position:fixed;inset:0;pointer-events:none;background:red}</style>
           <main>Stage</main><aside></aside>
           <script>addEventListener('${touch ? 'touchmove' : 'wheel'}', () => {
-            document.querySelector('aside').style.transform = 'translateY(${moving ? -300 : 0}px)';
+            const layer = document.querySelector('aside');
+            layer.style.transform = 'translateY(${moving ? -300 : 0}px)';
+            if (${state === 'returning'}) setTimeout(() => layer.style.transform = 'none', 400);
           })</script>`);
         assert.deepEqual(await pixel(page, 700), red);
         const probe = await (touch ? touchProbe : wheelProbe)(page, viewport, async () => null);
         assert.equal(probe.event.trusted, true);
         assert.ok(probe.samples.every(s => s.scrollY === 0));
-        assert.deepEqual(await pixel(page, 700), moving ? white : red);
+        assert.deepEqual(await pixel(page, 700), state === 'moving' ? white : red);
         const observations = { [touch ? 'touch' : 'wheel']: probe };
         const claims = prompts(profile, viewport, observations).map(prompt => [
           prompt.includes('Documento de una sola pantalla'), /"singleScreen":\s*true/.test(prompt),
