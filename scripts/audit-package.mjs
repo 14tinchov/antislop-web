@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { isBuiltin } from 'node:module';
-import { join, posix, resolve } from 'node:path';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { createRequire, isBuiltin } from 'node:module';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { ImportType, init, parse } from 'es-module-lexer';
@@ -22,7 +22,7 @@ function report(file, rule) {
   findings.add(`${file}: ${rule}`);
 }
 
-function checkLicenses(dependencies) {
+function checkLicenses(root, dependencies) {
   const { packages } = JSON.parse(readFileSync(join(checkout, 'package-lock.json')));
   const runtime = Object.entries(packages).filter(([name, entry]) => name && !entry.dev);
   const licenses = Object.fromEntries(runtime.map(([name, entry]) => [`${name}@${entry.version}`, entry.license]));
@@ -30,6 +30,32 @@ function checkLicenses(dependencies) {
       !isDeepStrictEqual(packages[''].dependencies, dependencies) ||
       Object.entries(dependencies).some(([name, version]) => packages[`node_modules/${name}`]?.version !== version)) {
     report('package-lock.json', 'runtime-license');
+    return;
+  }
+  const project = dirname(dirname(root));
+  for (const [owner, metadata] of [['', packages['']], ...runtime]) {
+    const parent = owner ? join(project, owner) : root;
+    const require = createRequire(join(parent, 'package.json'));
+    for (const name of Object.keys({ ...metadata.dependencies, ...metadata.optionalDependencies })) {
+      const path = `node_modules/${name}`;
+      const record = packages[path];
+      if (!record || record.dev || !validRuntime(require, join(project, path), name, record)) {
+        report(`${path}/package.json`, 'runtime-license');
+      }
+    }
+  }
+}
+
+function validRuntime(require, directory, name, record) {
+  try {
+    const file = join(directory, 'package.json');
+    const stat = lstatSync(directory, { throwIfNoEntry: false });
+    if (!stat) return record.optional === true;
+    if (!stat.isDirectory() || !lstatSync(file).isFile() || require.resolve(`${name}/package.json`) !== file) return false;
+    const entry = JSON.parse(readFileSync(file));
+    return entry.name === name && entry.version === record.version && entry.license === record.license;
+  } catch {
+    return false;
   }
 }
 
@@ -58,6 +84,7 @@ function inventory(root, expected) {
 
 function localTarget(file, target, installed) {
   try {
+    if (/%(?:2f|5c)/i.test(target)) return false;
     const path = decodeURIComponent(target.split(/[?#]/, 1)[0]);
     return !/^(?:\/|\w+:)|\\/.test(path) && installed.has(posix.join(posix.dirname(file), path));
   } catch {
@@ -83,7 +110,7 @@ const credentials = [
   /-----BEGIN (?:[\w ]+ )?PRIVATE KEY-----/,
   /\b(?:gh[pousr]_|github_pat_|npm_|sk-|xox[baprs]-|AKIA|ASIA)[\w-]{12,}/,
   /\bBearer\s+[\w.-]+|:\/\/[^/\s@]+@/i,
-  /(?:api[_-]?key|password|secret|token|authorization)["']?\s*[:=]\s*["']?[^\s"']+/i,
+  /(?:api[_-]?key|access[_-]?key|password|secret|token|authorization)["']?\s*[:=]\s*["']?[^\s"']+/i,
   /\bBasic\s+[A-Za-z0-9+/]{12,}={0,2}/i,
 ];
 const machinePath = /file:\/\/|\/(?:Users|home|root|tmp|private|var|Volumes|mnt|opt|etc)\/|\b[a-z]:[\\/]|~\//i;
@@ -98,6 +125,7 @@ function inspect(file, bytes, installed, dependencies) {
   if (file.endsWith('.mjs')) checkImports(file, text, installed, dependencies);
   if (file.endsWith('.md')) {
     marked.walkTokens(marked.lexer(text), ({ type, href }) => {
+      if (type === 'html') report(file, 'invalid-link');
       if (type !== 'link' && type !== 'image') return;
       if (!/^(?:https?:\/\/|mailto:|#)/i.test(href) && !localTarget(file, href, installed)) {
         report(file, 'invalid-link');
@@ -108,7 +136,6 @@ function inspect(file, bytes, installed, dependencies) {
 
 function audit(root) {
   const manifest = JSON.parse(readFileSync(join(checkout, 'package.json')));
-  checkLicenses(manifest.dependencies);
   const expected = new Set(['package.json', 'README.md']);
   for (const file of manifest.files) {
     if (file === fixture || file === 'examples/extract.mjs' ||
@@ -122,6 +149,7 @@ function audit(root) {
     if (!expected.has(entry)) report(entry, 'missing-file');
   }
   const installed = inventory(root, expected);
+  if (installed.has('package.json')) checkLicenses(realpathSync(root), manifest.dependencies);
   for (const file of expected) {
     const sourcePath = join(checkout, file);
     if (!lstatSync(sourcePath).isFile()) {

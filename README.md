@@ -80,9 +80,12 @@ node scripts/audit-package.mjs "$package"
 node scripts/audit-controls.mjs "$package"
 ```
 
-The audit compares the installed files with the checkout. It reports relative
-entries and exits with code 1 on failure. The controls repeat the check on
-separate copies with synthetic defects. CI runs them before the example.
+The audit compares the installed files with the checkout and checks resolved
+runtime versions and licenses against the reviewed lockfile. Use the flat
+npm installation above. Write local links in Markdown. The audit rejects raw
+HTML in Markdown and checks local targets without fetching external URLs.
+It reports relative entries and exits with code 1 on failure. CI runs the
+controls on separate copies with synthetic defects before the example.
 
 `examples/synthetic.html` is the project's own test fixture. Review its origin
 and contents before updating its digest. The package is private. Passing the
