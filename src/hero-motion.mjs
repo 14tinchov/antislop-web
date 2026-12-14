@@ -18,6 +18,7 @@ export async function installHeroMotion(page) {
       if (!kind) return { kind: 'reference', values: [] };
       return {
         kind,
+        ...(kind === 'inset' && { simpleInset: /^inset\(-?[\d.]+(?:px|%)(?:\s+-?[\d.]+(?:px|%)){0,3}\)$/.test(value) }),
         values: [...value.matchAll(/(-?(?:\d*\.)?\d+)(%|px|deg)?/g)]
           .slice(0, 64).map(match => [round(Number(match[1])), match[2] ?? ''])
       };
@@ -74,7 +75,8 @@ export async function installHeroMotion(page) {
           transform: matrixOf(style.transform)
         });
       }
-      return { ms: round(performance.now()), y: round(scrollY), targets: measured };
+      return { ms: round(performance.now()), x: round(scrollX), y: round(scrollY),
+        viewport: [innerWidth, innerHeight], targets: measured };
     }
 
     const firstFrame = performance.now();
