@@ -7,6 +7,7 @@ import { installHeroMotion, readHeroMotion } from './hero-motion.mjs';
 export async function captureHeroVisual(context, target, out, profile) {
   const page = await context.newPage();
   const frames = [], paints = [];
+  let opening;
   try {
     await installHeroMotion(page);
     const response = await page.goto(target.href, { waitUntil: 'commit', timeout: 15000 });
@@ -26,7 +27,7 @@ export async function captureHeroVisual(context, target, out, profile) {
     }
     await observeConsent(page).catch(() => {});
     const height = await page.evaluate(() => innerHeight);
-    const opening = await readHeroMotion(page);
+    opening = await readHeroMotion(page);
     const scroll = [];
     for (const fraction of [0, .07, .14, .25, .4, .65, 1, .25, 0]) {
       const y = Math.round(height * fraction);
@@ -42,7 +43,8 @@ export async function captureHeroVisual(context, target, out, profile) {
     }
     return { status: 'sampled', frames, openingPaint:classifyOpeningPaint(paints), dom: { opening, scroll } };
   } catch {
-    return { status: 'partial', frames, openingPaint:classifyOpeningPaint(paints) };
+    opening ??= await readHeroMotion(page).catch(() => []);
+    return { status: 'partial', frames, openingPaint:classifyOpeningPaint(paints), dom: { opening } };
   } finally {
     await page.close();
   }

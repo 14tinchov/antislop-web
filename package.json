@@ -36,6 +36,7 @@
     "src/navigation-observation.mjs",
     "src/opening-map.mjs",
     "src/opening-paint.mjs",
+    "src/opening-sequence.mjs",
     "src/optical-compositing.mjs",
     "src/ordered-scroll-analysis.mjs",
     "src/ordered-scroll.mjs",
