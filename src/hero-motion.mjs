@@ -18,6 +18,7 @@ export async function installHeroMotion(page) {
       if (!kind) return { kind: 'reference', values: [] };
       return {
         kind,
+        ...(kind === 'inset' && { simpleInset: /^inset\(-?[\d.]+(?:px|%)(?:\s+-?[\d.]+(?:px|%)){0,3}\)$/.test(value) }),
         values: [...value.matchAll(/(-?(?:\d*\.)?\d+)(%|px|deg)?/g)]
           .slice(0, 64).map(match => [round(Number(match[1])), match[2] ?? ''])
       };

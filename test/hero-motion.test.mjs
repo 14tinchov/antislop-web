@@ -92,6 +92,30 @@ test('the portable opening follows painted stagger and keeps incomplete timing u
     });
   }, opening.map(frame => frame.ms));
   assert.deepEqual(briefFor(reversed).profiles.desktop.openingSequence.tracks.map(track => track.role), ['visual', 'text']);
+
+  const controls = await page.evaluate(() => {
+    const element = document.querySelector('div');
+    element.style.animation = 'none';
+    return ['rounded', 'circle', 'late', 'paused'].map(kind =>
+      [0, 0, 0.5, 0.5, 1, 1].map((value, index) => {
+        element.style.clipPath = {
+          rounded: `inset(0px round ${10 + 20 * value}px)`,
+          circle: `circle(${100 * value}%)`,
+          late: value ? `inset(${20 * value}px)` : 'none',
+          paused: 'none',
+        }[kind];
+        element.style.opacity = kind === 'paused' ? value : 1;
+        return { ...window.__extractorHeroMotion.snapshot(), ms: index * 100 };
+      }));
+  });
+  for (const trace of controls.slice(0, 3)) {
+    const result = briefFor(trace).profiles.desktop.openingSequence;
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(result.tracks, []);
+  }
+  const paused = briefFor(controls[3]).profiles.desktop.openingSequence;
+  assert.equal(paused.status, 'partial');
+  assert.equal(paused.tracks[0].durationMs, undefined);
 });
 
 test('opening reveal and early scroll retain geometry, identity and lateral letter motion without source text', async t => {

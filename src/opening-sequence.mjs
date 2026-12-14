@@ -9,14 +9,17 @@ function channels(target) {
   const [x, y, width, height] = box;
   if (![x, y, width, height].every(Number.isFinite) || width < 0 || height < 0) return;
   const values = { opacity, x, y, width, height };
-  if (clip?.kind !== 'inset' || !Array.isArray(clip.values) ||
-    !clip.values.length || clip.values.length > 4) return values;
+  if (!clip) return { values, supported: true };
+  if (clip.kind !== 'inset' || clip.simpleInset !== true || !Array.isArray(clip.values) ||
+    !clip.values.length || clip.values.length > 4) return { values, supported: false };
   const [top, right = top, bottom = top, left = right] = clip.values;
   for (const [side, pair] of Object.entries({ top, right, bottom, left })) {
-    if (!Array.isArray(pair) || !Number.isFinite(pair[0])) continue;
-    if (pair[1] === '%' || pair[1] === 'px') values[`inset-${side}-${pair[1]}`] = pair[0];
+    if (!Array.isArray(pair) || !Number.isFinite(pair[0]) || !['%', 'px'].includes(pair[1])) {
+      return { values, supported: false };
+    }
+    values[`inset-${side}-${pair[1]}`] = pair[0];
   }
-  return values;
+  return { values, supported: true };
 }
 
 function easing(samples) {
@@ -50,6 +53,9 @@ function timing(samples, first) {
   let last = samples.length - 1;
   while (samples[last - 1][1] === samples[last][1]) last--;
   if (last === samples.length - 1) return result;
+  for (let i = first + 1; i <= last; i++) {
+    if (samples[i][1] === samples[i - 1][1]) return result;
+  }
   result.durationMs = [Math.max(0, elapsed(samples[last - 1][0], hi)), elapsed(samples[last][0], lo)];
   const shape = easing(samples.slice(first, last));
   if (shape) result.easing = shape;
@@ -86,18 +92,19 @@ export function openingSequence(run) {
         continue;
       }
       if (visible === false) continue;
-      const values = visible === true && channels(target);
-      if (!values) {
+      const sample = visible === true && channels(target);
+      if (!sample) {
         partial = true;
         continue;
       }
+      if (!sample.supported) partial = true;
       if (!groups.has(id)) groups.set(id, { role, start: index, rows: [] });
       const group = groups.get(id);
       if (group.role !== role || group.start + group.rows.length !== index) {
         partial = true;
         continue;
       }
-      group.rows.push(values);
+      group.rows.push(sample.values);
     }
   }
   if (!times.length) return unavailable;
@@ -109,7 +116,8 @@ export function openingSequence(run) {
       width > 0 && height > 0 && x < w && y < h && x + width > 0 && y + height > 0)) continue;
     observed = true;
     if (rows.length !== times.length) partial = true;
-    for (const property of Object.keys(rows[0])) {
+    const properties = new Set(rows.flatMap(row => Object.keys(row)));
+    for (const property of properties) {
       if (!rows.every(row => property in row)) {
         partial = true;
         continue;
