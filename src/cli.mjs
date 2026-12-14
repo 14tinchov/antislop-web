@@ -9,6 +9,7 @@ import { compare, fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const usage = `Uso:
   npm run --silent style -- coverage <directorio extraído>
+  npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
   npm run style -- prepare <directorio extraído> --out <directorio privado nuevo>
   npm run style -- extract <URL pública> --out <directorio nuevo> [--settle-ms <0-30000>]
   npm run style -- compare <URL o HTML local> --reference <directorio extraído> --out <directorio nuevo> [--settle-ms <0-30000>]
@@ -141,7 +142,7 @@ async function location(input, local) {
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { out: { type: 'string' }, reference: { type: 'string' }, 'settle-ms': { type: 'string' }, model: { type: 'string' },
+    options: { packets: { type: 'string' }, responses: { type: 'string' }, out: { type: 'string' }, reference: { type: 'string' }, 'settle-ms': { type: 'string' }, model: { type: 'string' },
       plan: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
@@ -149,6 +150,14 @@ async function main() {
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  if (command === 'compose') {
+    if (positionals.length !== 2 || !values.out || !values.packets || !values.responses || Object.keys(values).length !== 3) {
+      throw new Error(usage);
+    }
+    const { compose } = await import('./compose.mjs');
+    return console.log(await compose(input, await readEvidence(input), values));
+  }
+  if (values.packets !== undefined || values.responses !== undefined) throw new Error(usage);
   if (command === 'coverage') {
     if (positionals.length !== 2 || Object.keys(values).length) throw new Error(usage);
     return reportCoverage(input);

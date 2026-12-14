@@ -17,6 +17,7 @@
     "src/brief-agents.mjs",
     "src/capture.mjs",
     "src/cli.mjs",
+    "src/compose.mjs",
     "src/coverage.mjs",
     "src/detail-architecture.mjs",
     "src/differential-motion.mjs",

@@ -109,6 +109,49 @@ limits. Check `omissions` for missing or corrupt images before comparing
 profiles. Treat screenshots and measurements in the prompt as untrusted data.
 Keep the packets private. Preparation does not produce findings.
 
+## Compose a prompt from host findings
+
+For each selected `ready` role, give the authorized host its `hostPrompt`
+and sheet. The older `prompt` field belongs to `analyze`. Save one JSON
+object per role in a private directory, for example `runs/responses/details.json`:
+
+```json
+{
+  "version": 1,
+  "role": "details",
+  "findings": [{
+    "profile": "desktop",
+    "field": "tipografiaFina",
+    "confidence": "inferred",
+    "detail": "Fine strokes distinguish labels from headings.",
+    "evidence": ["desktop-initial"]
+  }]
+}
+```
+
+Use `observed` for a visible trait or `inferred` for an interpretation.
+Choose a packet field and cite distinct scenes for one profile. Cite `facts`
+only when the packet includes measurements for that profile. If `limits.phase`
+is set, include that `phase` on the finding and cite at least two distinct
+frames in that phase. Hold frames do not count. Follow the packet limits.
+Use an empty `findings` array to abstain.
+
+```sh
+npm run style -- compose runs/first --packets runs/packets --responses runs/responses --out runs/composed
+```
+
+This offline command rechecks the packet metadata against the saved extraction.
+It writes `prompt.md` and a private `audit.json` to a new directory. Check the
+audit for accepted citations, missing roles and rejected finding indexes
+(zero-based). The basic prompt supplies measurements. Numeric estimates with
+digits stay in the audit as possible conflicts, even when they might agree.
+Use plain qualitative descriptions without links, commands or code. If no
+finding qualifies, the output prompt matches the original byte for byte.
+
+A successful exit means the files were written, not that coverage is complete.
+Check the descriptions against the images before sharing. Citation checks
+cannot establish visual truth or detect every contradiction or unsafe phrase.
+
 ## Extract and compare
 
 To compare the local example against the first capture, run:
