@@ -27,6 +27,38 @@ for each run. Open `runs/first/prompt.md` for the generated instructions or
 appear in the prompt. Keep the run directory private. It also contains screenshots,
 `style.json`, and the raw capture in `evidence.json.gz`.
 
+## Install the project skill
+
+Run `npm pack` in the checkout. In an empty project, set `TARBALL` to the
+absolute path of the resulting archive. Use Node.js 20 or newer and a
+shell that supports symbolic links.
+
+```sh
+npm install --ignore-scripts "$TARBALL"
+npx --no-install playwright install chromium
+mkdir -p .agents/skills
+ln -s ../../node_modules/antislop-web/skills/antislop-web .agents/skills/antislop-web
+```
+
+For a host that reads `.claude/skills`, use that directory in place of
+`.agents/skills`. Link the directory rather than copying the file so the
+skill and its engine update together. Reopen the project and ask:
+
+> Use antislop-web on the bundled example. Give me only the basic prompt
+> location and coverage. Do not call specialists or build a page.
+
+To check the same workflow without a host, run these commands from the
+project. The example runs outside the project and prints the prompt path.
+
+```sh
+SKILL_DIR="$PWD/.agents/skills/antislop-web"
+ENGINE=$(cd -P "$SKILL_DIR" && cd ../.. && pwd -P)
+PRIVATE=$(mktemp -d)
+cd "$PRIVATE"
+node "$ENGINE/examples/extract.mjs" "$PRIVATE/run"
+node "$ENGINE/src/cli.mjs" coverage "$PRIVATE/run"
+```
+
 ## Check an installation
 
 Run `npm run doctor` in the checkout. From a project that installed the
