@@ -39,13 +39,20 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
     await t.test('a live drawer keeps its own Home link when the utility nav remounts', async () => {
-      await page.setContent(`${meta}<header><nav><a href="#home">Home</a></nav></header>
+      await page.setContent(`<!doctype html>${meta}<header><nav><a href="#home">Home</a></nav></header>
         <button onclick="document.querySelector('header').replaceWith(document.querySelector('header').cloneNode(true));
           document.querySelector('body > nav').hidden=false">Menu</button>
-        <nav hidden style="position:fixed;inset:0;background:red"><a href="#home">Home</a>
+        <nav hidden style="position:fixed;inset:0;padding:80px 32px;background:red">
+          <a href="#home" style="display:block;color:white;font:24px sans-serif">Home</a>
           <button onclick="this.parentElement.hidden=true">Close menu</button></nav>`);
-      const navigation = await observeNamedNavigation(page, async () => null, touch);
-      assert.equal(navigationFact(navigation)?.fullViewportPanel, true);
+      let settled;
+      const navigation = await observeNamedNavigation(page, async phase => {
+        if (phase === 'navigation-settled') settled = await pixel(page, 200);
+        return null;
+      }, touch);
+      assert.deepEqual(settled, red);
+      assert.deepEqual(await pixel(page, 200), white);
+      assert.equal(navigationFact(navigation)?.fullViewportPanel, true, JSON.stringify(navigation));
       for (const prompt of prompts(profile, viewport, { navigation })) {
         assert.match(prompt, /Se observó navegación discreta reversible/);
       }
