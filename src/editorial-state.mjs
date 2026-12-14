@@ -56,7 +56,7 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,settled,controlled}) => {
+  return page.evaluate(({open,close,trigger,settled,controlled,priorRegions}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
@@ -71,8 +71,20 @@ async function navigationState(page, options = {}) {
       return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
     });
     const targets = (controlled ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
-    const regions = targets.length ? targets : [...document.querySelectorAll('nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]')];
-    const panel = regions.find(e => {
+    const regions = [...document.querySelectorAll('nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]')];
+    const exposed = region => {
+      const b = region.getBoundingClientRect();
+      return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 &&
+        b.top < innerHeight && b.left < innerWidth;
+    };
+    if (priorRegions && !settled) {
+      for (const region of regions) {
+        if (exposed(region) && region.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) priorRegions.add(region);
+      }
+    }
+    const revealed = settled ? regions.filter(region => !priorRegions.has(region) && exposed(region)) : [];
+    const scope = targets.length ? targets : revealed.length ? revealed : regions;
+    const panel = scope.find(e => {
       const b = e.getBoundingClientRect();
       return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
         nonTriggers.some(({element}) => e.contains(element)) &&
@@ -90,7 +102,7 @@ async function navigationState(page, options = {}) {
         width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y}};
     }
     const probes = settled && nonTriggers.filter(({element}) =>
-      panel ? panel.contains(element) : regions.some(region => region.contains(element)))
+      panel ? panel.contains(element) : scope.some(region => region.contains(element)))
       .slice(0,3).map(({element}) => probe(element));
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
@@ -145,14 +157,15 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   };
   const url = page.url();
   await context.route('**/*', guard);
-  let before;
+  let before, priorRegions;
   try {
     const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
     const controlled = await open.getAttribute('aria-controls', {timeout:650});
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    before = await navigationState(page, {controlled});
+    priorRegions = await page.evaluateHandle(() => new WeakSet());
+    before = await navigationState(page, {controlled, priorRegions});
     if (!comparable(initial,before)) return {status:'inconclusive'};
     const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
     let opened = 'click';
@@ -170,7 +183,8 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     let probes;
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
-      const {probes:choices,...sample} = await navigationState(page, {controlled, settled:phase === 'settled'});
+      const {probes:choices,...sample} = await navigationState(page, phase === 'settled'
+        ? {controlled, settled:true, priorRegions} : {controlled});
       probes = choices;
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
@@ -210,6 +224,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   } catch {
     return {status:'inconclusive',before};
   } finally {
+    await priorRegions?.dispose();
     await context.unroute('**/*',guard);
   }
 }
