@@ -56,7 +56,7 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,collect,controlled}) => {
+  return page.evaluate(({open,close,trigger,collect,controlled,parents}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
@@ -94,8 +94,9 @@ async function navigationState(page, options = {}) {
     const probes = collect && nonTriggers.flatMap(({element,label}) => {
       if (collect === 'settled' && panel && !panel.contains(element)) return [];
       if (collect === 'settled' && targets.length && !targets.some(region => region.contains(element))) return [];
-      const choice = probe(element);
-      return [{...choice, key:JSON.stringify([choice.selector.slice(0,choice.selector.lastIndexOf('>')),label])}];
+      const parent = element.parentElement;
+      if (!parents.has(parent)) parents.set(parent, parents.size);
+      return [{...probe(element), key:JSON.stringify([parents.get(parent),label])}];
     });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
@@ -172,14 +173,15 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   };
   const url = page.url();
   await context.route('**/*', guard);
-  let before;
+  let before, parents;
   try {
     const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
     const controlled = await open.getAttribute('aria-controls', {timeout:650});
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    const {probes:priorChoices,...initialState} = await navigationState(page, {controlled, collect:'before'});
+    parents = await page.evaluateHandle(() => new Map());
+    const {probes:priorChoices,...initialState} = await navigationState(page, {controlled, parents, collect:'before'});
     before = initialState;
     if (!comparable(initial,before)) return {status:'inconclusive'};
     const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
@@ -199,7 +201,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     let probes;
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
-      const {probes:choices,...sample} = await navigationState(page, {controlled, collect:phase === 'settled' && phase});
+      const {probes:choices,...sample} = await navigationState(page, {controlled, parents, collect:phase === 'settled' && phase});
       if (choices) probes = choices.filter(choice => !priorPaint.has(choice.key)).slice(0,3);
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
@@ -239,6 +241,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   } catch {
     return {status:'inconclusive',before};
   } finally {
+    await parents?.dispose();
     await context.unroute('**/*',guard);
   }
 }
