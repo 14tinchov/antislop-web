@@ -74,7 +74,8 @@ export async function installHeroMotion(page) {
           transform: matrixOf(style.transform)
         });
       }
-      return { ms: round(performance.now()), y: round(scrollY), targets: measured };
+      return { ms: round(performance.now()), x: round(scrollX), y: round(scrollY),
+        viewport: [innerWidth, innerHeight], targets: measured };
     }
 
     const firstFrame = performance.now();

@@ -4,6 +4,7 @@ import { compositingFacts } from './optical-compositing.mjs';
 import { compareActionFacts, compareSceneGeometry, openingAnimationFacts, openingVideoFacts, videoCheckpoints } from './specialist-facts.mjs';
 import { compareTypography } from './typography.mjs';
 import { compareVisual } from './visual.mjs';
+import { openingSequence } from './opening-sequence.mjs';
 
 const profileNames = ['desktop', 'tablet', 'mobile'];
 const roles = ['display', 'heading', 'body', 'control'];
@@ -83,6 +84,7 @@ function profile(run, name) {
     motion: {
       declaredTransitions: top(transitions, 6),
       observedChanges: top(run.checkpoints.flatMap(c => c.changes.flatMap(ch => Object.keys(ch.properties))), 6),
+      openingSequence: openingSequence(run),
       ...(openingTiming.length && { openingTiming }),
     },
   };
@@ -118,6 +120,7 @@ export function portableBrief(measured) {
       radii: run.geometry.radii.slice(0, 4).map(x => x.value),
       observedMotionProperties: run.motion.observedChanges.map(x => x.value),
       transitionDurations: run.motion.declaredTransitions.map(x => x.value),
+      ...(run.motion.openingSequence && { openingSequence: run.motion.openingSequence }),
       ...(run.motion.openingTiming?.length && { declaredOpeningTiming: run.motion.openingTiming }),
       ...(run.videos?.length && { videos: run.videos }),
       ...(run.videoScenes?.length && { videoScenes: run.videoScenes }),
@@ -127,13 +130,21 @@ export function portableBrief(measured) {
   return { version: 1, profiles: data };
 }
 
+export function openingInstructions(profiles) {
+  if (!Object.values(profiles).some(run => run.openingSequence?.tracks?.length)) return [];
+  return [
+    'openingSequence registra cambios del DOM antes del scroll. Conserva por perfil el orden y las trayectorias de cada rol. Cada muestra es [ms desde navegación, valor]. Los intervalos de inicio, duración y desfase son estimaciones y la curva es aproximada. No deduzcas el orden de inicios solapados ni completes tiempos ausentes con declaraciones CSS. Estas muestras no prueban visibilidad pintada ni el final de la entrada.',
+  ];
+}
+
 export function promptFor(brief) {
   return [
     'Crea un HTML para el tema, contenido y estructura nuevos del encargo. Usa los datos siguientes como referencia de estilo, no como plantilla.',
     'Conserva la jerarquía de tipos, la relación entre fondos y texto, el ritmo de espaciado y la intensidad de los efectos.',
     'Conserva las familias cromáticas observadas por rol, con valores propios cercanos en matiz, luminosidad y saturación. Distingue fondos, tinta, acentos y colores de medios; no cambies de familia arbitrariamente al crear una identidad original.',
     'Las familias indican el carácter tipográfico. Si no tienes una licencia para usarlas, elige sustitutas y ajusta sus proporciones.',
-    'Inventa la composición y las transiciones para el contenido nuevo. Conserva las relaciones de escala, posición y peso visual observadas sin reconstruir el layout original.',
+    'Adapta la composición al contenido nuevo. Conserva las relaciones de escala, posición y peso visual observadas sin reconstruir el layout original.',
+    ...openingInstructions(brief.profiles),
     ...(Object.values(brief.profiles).some(run => run.declaredOpeningTiming?.length) ? [
       'declaredOpeningTiming describe efectos que el navegador expuso al llegar. Usa sus tiempos y curvas como guía, no como una medición del inicio, el fin o la duración visible de la intro. Una línea de tiempo de scroll no se reproduce con una duración en milisegundos.',
     ] : []),

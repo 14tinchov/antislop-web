@@ -6,6 +6,7 @@ import { runVisualAgent } from './agent-runner.mjs';
 import { specialistFacts } from './specialist-facts.mjs';
 import { portableTypography } from './typography.mjs';
 import { heroVisualFacts } from './hero-visual.mjs';
+import { openingInstructions } from './style.mjs';
 import { navigationObservation } from './navigation-observation.mjs';
 import { navigationInstructions } from './editorial-state.mjs';
 
@@ -309,6 +310,7 @@ export function specialistPrompt(brief, report) {
       textColors: colors?.text?.slice(0, 3), wheel: input(profile.wheel), touch: input(profile.touch),
       ...(profile.videos?.length && { videos: profile.videos }),
       ...(profile.videoScenes?.length && { videoScenes: profile.videoScenes }),
+      ...(style.openingSequence && { openingSequence: style.openingSequence }),
       ...(profile.openingAnimation && { declaredOpeningTiming: profile.openingAnimation.examples }) }]];
   }));
   return [
@@ -323,6 +325,7 @@ export function specialistPrompt(brief, report) {
       'Preserva el contraste óptico por rol sobre fondos mixtos. Las propiedades de mezcla computadas (incluidos ancestros) no garantizan contraste pintado: un contexto aislado puede impedir el efecto. Usa una composición de capas correcta o tinta y tratamiento local alternativos; no dejes texto claro sobre fondo claro. Verifica píxeles legibles en ambos perfiles. El contraste raster muestreado es una aproximación, no un umbral WCAG ni un objetivo de copia.',
     ] : []),
     ...navigationInstructions(measurements),
+    ...openingInstructions(measurements),
     'Reconstruye primero estados y disparadores observados. Protege foco, teclado, tacto y prefers-reduced-motion. La librería detectada no es un requisito; elige la solución que reproduzca el efecto. No inventes estados si los datos los dejan desconocidos.',
     ...(interpretation.openingReveal?.reveladoVisual || interpretation.openingScroll?.salidaTipografica ? [
       'La animación visual de portada es un requisito independiente de la curva de scroll. Implementa los estados intermedios de revelado y la trayectoria de cada grupo tipográfico descrito; una disolución global no sustituye un desplazamiento lateral observado.',

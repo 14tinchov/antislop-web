@@ -1,7 +1,98 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
 import { installHeroMotion, readHeroMotion, sampleHeroScroll } from '../src/hero-motion.mjs';
+import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
+import { specialistPrompt } from '../src/specialists.mjs';
+
+function briefFor(opening, scroll = []) {
+  const desktop = {
+    status: 'captured', viewport: opening[0].viewport, samples: [], background: [], checkpoints: [],
+    failures: [], css: {}, hover: {}, heroVisual: { status: 'sampled', dom: { opening, scroll } },
+  };
+  return portableBrief(fingerprint({ runs: { desktop } }));
+}
+
+test('the portable opening follows painted stagger and keeps incomplete timing uncertain', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 240 } });
+  await installHeroMotion(page);
+  await page.goto(`data:text/html,${encodeURIComponent(`
+    <style>
+      body { margin: 0 }
+      div { width: 100px; height: 80px; background: black; animation: show 400ms linear 200ms both paused }
+      div + div { animation-delay: 400ms }
+      @keyframes show { from { opacity: 0 } to { opacity: 1 } }
+    </style>
+    <div>PRIVATE</div><div></div>
+  `)}`);
+
+  const opening = [];
+  for (let ms = 0; ms <= 1100; ms += 50) {
+    const snapshot = await page.evaluate(time => {
+      for (const animation of document.getAnimations()) animation.currentTime = time;
+      return window.__extractorHeroMotion.snapshot();
+    }, ms);
+    opening.push({ ...snapshot, ms });
+    if (ms === 400 || ms === 600) {
+      const { data, width } = PNG.sync.read(await page.screenshot());
+      const painted = [40, 120].map(y => 1 - data[4 * (y * width + 50)] / 255);
+      const expected = ms === 400 ? [0.5, 0] : [1, 0.5];
+      painted.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 0.01));
+    }
+  }
+
+  const brief = briefFor(opening);
+  const sequence = brief.profiles.desktop.openingSequence;
+  assert.equal(sequence.status, 'sampled');
+  const opacity = sequence.tracks.filter(track => track.property === 'opacity');
+  assert.deepEqual(opacity.map(track => track.role), ['text', 'visual']);
+  const contains = ([low, high], expected) => assert.ok(low <= expected && expected <= high && high - low <= 100);
+  contains(opacity[0].onsetMs, 200);
+  contains(opacity[1].staggerMs, 200);
+  for (const track of opacity) {
+    contains(track.durationMs, 400);
+    assert.equal(track.easing, 'linear-like');
+  }
+  const sparseTail = opening.filter(({ ms }) => ms < 800 || ms >= 950);
+  const late = briefFor(sparseTail).profiles.desktop.openingSequence.tracks[1];
+  assert.equal(late.easing, 'linear-like');
+  assert.ok(late.durationMs[0] <= 400 && late.durationMs[1] >= 400);
+  assert.equal(brief.profiles.mobile.openingSequence, undefined);
+  const facts = { profiles: { desktop: { status: 'captured' } }, libraries: { entries: [] } };
+  for (const prompt of [promptFor(brief), specialistPrompt(brief, { roles: {}, facts })]) {
+    const data = JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]);
+    assert.deepEqual((data.profiles ?? data.measurements).desktop.openingSequence, sequence);
+    assert.doesNotMatch(prompt, /PRIVATE/);
+  }
+
+  const partial = briefFor(opening.slice(0, 12)).profiles.desktop.openingSequence;
+  assert.equal(partial.status, 'partial');
+  assert.deepEqual(partial.tracks.map(track => track.role), ['text', 'visual']);
+  for (const track of partial.tracks) {
+    assert.equal(track.durationMs, undefined);
+    assert.equal(track.easing, undefined);
+  }
+  const stationary = opening.map(({ ms }) => ({ ...opening.at(-1), ms }));
+  assert.deepEqual(briefFor(stationary, opening).profiles.desktop.openingSequence.tracks, []);
+  const scrolled = opening.map(frame => frame.ms > 200 ? { ...frame, y: 100 } : frame);
+  assert.deepEqual(briefFor(scrolled).profiles.desktop.openingSequence.tracks, []);
+  const resized = opening.map(frame => frame.ms > 200 ? { ...frame, viewport: [240, 320] } : frame);
+  assert.equal(briefFor(resized).profiles.desktop.openingSequence.status, 'partial');
+  assert.deepEqual(briefFor(resized).profiles.desktop.openingSequence.tracks, []);
+  const reversed = await page.evaluate(times => {
+    const [text, visual] = document.getAnimations();
+    text.effect.updateTiming({ delay: 400 });
+    visual.effect.updateTiming({ delay: 200 });
+    return times.map(ms => {
+      text.currentTime = visual.currentTime = ms;
+      return { ...window.__extractorHeroMotion.snapshot(), ms };
+    });
+  }, opening.map(frame => frame.ms));
+  assert.deepEqual(briefFor(reversed).profiles.desktop.openingSequence.tracks.map(track => track.role), ['visual', 'text']);
+});
 
 test('opening reveal and early scroll retain geometry, identity and lateral letter motion without source text', async t => {
   const browser = await chromium.launch();
@@ -43,6 +134,8 @@ test('opening reveal and early scroll retain geometry, identity and lateral lett
   const reveal = opening.flatMap(frame => frame.targets.filter(target => target.id === panel.id));
   assert.ok(reveal.some(target => target.clip.values[0][0] > 20));
   assert.ok(reveal.some(target => target.clip.values[0][0] === 0));
+  const sequence = briefFor(opening).profiles.desktop.openingSequence;
+  assert.ok(sequence.tracks.some(track => track.property === 'inset-top-%' && track.samples.at(-1)[1] === 0));
 
   await page.evaluate(() => scrollTo(0, 35));
   const scroll = await sampleHeroScroll(page);
