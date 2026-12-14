@@ -38,6 +38,18 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
     const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
+    await t.test('a live drawer keeps its own Home link when the utility nav remounts', async () => {
+      await page.setContent(`${meta}<header><nav><a href="#home">Home</a></nav></header>
+        <button onclick="document.querySelector('header').replaceWith(document.querySelector('header').cloneNode(true));
+          document.querySelector('body > nav').hidden=false">Menu</button>
+        <nav hidden style="position:fixed;inset:0;background:red"><a href="#home">Home</a>
+          <button onclick="this.parentElement.hidden=true">Close menu</button></nav>`);
+      const navigation = await observeNamedNavigation(page, async () => null, touch);
+      assert.equal(navigationFact(navigation)?.fullViewportPanel, true);
+      for (const prompt of prompts(profile, viewport, { navigation })) {
+        assert.match(prompt, /Se observó navegación discreta reversible/);
+      }
+    });
     for (const remount of ['link', 'header']) {
       await t.test(`replacing the utility ${remount} cannot reveal an invisible duplicate`, async () => {
         await page.setContent(`${meta}<header>
