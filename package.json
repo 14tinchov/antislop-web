@@ -65,5 +65,9 @@
   "dependencies": {
     "playwright": "1.58.2",
     "pngjs": "7.0.0"
+  },
+  "devDependencies": {
+    "es-module-lexer": "1.7.0",
+    "marked": "15.0.12"
   }
 }

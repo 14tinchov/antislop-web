@@ -26,12 +26,14 @@ jobs:
       - run: npm ci
       - run: npx --no-install playwright install --with-deps chromium
       - run: npm test
-      - name: Verify the example prompt from the installed tarball
+      - name: Check the installed tarball and verify the example prompt
         run: |
           project=$(mktemp -d)
           tarball=$(npm pack --silent --pack-destination "$project")
           npm install --prefix "$project" --ignore-scripts --no-fund --no-audit "$project/$tarball"
           package="$project/node_modules/antislop-web"
+          node scripts/audit-controls.mjs "$package"
+          node "$package/src/doctor.mjs"
           mkdir -p "$package/test"
           cp test/example.test.mjs "$package/test/"
           cd "$package"

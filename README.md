@@ -66,6 +66,28 @@ The inherited CLI and prompts currently use Spanish. The optional `analyze`,
 `plan`, and `review` commands use an external OpenCode installation and can
 send evidence to a model provider. They are outside the local example.
 
+## Audit the installed package
+
+From the checkout, install the tarball into a temporary project and check it
+before adding tests or generating output there.
+
+```sh
+project=$(mktemp -d)
+tarball=$(npm pack --silent --pack-destination "$project")
+npm install --prefix "$project" --ignore-scripts --no-fund --no-audit "$project/$tarball"
+package="$project/node_modules/antislop-web"
+node scripts/audit-package.mjs "$package"
+node scripts/audit-controls.mjs "$package"
+```
+
+The audit compares the installed files with the checkout. It reports relative
+entries and exits with code 1 on failure. The controls repeat the check on
+separate copies with synthetic defects. CI runs them before the example.
+
+`examples/synthetic.html` is the project's own test fixture. Review its origin
+and contents before updating its digest. The package is private. Passing the
+audit does not grant a license to redistribute it.
+
 ## Status
 
 The [v0.0.1 milestone](https://github.com/14tinchov/antislop-web/milestone/1)
