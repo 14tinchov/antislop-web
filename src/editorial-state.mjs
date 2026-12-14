@@ -53,8 +53,8 @@ export function consentFact(value) {
     { status: value.status } : undefined;
 }
 
-async function navigationState(page, opener) {
-  return page.evaluate(async ({open,close,opener}) => {
+async function navigationState(page, options = {}) {
+  return page.evaluate(async ({open,close,opener,collectLabels,priorLabels,hadPanel}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const candidates = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
@@ -81,16 +81,43 @@ async function navigationState(page, opener) {
       const label = (e.getAttribute('aria-label') || e.textContent || '').trim();
       return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
     });
-    const fullViewportPanel = [...document.querySelectorAll('nav,[role="navigation"],[role="dialog"]')].some(e => {
+    const panel = [...document.querySelectorAll('nav,[role="navigation"],[role="dialog"]')].find(e => {
       const b = e.getBoundingClientRect();
       return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
         nonTriggers.some(({element}) => e.contains(element)) &&
         [.25,.75].every(x => [.25,.75].every(y =>
           e.contains(document.elementFromPoint(innerWidth*x,innerHeight*y))));
     });
+    const labels = [...new Set(nonTriggers.map(({label})=>label))];
+    const probes = priorLabels && nonTriggers.filter(({element,label}) =>
+      panel && !hadPanel ? panel.contains(element) : !priorLabels.includes(label)).slice(0,3).map(({element}) => {
+      const b = element.getBoundingClientRect();
+      const x = Math.max(0,Math.floor(b.left)), y = Math.max(0,Math.floor(b.top));
+      const path = [];
+      for (let e = element; e.parentElement; e = e.parentElement) {
+        path.unshift(`:nth-child(${[...e.parentElement.children].indexOf(e)+1})`);
+      }
+      return {selector:':root>'+path.join('>'),clip:{x,y,
+        width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y}};
+    });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
-      controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label})=>label)).size,fullViewportPanel};
-  }, {open:openMenu.source,close:closeMenu.source,opener});
+      controls:controls.length, navigationChoices:labels.length,fullViewportPanel:!!panel,
+      ...(collectLabels && {labels}), ...(probes && {probes})};
+  }, {open:openMenu.source,close:closeMenu.source,...options});
+}
+
+async function paintedChoice(page, probes) {
+  const { PNG } = await import('pngjs');
+  for (const {selector,clip} of probes) {
+    const shot = async (hide = false) => PNG.sync.read(await page.screenshot({
+      clip,scale:'css',timeout:800,
+      style:`${selector}{outline:none!important;transition:none!important;${hide ? 'opacity:0!important' : ''}}`,
+    })).data;
+    const normal = await shot();
+    const hidden = await shot(true);
+    if (!normal.equals(hidden) && normal.equals(await shot())) return true;
+  }
+  return false;
 }
 
 export async function observeNamedNavigation(page, screenshot, touch = false) {
@@ -108,11 +135,12 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   let before;
   try {
     const opener = await open.elementHandle({ timeout: 650 });
-    const initial = await navigationState(page, opener).finally(() => opener.dispose());
+    const initial = await navigationState(page, {opener}).finally(() => opener.dispose());
     if (!initial) return {status:'unavailable'};
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    before = await navigationState(page);
+    const {labels,...baseline} = await navigationState(page, {collectLabels:true});
+    before = baseline;
     if (!comparable(initial,before)) return {status:'inconclusive'};
     let opened = 'click';
     if (touch) {
@@ -126,16 +154,20 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       } else await open.click({timeout:650});
     }
     const samples = [];
+    let probes;
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
-      samples.push({phase,...await navigationState(page),screenshot:await screenshot('navigation-'+phase)});
+      const {probes:choices,...sample} = await navigationState(page, phase === 'settled'
+        ? {priorLabels:labels, hadPanel:before.fullViewportPanel} : {});
+      probes = choices;
+      samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
     const settled = samples.at(-1);
     const expanded = page.getByRole('button',{name:/^(menu|menú)$/i}).and(page.locator('[aria-expanded="true"]')).filter({visible:true});
     const closeCount = await close.count();
     const closing = closeCount === 1 ? close : expanded;
-    const revealed = settled.navigationChoices > before.navigationChoices ||
-      (!before.fullViewportPanel && settled.fullViewportPanel);
+    const revealed = (settled.navigationChoices > before.navigationChoices ||
+      (!before.fullViewportPanel && settled.fullViewportPanel)) && await paintedChoice(page, probes).catch(() => false);
     if (url !== page.url() || !comparable(before,settled) || closeCount > 1 ||
         await closing.count() !== 1 || await closing.evaluate(e => e.closest('form') !== null || e.disabled)) {
       return {status:'inconclusive',before,samples};

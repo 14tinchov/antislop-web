@@ -41,6 +41,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
       await t.test(`${state} navigation`, async () => {
         const visible = state === 'visible';
         await page.setContent(`<button onclick="document.querySelector('nav').hidden=false">Menu</button>
+          ${visible ? '<a href="#section">Section</a>' : ''}
           <nav hidden style="position:fixed;inset:0;background:red;opacity:${state === 'transparent' ? 0 : 1}">
             <a href="#section">Section</a><button onclick="this.parentElement.hidden=true">Close menu</button>
           </nav>
