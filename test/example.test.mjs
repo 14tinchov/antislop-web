@@ -103,7 +103,7 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(mobile.roles.media.paintedArea, 'unknown');
   });
 
-  await t.test('a headline background is not a separate overlapping image', () => {
+  await t.test('both prompts distinguish shared backgrounds from independent artwork', () => {
     const capture = structuredClone(evidence);
     const run = capture.runs.desktop;
     run.samples.find(sample => sample.tag === 'h1').paint.backgroundImage = 'linear-gradient(red, blue)';
@@ -131,7 +131,20 @@ test('the local example preserves responsive heading sizes without exporting sou
       assert.deepEqual(layout.roles.media.box, [584, 72, 200, 120]);
       assert.deepEqual(layout.overlaps, [{ roles: ['headline', 'media'], width: 72, height: 120 }]);
     }
-    run.samples = run.samples.filter(sample => sample !== image);
+    const link = structuredClone(image);
+    link.tag = 'a';
+    link.kind = 'control';
+    link.box = link.viewportBox = [500, 72, 900, 600];
+    link.paint.backgroundImage = 'url("private-hero.png")';
+    run.samples.push(link);
+    for (const { layout, dominantMediaBox } of openings()) {
+      assert.equal(dominantMediaBox.kind, 'css-image');
+      assert.equal(layout.roles.media.sharedWith, 'control');
+      assert.equal(layout.roles.media.ambiguous, true);
+      assert.deepEqual(layout.roles.media.box, [500, 72, 900, 600]);
+      assert.doesNotMatch(JSON.stringify(layout), /private-hero/);
+    }
+    run.samples = run.samples.filter(sample => sample !== image && sample !== link);
     for (const { layout, dominantMediaBox } of openings()) {
       assert.equal(dominantMediaBox.sharedWith, 'headline');
       assert.equal(layout.roles.media.sharedWith, 'headline');

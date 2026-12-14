@@ -86,11 +86,12 @@ export function compositionSources({ viewport, samples }) {
   }).sort((a, b) => area(b.sample.viewportBox) - area(a.sample.viewportBox) ||
     Number(['css-image', 'gradient'].includes(a.kind)) - Number(['css-image', 'gradient'].includes(b.kind)));
   const controls = visible.filter(s => s.kind === 'control').sort((a, b) => area(b.viewportBox) - area(a.viewportBox));
-  const independent = media.filter(({ sample }) => !['heading', 'display', 'control'].includes(sample.kind));
-  const dominant = independent[0] ?? media[0];
+  const artwork = media.filter(({ kind, sample }) =>
+    kind !== 'gradient' || !['heading', 'display', 'control'].includes(sample.kind));
+  const dominant = artwork[0] ?? media[0];
   const headline = headlines[0], control = controls[0];
   const sharedWith = dominant && (dominant.sample === headline ? 'headline' : dominant.sample === control ? 'control' : null);
-  const counts = { headline: headlines.length, media: independent.length || media.length, control: controls.length };
+  const counts = { headline: headlines.length, media: artwork.length || media.length, control: controls.length };
   return { headline, control, dominant, sharedWith, counts };
 }
 
