@@ -42,7 +42,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
       await page.setContent(`${meta}<style>
         body{margin:0}button{appearance:none;outline:none;background:white;color:black;border:none}nav{position:fixed;top:0;left:0}
         nav:has([aria-expanded=true]){inset:0}span{opacity:0}
-      </style><nav><button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true')">Menu</button>
+      </style><nav><button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true');this.nextElementSibling.outerHTML=this.nextElementSibling.outerHTML">Menu</button>
       <a href="#home">Home</a><span><a href="#item">Item</a></span></nav>`);
       const before = await page.screenshot();
       let settled;
@@ -54,6 +54,25 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
       assert.equal(navigationFact(navigation), undefined);
       for (const prompt of prompts(profile, viewport, { navigation })) {
         assert.doesNotMatch(prompt, /Se observó navegación discreta reversible/);
+      }
+    });
+    await t.test('an existing link becomes painted when its panel opens', async () => {
+      await page.setContent(`${meta}<style>
+        body{margin:0}nav{position:fixed;top:0;left:0}nav a{color:transparent}
+        nav:has([aria-expanded=true]){inset:0;background:red}
+        nav:has([aria-expanded=true]) a{color:black}
+      </style><nav><button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true')">Menu</button>
+      <a href="#home">Home</a></nav>`);
+      let settled;
+      const navigation = await observeNamedNavigation(page, async phase => {
+        if (phase === 'navigation-settled') settled = await pixel(page, 200);
+        return null;
+      }, touch);
+      assert.deepEqual(settled, red);
+      assert.deepEqual(await pixel(page, 200), white);
+      assert.equal(navigationFact(navigation)?.fullViewportPanel, true);
+      for (const prompt of prompts(profile, viewport, { navigation })) {
+        assert.match(prompt, /Se observó navegación discreta reversible/);
       }
     });
     for (const state of ['visible', 'drawer', 'translucent', 'invisible close', 'transparent', 'unpainted', 'occluded', 'pointer-transparent cover']) {
