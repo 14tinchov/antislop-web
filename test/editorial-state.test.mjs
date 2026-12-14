@@ -48,7 +48,9 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
           this.previousElementSibling.outerHTML=this.previousElementSibling.outerHTML;
           this.previousElementSibling.style.position='relative';
           this.previousElementSibling.style.top=active?'24px':'0';
-          document.querySelector('nav').hidden=!active">Menu</button>
+          const drawer=document.querySelector('nav');
+          if(active) document.body.prepend(drawer); else document.body.append(drawer);
+          drawer.hidden=!active">Menu</button>
       </header><nav hidden style="position:fixed;top:80px;opacity:0"><a href="#home">Home</a></nav>`);
       const navigation = await observeNamedNavigation(page, async () => null, touch);
       assert.equal(navigationFact(navigation), undefined);
