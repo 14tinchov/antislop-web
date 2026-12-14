@@ -13,13 +13,22 @@ function matrix(value) {
 const sameArray=(a,b,tol)=>a?.length===b?.length&&a?.every((v,i)=>close(v,b[i],tol));
 const role=r=>['text','media','layer'].includes(r.kind)?r.kind:'layer';
 const canonical=(property,value)=>property==='translate'&&/^(?:0(?:px|%)?(?:\s+0(?:px|%)?){0,2})$/.test(value)||property==='rotate'&&/^0deg$/.test(value)||property==='scale'&&/^1(?:\s+1){0,2}$/.test(value)?'none':value;
+function verticalTranslation(row, transform) {
+  if (transform?.length !== 6) return null;
+  const y = typeof row.translate === 'string' ? row.translate.trim().split(/\s+/)[1] : undefined;
+  if (!y || y === '0%') return transform[5];
+  if (!y.endsWith('px')) return null;
+  const px = Number(y.slice(0,-2));
+  return Number.isFinite(px) ? transform[5] + px : null;
+}
 function changes(a,b,tol) {
   const result=[],m=matrix(a.transform),n=matrix(b.transform);
   if(m&&n&&!sameArray(m,n,.02))result.push('transform');
   for(const prop of ['translate','rotate','scale','clip','mask','maskPosition','maskSize'])if(typeof a[prop]==='string'&&typeof b[prop]==='string'&&canonical(prop,a[prop])!==canonical(prop,b[prop]))result.push(prop);
   if(Number.isFinite(a.opacity)&&Number.isFinite(b.opacity)&&!close(a.opacity,b.opacity,.02))result.push('opacity');
   if(a.box&&b.box&&(!close(a.box[2],b.box[2],tol)||!close(a.box[3],b.box[3],tol)))result.push('projected-size');
-  return {properties:result, matrixDy:m?.length===6&&n?.length===6?n[5]-m[5]:null};
+  const start=verticalTranslation(a,m), end=verticalTranslation(b,n);
+  return {properties:result, translationDy:start!==null&&end!==null?end-start:null};
 }
 export function differentialPair(a,b,tolerance=2) {
   if(!comparable(a,b)||!Number.isFinite(a.y)||!Number.isFinite(b.y))return {status:'incomparable',tracks:[]};

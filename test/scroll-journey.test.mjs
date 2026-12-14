@@ -31,6 +31,12 @@ test('both prompts distinguish a 50px vertical residual from native 200px displa
   const journey = measured.architecture.scrollJourney;
   assert.equal(journey.inputMethod, 'wheel');
   assert.equal(journey.status, 'observed');
+  const individual = capture(.75);
+  for (const {rows,y} of individual.frames) {
+    rows[0].transform = 'none';
+    rows[0].translate = `0px ${y/4}px`;
+  }
+  assert.deepEqual(summarizeOrderedScroll(individual).architecture.scrollJourney, journey);
   assert.deepEqual(journey.tracks, [{node:1, role:'media', intervals:[{
     kinds:['vertical-parallax'], progress:[0,.5], dx:0, screenDy:-150, scrollDy:200, residual:50,
     holdFrames:[2,3], reversalFrames:[3,4,5], returnErrorPx:0,

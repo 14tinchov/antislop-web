@@ -24,7 +24,7 @@ function interruption(trace, frames, viewportDrift) {
 }
 
 function matchesVerticalTranslation(track) {
-  return track.matrixDy !== null && Math.abs(track.matrixDy - track.residual) <= 2;
+  return track.translationDy !== null && Math.abs(track.translationDy - track.residual) <= 2;
 }
 
 function effects(back, forward, movingSticky) {
