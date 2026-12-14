@@ -105,14 +105,24 @@ test('the local example preserves responsive heading sizes without exporting sou
   await t.test('a headline background is not a separate overlapping image', () => {
     const capture = structuredClone(evidence);
     const run = capture.runs.desktop;
-    run.samples = run.samples.filter(sample => sample.tag !== 'img');
     run.samples.find(sample => sample.tag === 'h1').paint.backgroundImage = 'linear-gradient(red, blue)';
-    const measured = fingerprint(capture);
-    const adapted = portableBrief(measured);
-    const facts = specialistFacts(capture, measured);
-    for (const text of [promptFor(adapted), specialistPrompt(adapted, { facts, roles: {} })]) {
-      const parsed = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
-      const { layout } = (parsed.profiles ?? parsed.measurements).desktop;
+    const layouts = () => {
+      const measured = fingerprint(capture);
+      const adapted = portableBrief(measured);
+      const facts = specialistFacts(capture, measured);
+      return [promptFor(adapted), specialistPrompt(adapted, { facts, roles: {} })].map(text => {
+        const parsed = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
+        return (parsed.profiles ?? parsed.measurements).desktop.layout;
+      });
+    };
+    const image = run.samples.find(sample => sample.tag === 'img');
+    image.box = image.viewportBox = [584, 72, 200, 120];
+    for (const layout of layouts()) {
+      assert.deepEqual(layout.roles.media.box, [584, 72, 200, 120]);
+      assert.deepEqual(layout.overlaps, [{ roles: ['headline', 'media'], width: 72, height: 120 }]);
+    }
+    run.samples = run.samples.filter(sample => sample !== image);
+    for (const layout of layouts()) {
       assert.equal(layout.roles.media.sharedWith, 'headline');
       assert.deepEqual(layout.overlaps, []);
     }

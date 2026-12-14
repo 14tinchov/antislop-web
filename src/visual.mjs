@@ -73,7 +73,7 @@ function mediaKind({ tag, paint }) {
   if (/(?:linear|radial|conic)-gradient\(/.test(paint.backgroundImage ?? '')) return 'gradient';
 }
 
-export function compositionSources({ viewport, samples }) {
+function compositionCandidates({ viewport, samples }) {
   const [width, height] = viewport;
   const visible = samples.filter(sample => sample.viewportBox);
   const headlines = visible.filter(s => s.kind === 'display' || s.kind === 'heading')
@@ -85,7 +85,12 @@ export function compositionSources({ viewport, samples }) {
     return kind && area(sample.viewportBox) >= width * height * 0.015 ? [{ kind, sample }] : [];
   }).sort((a, b) => area(b.sample.viewportBox) - area(a.sample.viewportBox) ||
     Number(['css-image', 'gradient'].includes(a.kind)) - Number(['css-image', 'gradient'].includes(b.kind)));
-  return { headline: headlines[0], dominant: media[0], counts: { headline: headlines.length, media: media.length } };
+  return { headlines, media };
+}
+
+export function compositionSources(run) {
+  const { headlines, media } = compositionCandidates(run);
+  return { headline: headlines[0], dominant: media[0] };
 }
 
 const round = value => Math.round(value * 100) / 100;
@@ -112,9 +117,12 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
   if (capped || scrollOffset?.length !== 2 || scrollOffset.some(n => n !== 0) ||
       viewport?.length !== 2 || !viewport.every(n => Number.isFinite(n) && n > 0) || !samples?.length) return null;
   const visible = samples.filter(s => validBox(s.viewportBox) && validBox(s.box));
-  const { headline, dominant, counts } = compositionSources({ viewport, samples: visible });
+  const { headlines, media } = compositionCandidates({ viewport, samples: visible });
   const controls = visible.filter(s => s.kind === 'control').sort((a, b) => area(b.viewportBox) - area(a.viewportBox));
-  const sources = { headline, media: dominant?.sample, control: controls[0] };
+  const independent = media.filter(({ sample }) => !['heading', 'display', 'control'].includes(sample.kind));
+  const dominant = independent[0] ?? media[0];
+  const sources = { headline: headlines[0], media: dominant?.sample, control: controls[0] };
+  const counts = { headline: headlines.length, media: independent.length || media.length, control: controls.length };
   const sharedWith = ['headline', 'control'].find(role => sources[role] === sources.media);
   const [width, height] = viewport;
   const roles = {};
@@ -122,7 +130,7 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
     if (!sample) continue;
     const { box, viewportBox, type } = sample;
     const [x, y, w, h] = box;
-    const candidates = name === 'control' ? controls.length : counts[name];
+    const candidates = counts[name];
     roles[name] = {
       box, ...(viewportBox.some((n, i) => n !== box[i]) && { clipped: viewportBox }),
       viewportPct: box.map((n, i) => round(100 * n / viewport[i % 2])),
