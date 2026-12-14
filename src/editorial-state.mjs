@@ -56,7 +56,7 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,settled}) => {
+  return page.evaluate(({open,close,trigger,settled,controlled}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
@@ -70,7 +70,9 @@ async function navigationState(page, options = {}) {
       const label = (e.getAttribute('aria-label') || e.textContent || '').trim();
       return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
     });
-    const panel = [...document.querySelectorAll('nav,[role="navigation"],[role="dialog"]')].find(e => {
+    const targets = (controlled ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
+    const regions = targets.length ? targets : [...document.querySelectorAll('nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]')];
+    const panel = regions.find(e => {
       const b = e.getBoundingClientRect();
       return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
         nonTriggers.some(({element}) => e.contains(element)) &&
@@ -87,7 +89,8 @@ async function navigationState(page, options = {}) {
       return {selector:':root>'+path.join('>'),clip:{x,y,
         width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y}};
     }
-    const probes = settled && nonTriggers.filter(({element}) => !panel || panel.contains(element))
+    const probes = settled && nonTriggers.filter(({element}) =>
+      panel ? panel.contains(element) : regions.some(region => region.contains(element)))
       .slice(0,3).map(({element}) => probe(element));
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
@@ -146,9 +149,10 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   try {
     const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
+    const controlled = await open.getAttribute('aria-controls', {timeout:650});
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    before = await navigationState(page);
+    before = await navigationState(page, {controlled});
     if (!comparable(initial,before)) return {status:'inconclusive'};
     const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
     let opened = 'click';
@@ -166,7 +170,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     let probes;
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
-      const {probes:choices,...sample} = await navigationState(page, {settled:phase === 'settled'});
+      const {probes:choices,...sample} = await navigationState(page, {controlled, settled:phase === 'settled'});
       probes = choices;
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
@@ -192,12 +196,12 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
         closed = 'tap';
       } else await closing.click({timeout:650});
     }
-    let returned = await navigationState(page);
+    let returned = await navigationState(page, {controlled});
     const restored = () => returned.controls===before.controls && returned.navigationChoices===before.navigationChoices &&
       returned.fullViewportPanel===before.fullViewportPanel && comparable(before,returned);
     for (let i = 0; i < 8 && !restored(); i++) {
       await page.waitForTimeout(250);
-      returned = await navigationState(page);
+      returned = await navigationState(page, {controlled});
     }
     const focusReturned = await open.count() === 1 && await open.evaluate(e => e === document.activeElement && e.matches(':focus-visible'));
     return {status:revealed&&url===page.url()&&restored()&&
