@@ -56,7 +56,7 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,settled,controlled,priorRegions}) => {
+  return page.evaluate(({open,close,trigger,settled,controlled,priorChoices}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
@@ -72,37 +72,37 @@ async function navigationState(page, options = {}) {
     });
     const targets = (controlled ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
     const regions = [...document.querySelectorAll('nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]')];
-    const exposed = region => {
-      const b = region.getBoundingClientRect();
-      return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 &&
-        b.top < innerHeight && b.left < innerWidth;
-    };
-    if (priorRegions && !settled) {
-      for (const region of regions) {
-        if (exposed(region) && region.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) priorRegions.add(region);
-      }
-    }
-    const revealed = settled ? regions.filter(region => !priorRegions.has(region) && exposed(region)) : [];
-    const scope = targets.length ? targets : revealed.length ? revealed : regions;
-    const panel = scope.find(e => {
+    const panel = (targets.length ? targets : regions).find(e => {
       const b = e.getBoundingClientRect();
       return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
         nonTriggers.some(({element}) => e.contains(element)) &&
         [.25,.75].every(x => [.25,.75].every(y =>
           e.contains(document.elementFromPoint(innerWidth*x,innerHeight*y))));
     });
-    function probe(element) {
+    function bounds(element) {
       const b = element.getBoundingClientRect();
       const x = Math.max(0,Math.floor(b.left)), y = Math.max(0,Math.floor(b.top));
+      return {x,y,width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y};
+    }
+    function probe(element) {
       const path = [];
       for (let e = element; e.parentElement; e = e.parentElement) {
         path.unshift(`:nth-child(${[...e.parentElement.children].indexOf(e)+1})`);
       }
-      return {selector:':root>'+path.join('>'),clip:{x,y,
-        width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y}};
+      return {selector:':root>'+path.join('>'),clip:bounds(element)};
     }
-    const probes = settled && nonTriggers.filter(({element}) =>
-      panel ? panel.contains(element) : scope.some(region => region.contains(element)))
+    if (priorChoices && !settled) {
+      for (const {element} of nonTriggers) priorChoices.set(element, bounds(element));
+    }
+    const probes = settled && nonTriggers.filter(({element}) => {
+      if (panel && !panel.contains(element)) return false;
+      if (targets.length && !targets.some(region => region.contains(element))) return false;
+      const prior = priorChoices.get(element);
+      if (!prior) return true;
+      const current = bounds(element);
+      return prior.x === current.x && prior.y === current.y;
+    })
+      .sort((a,b) => Number(priorChoices.has(a.element)) - Number(priorChoices.has(b.element)))
       .slice(0,3).map(({element}) => probe(element));
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
@@ -134,7 +134,8 @@ async function hasPaint(page, probes, baseline) {
     }));
     const normal = await shot();
     const hidden = await shot(true);
-    if (changedInk(normal, hidden, clip, baseline) && normal.data.equals((await shot()).data)) return true;
+    if (!changedInk(normal, hidden, clip, baseline)) continue;
+    if (normal.data.equals((await shot()).data)) return true;
   }
   return false;
 }
@@ -157,15 +158,15 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   };
   const url = page.url();
   await context.route('**/*', guard);
-  let before, priorRegions;
+  let before, priorChoices;
   try {
     const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
     const controlled = await open.getAttribute('aria-controls', {timeout:650});
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    priorRegions = await page.evaluateHandle(() => new WeakSet());
-    before = await navigationState(page, {controlled, priorRegions});
+    priorChoices = await page.evaluateHandle(() => new WeakMap());
+    before = await navigationState(page, {controlled, priorChoices});
     if (!comparable(initial,before)) return {status:'inconclusive'};
     const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
     let opened = 'click';
@@ -184,7 +185,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
       const {probes:choices,...sample} = await navigationState(page, phase === 'settled'
-        ? {controlled, settled:true, priorRegions} : {controlled});
+        ? {controlled, settled:true, priorChoices} : {controlled});
       probes = choices;
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
@@ -224,7 +225,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   } catch {
     return {status:'inconclusive',before};
   } finally {
-    await priorRegions?.dispose();
+    await priorChoices?.dispose();
     await context.unroute('**/*',guard);
   }
 }
