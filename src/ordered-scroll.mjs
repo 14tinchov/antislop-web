@@ -39,7 +39,7 @@ export function sampleChoreography() {
     properties: [...new Set((a.effect?.getKeyframes?.() ?? []).flatMap(k => Object.keys(k)))].filter(k => !['offset','computedOffset','easing','composite'].includes(k)).map(k => k.startsWith('--') ? 'custom-property' : k)
   }));
   const runtimeHints = { gsap: !!window.gsap, scrollTrigger: !!window.ScrollTrigger, lenis: !!window.Lenis };
-  let inspected = 0;
+  let inspected = 0, truncated = false;
   for (const el of document.querySelectorAll('body *')) {
     if (++inspected > 12000) { supplementalCapped = true; break; }
     const b = bounds(el);
@@ -114,7 +114,7 @@ export function sampleChoreography() {
     const primaryEligible = primary && !ordinarySmallText;
     const supplemental = !primaryEligible && temporalCandidate;
     if (!primaryEligible && !supplemental) continue;
-    if (primaryEligible && rows.length >= 1200) continue;
+    if (primaryEligible && rows.length >= 1200) { truncated = true; continue; }
     if (supplemental && supplementalRows.length >= supplementalLimit) { supplementalCapped = true; continue; }
     const effectiveColor = css.webkitTextFillColor || css.color;
     let ancestor = el.parentElement, group = id(el.parentElement || el);
@@ -138,7 +138,7 @@ export function sampleChoreography() {
       textLength: Math.min(10000, el.innerText?.trim().length ?? 0), artCount: Math.min(100, el.querySelectorAll('img,svg,canvas,video').length),
       ...(stageFacts.get(id(el))??{}) }))
     .filter(row => row.box[2] > 0 && row.box[3] > 0);
-  return { regions, y: round(state.root.scrollTop), max: round(state.root.scrollHeight - state.root.clientHeight), documentY: round(scrollY), viewport: [innerWidth,innerHeight], layoutViewport:[document.documentElement.clientWidth,document.documentElement.clientHeight], visualViewport:window.visualViewport?[visualViewport.width,visualViewport.height,visualViewport.scale]:null, scrollWidth:document.documentElement.scrollWidth, root: state.root === root ? 'document' : 'nested', clock: round(performance.now()), animations, runtimeHints, rows: [...rows, ...supplementalRows], detailRows, supplementalMotion: {count:supplementalRows.length, limit:supplementalLimit, capped:supplementalCapped} };
+  return { regions, truncated, y: round(state.root.scrollTop), max: round(state.root.scrollHeight - state.root.clientHeight), documentY: round(scrollY), viewport: [innerWidth,innerHeight], layoutViewport:[document.documentElement.clientWidth,document.documentElement.clientHeight], visualViewport:window.visualViewport?[visualViewport.width,visualViewport.height,visualViewport.scale]:null, scrollWidth:document.documentElement.scrollWidth, root: state.root === root ? 'document' : 'nested', clock: round(performance.now()), animations, runtimeHints, rows: [...rows, ...supplementalRows], detailRows, supplementalMotion: {count:supplementalRows.length, limit:supplementalLimit, capped:supplementalCapped} };
 }
 
 // Peripheral color fields are a heuristic, not an exact semantic palette.
@@ -184,7 +184,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   const paintedInteractions = [];
   let expectedViewport, cssHints, lateInteractionReplay, consent;
   let termination = 'limit';
-  let cdp, failure, motionVideo;
+  let cdp, failure, motionVideo, inputMethod;
   try {
     recording?.event('navigation-start');
     const response = await page.goto(target.href, { waitUntil:'domcontentloaded', timeout:25000 });
@@ -220,7 +220,8 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       frames.push(frame); recording?.event('ordered-sample',{frame:frame.id,phase,y:frame.y,max:frame.max}); return frame;
     };
     const gesture = async delta => {
-      recording?.event('input',{delta,method:cdp?'touch':'wheel'});
+      inputMethod = cdp ? 'touch' : 'wheel';
+      recording?.event('input',{delta,method:inputMethod});
       if (cdp) await swipeScene(page,cdp,delta); else await page.mouse.wheel(0,delta);
       await page.waitForTimeout(gestureWaitMs);
     };
@@ -274,8 +275,8 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     await cdp?.detach().catch(()=>{}); await page.close().catch(()=>{});
     if(recording)motionVideo=await recording.finish(duration);
   }
-  if(failure)return { status:frames.length?'partial':'unavailable',termination,reason:failure,expectedViewport,cssHints,consent,paintedInteractions,frames,...(motionVideo&&{motionVideo}),...(lateInteractionReplay&&{lateInteractionReplay}) };
+  if(failure)return { status:frames.length?'partial':'unavailable',termination,inputMethod,reason:failure,expectedViewport,cssHints,consent,paintedInteractions,frames,...(motionVideo&&{motionVideo}),...(lateInteractionReplay&&{lateInteractionReplay}) };
   const stationaryPaint=await sampleStationaryPaint(frames,out,profile);
   const viewportDrift=frames.some(f=>f.horizontalOverflow>1||f.viewport.some((v,i)=>Math.abs(v-expectedViewport[i])>1));
-  return { status:termination==='bottom'&&!viewportDrift?'captured':'partial', termination, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
+  return { status:termination==='bottom'&&!viewportDrift?'captured':'partial', termination, inputMethod, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
 }

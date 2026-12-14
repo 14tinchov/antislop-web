@@ -13,27 +13,39 @@ function matrix(value) {
 const sameArray=(a,b,tol)=>a?.length===b?.length&&a?.every((v,i)=>close(v,b[i],tol));
 const role=r=>['text','media','layer'].includes(r.kind)?r.kind:'layer';
 const canonical=(property,value)=>property==='translate'&&/^(?:0(?:px|%)?(?:\s+0(?:px|%)?){0,2})$/.test(value)||property==='rotate'&&/^0deg$/.test(value)||property==='scale'&&/^1(?:\s+1){0,2}$/.test(value)?'none':value;
+function verticalTranslation(row, transform) {
+  if (transform?.length !== 6) return null;
+  const y = typeof row.translate === 'string' ? row.translate.trim().split(/\s+/)[1] : undefined;
+  if (!y || y === '0%') return transform[5];
+  if (!y.endsWith('px')) return null;
+  const px = Number(y.slice(0,-2));
+  return Number.isFinite(px) ? transform[5] + px : null;
+}
 function changes(a,b,tol) {
   const result=[],m=matrix(a.transform),n=matrix(b.transform);
   if(m&&n&&!sameArray(m,n,.02))result.push('transform');
   for(const prop of ['translate','rotate','scale','clip','mask','maskPosition','maskSize'])if(typeof a[prop]==='string'&&typeof b[prop]==='string'&&canonical(prop,a[prop])!==canonical(prop,b[prop]))result.push(prop);
   if(Number.isFinite(a.opacity)&&Number.isFinite(b.opacity)&&!close(a.opacity,b.opacity,.02))result.push('opacity');
   if(a.box&&b.box&&(!close(a.box[2],b.box[2],tol)||!close(a.box[3],b.box[3],tol)))result.push('projected-size');
-  return result;
+  const start=verticalTranslation(a,m), end=verticalTranslation(b,n);
+  return {properties:result, translationDy:start!==null&&end!==null?end-start:null};
 }
 export function differentialPair(a,b,tolerance=2) {
   if(!comparable(a,b)||!Number.isFinite(a.y)||!Number.isFinite(b.y))return {status:'incomparable',tracks:[]};
   const dy=b.y-a.y,previous=new Map(a.rows.map(r=>[r.id,r])),tracks=[];
   for(const r of b.rows){
     const p=previous.get(r.id);
-    if(!p||p.parent!==r.parent||!Number.isSafeInteger(r.id)||!p.box?.every(Number.isFinite)||!r.box?.every(Number.isFinite))continue;
+    if(!p||p.parent!==r.parent||p.kind!==r.kind||!Number.isSafeInteger(r.id)||p.box?.length!==4||r.box?.length!==4||!p.box.every(Number.isFinite)||!r.box.every(Number.isFinite))continue;
     const dx=r.box[0]-p.box[0],sy=r.box[1]-p.box[1],residual=sy+dy;
     const stationary=Math.abs(dx)<=tolerance&&Math.abs(sy)<=tolerance;
     const geometry=Math.abs(dy)<=tolerance?(stationary?'stationary':'motion-at-fixed-scroll'):Math.abs(dx)<=tolerance&&Math.abs(residual)<=tolerance?'scroll-following':stationary?'viewport-stationary':'relative-motion';
-    tracks.push({node:r.id,role:role(r),geometry,properties:changes(p,r,tolerance)});
+    tracks.push({node:r.id,role:role(r),geometry,...changes(p,r,tolerance),
+      dx,screenDy:sy,scrollDy:dy,residual,position:r.position,
+      ...([p.opacity,r.opacity].every(Number.isFinite)&&{opacity:[p.opacity,r.opacity]})});
   }
   return {status:'sampled',tracks};
 }
+export const unchanged=t=>t?.geometry==='stationary'&&!t.properties.length;
 export function summarizeDifferentialMotion(frames) {
   const counts={},nodes={},cycles=[];
   let pairs=0;
@@ -51,7 +63,6 @@ export function summarizeDifferentialMotion(frames) {
     const settled=frames[i-2],returned=frames[i+1];
     if(settled?.phase!=='settled'||!comparable(settled,a)||!comparable(a,returned)||!close(settled.y,a.y,2)||!close(a.y,returned.y,2))continue;
     const stable=differentialPair(settled,a),back=differentialPair(a,returned);
-    const unchanged=t=>t?.geometry==='stationary'&&!t.properties.length;
     const holdMap=new Map(stable.tracks.map(t=>[t.node,t])),returnMap=new Map(back.tracks.map(t=>[t.node,t]));
     for(const t of pair.tracks)if(t.properties.length&&unchanged(holdMap.get(t.node))&&unchanged(returnMap.get(t.node)))cycles.push({node:t.node,role:t.role,properties:t.properties,holdFrame:a.id,reverseFrame:b.id,returnFrame:returned.id});
   }
