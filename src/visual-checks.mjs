@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { compositionSources } from './visual.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
 const geometry = ['x', 'y', 'width', 'height'];
@@ -15,6 +16,7 @@ function conditions(evidence, profile) {
       run.entryAvailability?.status !== 'available-candidate' ||
       !['not-observed', 'dismissed-comparable'].includes(run.consent?.status) ||
       !run.samples?.some(sample => sample.inViewport) || run.viewport?.length !== 2 ||
+      !isDeepStrictEqual(run.viewport, settings.profiles[profile]) ||
       !isDeepStrictEqual(run.scrollOffset, [0, 0]) || initial?.length !== 1 ||
       initial[0].late?.scrollY !== 0) return null;
   const { channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs } = settings;
@@ -39,10 +41,13 @@ export function visualPlan(evidence) {
     add('html', 'backgroundColor', run?.background?.[0]);
     add('body', 'backgroundColor', run?.background?.[1]);
     const composition = run?.visual?.initial?.composition;
+    const sources = composition && contexts[profile] ? compositionSources(run) : {};
     for (const role of ['headline', 'dominantMediaBox']) {
       if (!composition?.[role]) continue;
-      add(role, 'centerX', composition[role].centerX);
-      for (const key of ['topPct', 'widthPct', 'heightPct']) add(role, key, composition[role][key], 1);
+      const source = role === 'headline' ? sources.headline : sources.dominant?.sample;
+      const state = source?.state ? { tag: source.tag, ...source.state } : null;
+      add(role, 'centerX', composition[role].centerX, 0, state);
+      for (const key of ['topPct', 'widthPct', 'heightPct']) add(role, key, composition[role][key], 1, state);
     }
     const state = 'after-one-screen';
     const points = run?.checkpoints?.filter(point => point.action === state) ?? [];

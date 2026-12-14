@@ -102,6 +102,18 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.ok(mobile.length && mobile.every(row => row.status === 'unverified' && row.reason));
     const missing = await check((_, run) => { run.samples = []; });
     assert.equal(missing.checks.find(row => row.profile === 'mobile' && row.property === 'fontSize').status, 'unverified');
+    const expanded = await check((title, run) => {
+      title.state['aria-expanded'] = 'true';
+      run.visual.initial.composition.headline.centerX = 'center';
+    });
+    assert.equal(expanded.checks.find(row => row.profile === 'mobile' && row.role === 'headline' &&
+      row.property === 'centerX').status, 'unverified');
+    await check((_, run) => { run.viewport = [980, 2121]; });
+    const wrongViewport = await command('visual-plan', directory);
+    await writeFile(planFile, JSON.stringify(wrongViewport));
+    const sameMismatch = await command('visual-check', directory, '--plan', planFile);
+    assert.ok(sameMismatch.checks.filter(row => row.profile === 'mobile').every(row => row.status === 'unverified'));
+    await writeFile(planFile, JSON.stringify(plan));
     const differentScroll = await check((_, run) => {
       run.checkpoints.find(point => point.action === 'after-one-screen').late.scrollY += 50;
     });

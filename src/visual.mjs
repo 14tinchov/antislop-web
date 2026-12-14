@@ -73,8 +73,7 @@ function mediaKind({ tag, paint }) {
   if (/(?:linear|radial|conic)-gradient\(/.test(paint.backgroundImage ?? '')) return 'gradient';
 }
 
-export function firstViewComposition({ viewport, samples, capped, scrollOffset }) {
-  if (!scrollOffset || scrollOffset.some(offset => offset !== 0) || capped) return null;
+export function compositionSources({ viewport, samples }) {
   const [width, height] = viewport;
   const visible = samples.filter(sample => sample.viewportBox);
   const headline = visible.filter(s => s.kind === 'display' || s.kind === 'heading')
@@ -86,6 +85,12 @@ export function firstViewComposition({ viewport, samples, capped, scrollOffset }
     return kind && area(sample.viewportBox) >= width * height * 0.015 ? [{ kind, sample }] : [];
   }).sort((a, b) => area(b.sample.viewportBox) - area(a.sample.viewportBox) ||
     Number(['css-image', 'gradient'].includes(a.kind)) - Number(['css-image', 'gradient'].includes(b.kind)))[0];
+  return { headline, dominant };
+}
+
+export function firstViewComposition({ viewport, samples, capped, scrollOffset }) {
+  if (!scrollOffset || scrollOffset.some(offset => offset !== 0) || capped) return null;
+  const { headline, dominant } = compositionSources({ viewport, samples });
   const media = dominant ? {
     kind: dominant.kind,
     ...describe(dominant.sample.viewportBox, viewport),
