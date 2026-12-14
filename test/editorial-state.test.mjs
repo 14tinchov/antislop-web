@@ -78,7 +78,13 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
             if (${state === 'returning'}) setTimeout(() => layer.style.transform = 'none', 400);
           })</script>`);
         assert.deepEqual(await pixel(page, 700), red);
-        const probe = await (touch ? touchProbe : wheelProbe)(page, viewport, async () => null);
+        const gesture = (touch ? touchProbe : wheelProbe)(page, viewport, async () => null);
+        if (state === 'returning') {
+          await page.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().top === -300,
+            null, { timeout: 3000 });
+          assert.deepEqual(await pixel(page, 700), white);
+        }
+        const probe = await gesture;
         assert.equal(probe.event.trusted, true);
         assert.ok(probe.samples.every(s => s.scrollY === 0));
         assert.deepEqual(await pixel(page, 700), state === 'moving' ? white : red);

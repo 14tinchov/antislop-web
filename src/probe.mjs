@@ -168,18 +168,22 @@ async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefor
       context.visibleScrollRegion === false;
     const viewportPng = () => page.screenshot({ timeout: 1000 }).catch(() => null);
     const initialPaint = fixedCandidate ? await viewportPng() : null;
+    let paintStable = !!initialPaint?.length;
     const before = await recorder.evaluate(probe => probe.read());
     const input = await send(point);
     const samples = [];
     for (const delay of [45, 105, 350]) {
       await page.waitForTimeout(delay);
       samples.push(await recorder.evaluate(probe => probe.read()));
+      if (paintStable) {
+        const paint = await viewportPng();
+        paintStable = !!paint && initialPaint.equals(paint);
+      }
     }
     const event = await recorder.evaluate(probe => probe.event());
-    const finalPaint = initialPaint?.length && event?.trusted ? await viewportPng() : null;
     return {
       status: 'sampled', input, event, context,
-      ...(fixedCandidate && { paintStable: !!finalPaint?.length && initialPaint.equals(finalPaint) }),
+      ...(fixedCandidate && { paintStable }),
       samples: [before, ...samples].map(({ ms, ...sample }) => ({ ms: ms - before.ms, ...sample })),
       ...(recordBefore && { beforeScreenshot }),
       screenshot: await screenshot(kind),
