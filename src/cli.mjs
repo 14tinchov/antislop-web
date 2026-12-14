@@ -9,6 +9,7 @@ import { compare, fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const usage = `Uso:
   npm run --silent style -- coverage <directorio extraído>
+  npm run style -- prepare <directorio extraído> --out <directorio privado nuevo>
   npm run style -- extract <URL pública> --out <directorio nuevo> [--settle-ms <0-30000>]
   npm run style -- compare <URL o HTML local> --reference <directorio extraído> --out <directorio nuevo> [--settle-ms <0-30000>]
   npm run style -- analyze <directorio extraído> --out <directorio nuevo> [--model <proveedor/modelo>] [--agents|--media-layers|--opening-map] [--skill-library <directorio>]
@@ -151,6 +152,18 @@ async function main() {
   if (command === 'coverage') {
     if (positionals.length !== 2 || Object.keys(values).length) throw new Error(usage);
     return reportCoverage(input);
+  }
+  if (command === 'prepare') {
+    if (positionals.length !== 2 || !values.out || Object.keys(values).length !== 1) throw new Error(usage);
+    const { prepareSpecialists } = await import('./specialists.mjs');
+    const capture = await readEvidence(input);
+    const measured = fingerprint(capture);
+    await mkdir(resolve(values.out, '..'), { recursive: true });
+    await mkdir(values.out, { mode: 0o700 });
+    const { packets } = await prepareSpecialists({ capture, measured, directory: input, out: values.out });
+    const file = join(values.out, 'packets.json');
+    await writeFile(file, JSON.stringify(packets, null, 2) + '\n', { mode: 0o600 });
+    return console.log(file);
   }
   const captures = command === 'extract' || command === 'compare';
   const referenceRequired = command === 'compare' || command === 'review';
