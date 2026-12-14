@@ -39,23 +39,40 @@ function checkLicenses(root, dependencies) {
     for (const name of Object.keys({ ...metadata.dependencies, ...metadata.optionalDependencies })) {
       const path = `node_modules/${name}`;
       const record = packages[path];
-      if (!record || record.dev || !validRuntime(require, join(project, path), name, record)) {
-        report(`${path}/package.json`, 'runtime-license');
-      }
+      const rule = runtimeProblem(require, join(project, path), name, record);
+      if (rule) report(`${path}/package.json`, rule);
     }
   }
 }
 
-function validRuntime(require, directory, name, record) {
+function runtimeProblem(require, directory, name, record) {
+  if (!record || record.dev) return 'runtime-license';
+  const file = join(directory, 'package.json');
+  let entry;
   try {
-    const file = join(directory, 'package.json');
     const stat = lstatSync(directory, { throwIfNoEntry: false });
-    if (!stat) return record.optional === true;
-    if (!stat.isDirectory() || !lstatSync(file).isFile() || require.resolve(`${name}/package.json`) !== file) return false;
-    const entry = JSON.parse(readFileSync(file));
-    return entry.name === name && entry.version === record.version && entry.license === record.license;
+    if (!stat && record.optional) return;
+    if (!stat?.isDirectory() || !lstatSync(file).isFile() || require.resolve(`${name}/package.json`) !== file) {
+      return 'runtime-license';
+    }
+    entry = JSON.parse(readFileSync(file));
+    if (entry.name !== name || entry.version !== record.version || entry.license !== record.license) {
+      return 'runtime-license';
+    }
   } catch {
-    return false;
+    return 'runtime-license';
+  }
+  try {
+    const reference = JSON.parse(readFileSync(join(checkout, 'node_modules', name, 'package.json')));
+    if (entry.main !== reference.main || !isDeepStrictEqual(entry.exports, reference.exports)) return 'invalid-import';
+    const main = join(directory, reference.main ?? 'index.js');
+    const esm = reference.exports?.['.']?.import;
+    if (require.resolve(name) !== main) return 'invalid-import';
+    for (const target of esm ? [main, join(directory, esm)] : [main]) {
+      if (!lstatSync(target).isFile() || realpathSync(target) !== target) return 'invalid-import';
+    }
+  } catch {
+    return 'invalid-import';
   }
 }
 

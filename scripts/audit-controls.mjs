@@ -44,7 +44,7 @@ test('the installed package passes and isolated defects fail', async t => {
       assert.ok(output.includes(`${entry}: ${rule}`), output);
     });
   }
-  await t.test('installed runtime license', async t => {
+  await t.test('installed runtime licenses and entry points', async t => {
     const project = await mkdtemp(join(tmpdir(), 'audit-license-'));
     t.after(() => rm(project, { recursive: true, force: true }));
     const modules = join(project, 'node_modules');
@@ -53,19 +53,28 @@ test('the installed package passes and isolated defects fail', async t => {
     const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
     for (const [path, record] of Object.entries(lock.packages)) {
       if (!path || record.dev) continue;
-      const manifest = join(path, 'package.json');
       try {
-        await cp(join(dirname(dirname(installed)), manifest), join(project, manifest));
+        await cp(join(dirname(dirname(installed)), path), join(project, path), { recursive: true });
       } catch (error) {
         if (!record.optional || error.code !== 'ENOENT') throw error;
       }
     }
     assert.equal(audit(root).status, 0);
     const file = join(modules, 'pngjs', 'package.json');
-    const manifest = JSON.parse(await readFile(file, 'utf8'));
-    await writeFile(file, JSON.stringify({ ...manifest, license: 'UNLICENSED' }));
-    const { status, output } = audit(root);
-    assert.equal(status, 1);
-    assert.ok(output.includes('pngjs/package.json: runtime-license'), output);
+    const original = await readFile(file, 'utf8');
+    await writeFile(file, JSON.stringify({ ...JSON.parse(original), license: 'UNLICENSED' }));
+    const changed = audit(root);
+    assert.equal(changed.status, 1);
+    assert.ok(changed.output.includes('pngjs/package.json: runtime-license'), changed.output);
+    await writeFile(file, original);
+    for (const entry of ['pngjs/lib/png.js', 'playwright/index.mjs']) {
+      const target = join(modules, entry);
+      const contents = await readFile(target);
+      await rm(target);
+      const missing = audit(root);
+      assert.equal(missing.status, 1, entry);
+      assert.ok(missing.output.includes('invalid-import'), missing.output);
+      await writeFile(target, contents);
+    }
   });
 });
