@@ -26,14 +26,17 @@ export function differentialPair(a,b,tolerance=2) {
   const dy=b.y-a.y,previous=new Map(a.rows.map(r=>[r.id,r])),tracks=[];
   for(const r of b.rows){
     const p=previous.get(r.id);
-    if(!p||p.parent!==r.parent||!Number.isSafeInteger(r.id)||!p.box?.every(Number.isFinite)||!r.box?.every(Number.isFinite))continue;
+    if(!p||p.parent!==r.parent||p.kind!==r.kind||!Number.isSafeInteger(r.id)||p.box?.length!==4||r.box?.length!==4||!p.box.every(Number.isFinite)||!r.box.every(Number.isFinite))continue;
     const dx=r.box[0]-p.box[0],sy=r.box[1]-p.box[1],residual=sy+dy;
     const stationary=Math.abs(dx)<=tolerance&&Math.abs(sy)<=tolerance;
     const geometry=Math.abs(dy)<=tolerance?(stationary?'stationary':'motion-at-fixed-scroll'):Math.abs(dx)<=tolerance&&Math.abs(residual)<=tolerance?'scroll-following':stationary?'viewport-stationary':'relative-motion';
-    tracks.push({node:r.id,role:role(r),geometry,properties:changes(p,r,tolerance)});
+    tracks.push({node:r.id,role:role(r),geometry,properties:changes(p,r,tolerance),
+      dx,screenDy:sy,scrollDy:dy,residual,position:r.position,
+      ...([p.opacity,r.opacity].every(Number.isFinite)&&{opacity:[p.opacity,r.opacity]})});
   }
   return {status:'sampled',tracks};
 }
+export const unchanged=t=>t?.geometry==='stationary'&&!t.properties.length;
 export function summarizeDifferentialMotion(frames) {
   const counts={},nodes={},cycles=[];
   let pairs=0;
@@ -51,7 +54,6 @@ export function summarizeDifferentialMotion(frames) {
     const settled=frames[i-2],returned=frames[i+1];
     if(settled?.phase!=='settled'||!comparable(settled,a)||!comparable(a,returned)||!close(settled.y,a.y,2)||!close(a.y,returned.y,2))continue;
     const stable=differentialPair(settled,a),back=differentialPair(a,returned);
-    const unchanged=t=>t?.geometry==='stationary'&&!t.properties.length;
     const holdMap=new Map(stable.tracks.map(t=>[t.node,t])),returnMap=new Map(back.tracks.map(t=>[t.node,t]));
     for(const t of pair.tracks)if(t.properties.length&&unchanged(holdMap.get(t.node))&&unchanged(returnMap.get(t.node)))cycles.push({node:t.node,role:t.role,properties:t.properties,holdFrame:a.id,reverseFrame:b.id,returnFrame:returned.id});
   }

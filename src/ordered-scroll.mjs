@@ -184,7 +184,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   const paintedInteractions = [];
   let expectedViewport, cssHints, lateInteractionReplay, consent;
   let termination = 'limit';
-  let cdp, failure, motionVideo;
+  let cdp, failure, motionVideo, inputMethod;
   try {
     recording?.event('navigation-start');
     const response = await page.goto(target.href, { waitUntil:'domcontentloaded', timeout:25000 });
@@ -220,7 +220,8 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       frames.push(frame); recording?.event('ordered-sample',{frame:frame.id,phase,y:frame.y,max:frame.max}); return frame;
     };
     const gesture = async delta => {
-      recording?.event('input',{delta,method:cdp?'touch':'wheel'});
+      inputMethod = cdp ? 'touch' : 'wheel';
+      recording?.event('input',{delta,method:inputMethod});
       if (cdp) await swipeScene(page,cdp,delta); else await page.mouse.wheel(0,delta);
       await page.waitForTimeout(gestureWaitMs);
     };
@@ -274,8 +275,8 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     await cdp?.detach().catch(()=>{}); await page.close().catch(()=>{});
     if(recording)motionVideo=await recording.finish(duration);
   }
-  if(failure)return { status:frames.length?'partial':'unavailable',termination,reason:failure,expectedViewport,cssHints,consent,paintedInteractions,frames,...(motionVideo&&{motionVideo}),...(lateInteractionReplay&&{lateInteractionReplay}) };
+  if(failure)return { status:frames.length?'partial':'unavailable',termination,inputMethod,reason:failure,expectedViewport,cssHints,consent,paintedInteractions,frames,...(motionVideo&&{motionVideo}),...(lateInteractionReplay&&{lateInteractionReplay}) };
   const stationaryPaint=await sampleStationaryPaint(frames,out,profile);
   const viewportDrift=frames.some(f=>f.horizontalOverflow>1||f.viewport.some((v,i)=>Math.abs(v-expectedViewport[i])>1));
-  return { status:termination==='bottom'&&!viewportDrift?'captured':'partial', termination, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
+  return { status:termination==='bottom'&&!viewportDrift?'captured':'partial', termination, inputMethod, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
 }

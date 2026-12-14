@@ -1,0 +1,92 @@
+import { differentialPair, unchanged } from './differential-motion.mjs';
+
+const progress = frame => Number((frame.y / frame.max).toFixed(5));
+const byNode = (a, b) => new Map(differentialPair(a, b).tracks.map(track => [track.node, track]));
+const reverses = (a, b, threshold) => Math.abs(a) > threshold && Math.abs(b) > threshold && a * b < 0;
+
+function interruption(trace, frames, viewportDrift) {
+  if (!frames.length) return 'missing';
+  if (viewportDrift) return 'viewport-drift';
+  if (trace.termination !== 'bottom') {
+    return ['limit', 'stalled', 'root-changed'].includes(trace.termination) ? trace.termination : 'error';
+  }
+  const first = frames[0], last = frames.at(-1);
+  if (trace.frames.length !== frames.length || trace.truncated) return 'truncated';
+  if (trace.status !== 'captured' ||
+      first.phase !== 'opening' || last.phase !== 'end' || last.max <= 0 || Math.abs(last.y - last.max) > 4) return 'incomplete';
+  for (const [i, frame] of frames.entries()) {
+    if (frame.root !== first.root) return 'root-changed';
+    if (frame.horizontalOverflow > 1 || frame.viewport.some((v, axis) => Math.abs(v - first.viewport[axis]) > 1)) return 'viewport-drift';
+    if (frame.id !== i || (i && Math.abs(frame.y - frames[i - 1].y) > first.viewport[1])) return 'discontinuity';
+    if (frame.supplementalMotion?.capped || frame.truncated) return 'truncated';
+    if (Math.abs(frame.afterY - frame.y) > 2 || frame.stability === false) return 'unstable';
+  }
+}
+
+function effects(back, forward) {
+  const kinds = [];
+  const resized = back.properties.includes('projected-size') || forward.properties.includes('projected-size');
+  if (!resized && reverses(back.dx, forward.dx, 2)) kinds.push('horizontal');
+  if (forward.opacity && back.opacity && reverses(back.opacity[1] - back.opacity[0], forward.opacity[1] - forward.opacity[0], .02)) {
+    kinds.push('opacity');
+  }
+  if (!resized && forward.position !== 'fixed' && back.position !== 'fixed' && reverses(back.residual, forward.residual, 2)) {
+    if (Math.abs(forward.screenDy) <= 2 && Math.abs(back.screenDy) <= 2) {
+      if (forward.position === 'sticky' || forward.properties.some(p => p === 'transform' || p === 'translate')) kinds.push('pin');
+    } else if (reverses(back.screenDy, forward.screenDy, 2)) {
+      kinds.push('vertical-parallax');
+    }
+  }
+  return kinds;
+}
+
+export function scrollJourney(trace, frames, viewportDrift) {
+  const inputMethod = ['touch', 'wheel'].includes(trace?.inputMethod) ? trace.inputMethod : 'unknown';
+  const reason = interruption(trace, frames, viewportDrift);
+  const limitations = 'Sampled boxes and computed opacity only. Correlation does not establish a driver, easing, painted visibility or exact boundaries.';
+  if (reason) return {status:'unverified', inputMethod, interruption:reason, tracks:[], limitations};
+
+  const tracks = new Map();
+  const counts = {text:0, media:0, layer:0};
+  let capped = false, unmatchedReturns = 0;
+  for (let i = 0; i + 3 < frames.length; i++) {
+    const [settled, hold, reverse, returned] = frames.slice(i, i + 4);
+    if (settled.phase !== 'settled' || hold.phase !== 'hold' || reverse.phase !== 'reverse' || returned.phase !== 'return') continue;
+    if (Math.abs(returned.y - hold.y) > 2) {
+      unmatchedReturns++;
+      continue;
+    }
+    if (hold.y - reverse.y <= 4 || returned.y - reverse.y <= 4 ||
+        [settled, hold, reverse, returned].some(f => f.max !== hold.max || f.y < 0 || f.y > f.max)) continue;
+    const pause = byNode(settled, hold), back = byNode(hold, reverse), restored = byNode(hold, returned);
+    for (const forward of differentialPair(reverse, returned).tracks) {
+      const {node, role, dx, screenDy, scrollDy, residual, opacity} = forward;
+      const retreat = back.get(node);
+      if (!retreat || !unchanged(pause.get(node)) || !unchanged(restored.get(node))) continue;
+      const kinds = effects(retreat, forward);
+      if (!kinds.length) continue;
+      const track = tracks.get(node) ?? {node, role, intervals:[]};
+      if (track.intervals.length >= 6 || (!tracks.has(node) && counts[role] >= 8)) {
+        capped = true;
+        continue;
+      }
+      track.intervals.push({
+        kinds, progress:[progress(reverse), progress(returned)], dx, screenDy, scrollDy, residual,
+        ...(kinds.includes('pin') && {positioning:forward.position === 'sticky' ? 'sticky' : 'transformed'}),
+        ...(kinds.includes('opacity') && {opacity}),
+        holdFrames:[settled.id, hold.id], reversalFrames:[hold.id, reverse.id, returned.id],
+        returnErrorPx:returned.y - hold.y,
+      });
+      if (!tracks.has(node)) {
+        counts[role]++;
+        tracks.set(node, track);
+      }
+    }
+  }
+  return {status:tracks.size ? 'observed' : 'unverified', inputMethod, tracks:[...tracks.values()], unmatchedReturns, capped, limitations};
+}
+
+export function journeyGuidance(summaries) {
+  if (!summaries.some(s => s?.architecture?.scrollJourney?.status === 'observed')) return [];
+  return ['Use only observed scrollJourney intervals for each profile and role. Preserve the measured channels and their signs at the sampled scroll progress. Hold the state on pause and retrace it on reversal. The vertical residual is screenDy + scrollDy in pixels. Do not animate ordinary document displacement or extrapolate across interruptions. Keep native wheel and touch input and respect reduced motion.'];
+}

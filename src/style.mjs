@@ -5,6 +5,7 @@ import { compareActionFacts, compareSceneGeometry, openingAnimationFacts, openin
 import { compareTypography } from './typography.mjs';
 import { compareVisual } from './visual.mjs';
 import { openingSequence } from './opening-sequence.mjs';
+import { journeyGuidance } from './scroll-journey.mjs';
 
 const profileNames = ['desktop', 'tablet', 'mobile'];
 const roles = ['display', 'heading', 'body', 'control'];
@@ -145,6 +146,7 @@ export function promptFor(brief) {
     'Las familias indican el carácter tipográfico. Si no tienes una licencia para usarlas, elige sustitutas y ajusta sus proporciones.',
     'Adapta la composición al contenido nuevo. Conserva las relaciones de escala, posición y peso visual observadas sin reconstruir el layout original.',
     ...openingInstructions(brief.profiles),
+    ...journeyGuidance(Object.values(brief.orderedScroll ?? {})),
     ...(Object.values(brief.profiles).some(run => run.declaredOpeningTiming?.length) ? [
       'declaredOpeningTiming describe efectos que el navegador expuso al llegar. Usa sus tiempos y curvas como guía, no como una medición del inicio, el fin o la duración visible de la intro. Una línea de tiempo de scroll no se reproduce con una duración en milisegundos.',
     ] : []),

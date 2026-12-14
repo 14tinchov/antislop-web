@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { appendOrderedScroll, summarizeOrderedScroll } from '../src/ordered-scroll-analysis.mjs';
+import { promptFor } from '../src/style.mjs';
+
+function capture(rate = 1) {
+  const samples = [['opening',0], ['forward',200], ['settled',200], ['hold',200], ['reverse',0], ['return',200], ['forward',400], ['end',400]];
+  const frames = samples.map(([phase,y], id) => ({
+    id, phase, y, max:400, root:'document', viewport:[800,600],
+    rows:[{id:1, parent:0, kind:'media', box:[0,300-y*rate,120,100], position:'static', opacity:1}],
+  }));
+  return {status:'captured', termination:'bottom', inputMethod:'wheel', frames};
+}
+
+function prompts(measurements) {
+  return [
+    promptFor({profiles:{}, orderedScroll:{desktop:measurements}}),
+    appendOrderedScroll('base', {profiles:{desktop:{measurements, groups:[]}}}),
+  ];
+}
+
+test('both prompts distinguish a 50px vertical residual from native 200px displacement', () => {
+  const native = summarizeOrderedScroll(capture());
+  assert.deepEqual(native.architecture.scrollJourney.tracks, []);
+  for (const prompt of prompts(native)) assert.doesNotMatch(prompt, /Use only observed scrollJourney/);
+
+  const measured = summarizeOrderedScroll(capture(.75));
+  const journey = measured.architecture.scrollJourney;
+  assert.equal(journey.inputMethod, 'wheel');
+  assert.equal(journey.status, 'observed');
+  assert.deepEqual(journey.tracks, [{node:1, role:'media', intervals:[{
+    kinds:['vertical-parallax'], progress:[0,.5], dx:0, screenDy:-150, scrollDy:200, residual:50,
+    holdFrames:[2,3], reversalFrames:[3,4,5], returnErrorPx:0,
+  }]}]);
+  for (const prompt of prompts(measured)) {
+    assert.match(prompt, /Use only observed scrollJourney/);
+    assert.match(prompt, /"residual":\s*50/);
+  }
+});
+
+test('touch samples distinguish a pinned layer, fixed decoration and a horizontal fade', () => {
+  const trace = capture();
+  trace.inputMethod = 'touch';
+  for (const {rows,y} of trace.frames) {
+    for (const position of ['sticky', 'fixed']) rows.push({...rows[0], id:rows.length+1, position, box:[0,0,100,100]});
+    rows.push({...rows[0], id:4, kind:'text', box:[100-y/4,300-y,100,100], opacity:y/400});
+  }
+  const {inputMethod, tracks} = summarizeOrderedScroll(trace).architecture.scrollJourney;
+  assert.equal(inputMethod, 'touch');
+  assert.deepEqual(tracks.map(t => t.node), [2,4]);
+  assert.deepEqual(tracks[0].intervals[0].kinds, ['pin']);
+  assert.equal(tracks[0].intervals[0].positioning, 'sticky');
+  const [reveal] = tracks[1].intervals;
+  assert.deepEqual(reveal.kinds, ['horizontal','opacity']);
+  assert.equal(reveal.dx, -50);
+  assert.deepEqual(reveal.opacity, [0,.5]);
+});
+
+test('repeated text nodes do not crowd media out of the bounded journey', () => {
+  const trace = capture(.75);
+  for (const {rows} of trace.frames) {
+    rows.unshift(...Array.from({length:20}, (_,i) => ({...rows[0], id:i+2, kind:'text'})));
+  }
+  const journey = summarizeOrderedScroll(trace).architecture.scrollJourney;
+  assert.equal(journey.capped, true);
+  assert.equal(journey.tracks.filter(t => t.role === 'text').length, 8);
+  assert.equal(journey.tracks.filter(t => t.role === 'media').length, 1);
+});
+
+test('missing, interrupted or unproven cycles do not earn scroll guidance', () => {
+  assert.equal(summarizeOrderedScroll().architecture.scrollJourney.interruption, 'missing');
+  const interrupted = summarizeOrderedScroll({...capture(.75), termination:'limit'}).architecture.scrollJourney;
+  assert.equal(interrupted.interruption, 'limit');
+  assert.equal(interrupted.inputMethod, 'wheel');
+  for (const mutate of [
+    t => t.truncated = true,
+    t => t.frames.pop(),
+    t => t.frames[2].stability = false,
+    t => t.frames[3].rows[0].box[1] += 20,
+    t => t.frames[4].id++,
+    t => t.frames[4].viewport[0] += 2,
+    t => t.frames[4].root = 'nested',
+    t => t.frames[4].rows[0].parent++,
+    t => t.frames[4].y = 200,
+    t => t.frames[4].rows[0].box[2] += 30,
+    t => t.frames[5].y += 10,
+    t => t.frames[5].rows[0].box[1] += 20,
+    t => t.frames[5].afterY = 180,
+    t => t.frames[5].phase = 'forward',
+  ]) {
+    const trace = capture(.75);
+    mutate(trace);
+    const summary = summarizeOrderedScroll(trace);
+    assert.equal(summary.architecture.scrollJourney.status, 'unverified', String(mutate));
+    for (const prompt of prompts(summary)) assert.doesNotMatch(prompt, /Use only observed scrollJourney/);
+  }
+});

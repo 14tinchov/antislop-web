@@ -48,6 +48,7 @@
     "src/portable-temporal-details.mjs",
     "src/probe.mjs",
     "src/scene-input.mjs",
+    "src/scroll-journey.mjs",
     "src/skill-library.mjs",
     "src/specialist-facts.mjs",
     "src/specialists.mjs",

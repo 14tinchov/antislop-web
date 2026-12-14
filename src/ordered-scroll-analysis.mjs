@@ -1,5 +1,6 @@
 import { portableStationaryPaint } from './stationary-paint.mjs';
 import { summarizeDifferentialMotion } from './differential-motion.mjs';
+import { scrollJourney, journeyGuidance } from './scroll-journey.mjs';
 import { portableTemporalDetails, temporalDetailsForFrames, temporalDetailFrameGroups, gestureGuidance, scrollPaintGuidance } from './portable-temporal-details.mjs';
 import { portableDetailContract, selectDetailFrames, detailContractForFrames, detailGuidance } from './portable-detail-contract.mjs';
 import { portableScrollTranslation, translationGuidance } from './portable-scroll-translation.mjs';
@@ -117,7 +118,7 @@ function stageMeasurements(frames) {
 }
 export function summarizeOrderedScroll(trace){
   const available=validFrames(trace);
-  if(!available.length)return {status:'unavailable',termination:'missing'};
+  if(!available.length)return {status:'unavailable',termination:'missing',architecture:{scrollJourney:scrollJourney(trace, available)}};
   const frames=available, first=frames[0],height=first.viewport[1],last=frames.at(-1);
   const viewportDrift=trace.viewportDrift===true||(Array.isArray(trace.expectedViewport)&&frames.some(f=>f.viewport.some((v,i)=>Math.abs(v-trace.expectedViewport[i])>1)));
   const gaps=frames.slice(1).filter((f,i)=>f.y-frames[i].y>height).length;
@@ -129,7 +130,7 @@ export function summarizeOrderedScroll(trace){
     ...(stages&&{stageMeasurements:stages}),...(trace.motionVideo&&{motionVideo:summarizeMotionRecording(trace.motionVideo)}),
     centralPaintSequence:frames.filter(f=>f.centralPaint&&f.image&&(!Number.isFinite(f.afterY)||Math.abs(f.afterY-f.y)<=12)).slice(0,64).map(f=>({frame:f.id,at:round(f.y/height),phase:f.phase,palette:safePalette(f.centralPaint,5)})),
     surfaceSequence:frames.filter(f=>f.surfacePalette&&['opening','forward','end'].includes(f.phase)).map(f=>({frame:f.id,at:round(f.y/height),palette:safePalette(f.surfacePalette)})),
-    effectCandidates:effects(frames,height),paintOverlays:overlays(frames),architecture:{...summarizeAnimationArchitecture(frames,trace),portableTranslation:portableScrollTranslation(frames,trace),roleTrajectories:portableRoleTrajectories(frames,trace),differentialMotion:summarizeDifferentialMotion(frames),stationaryPaint:portableStationaryPaint(trace.stationaryPaint)},details:{...summarizeDetails(frames),portableDetails:portableDetailContract(frames,trace),temporalDetails:portableTemporalDetails(frames,trace)},limitations:'Candidate groups are not independent effects; geometry and CSS do not establish causal mechanism. Peripheral colors can include artwork.'};
+    effectCandidates:effects(frames,height),paintOverlays:overlays(frames),architecture:{...summarizeAnimationArchitecture(frames,trace),portableTranslation:portableScrollTranslation(frames,trace),roleTrajectories:portableRoleTrajectories(frames,trace),differentialMotion:summarizeDifferentialMotion(frames),scrollJourney:scrollJourney(trace,frames,viewportDrift),stationaryPaint:portableStationaryPaint(trace.stationaryPaint)},details:{...summarizeDetails(frames),portableDetails:portableDetailContract(frames,trace),temporalDetails:portableTemporalDetails(frames,trace)},limitations:'Candidate groups are not independent effects; geometry and CSS do not establish causal mechanism. Peripheral colors can include artwork.'};
 }
 export function compareOrderedScroll(reference,candidate){
   return Object.fromEntries(['desktop','mobile'].map(profile=>{const a=summarizeOrderedScroll(reference.runs[profile]?.orderedScroll),b=summarizeOrderedScroll(candidate.runs[profile]?.orderedScroll);return [profile,{reference:a,candidate:b,status:a.coverage==='complete-sampled'&&b.coverage==='complete-sampled'?'measured':'incomplete',paintedInteraction:comparePaintedInteractions(a.architecture,b.architecture),detailTracks:compareDetailTracks(a.details,b.details)}];}));
@@ -230,6 +231,8 @@ export async function analyzeOrderedScroll({capture,directory,model,run=runVisua
   return {version:1,profiles};
 }
 export function appendOrderedScroll(prompt,report){
+  const summaries = Object.values(report.profiles).map(p => p.measurements);
+  prompt = [prompt, ...journeyGuidance(summaries)].join('\n\n');
   const timed=Object.values(report.profiles).map(p=>p.measurements?.details?.temporalDetails);
   const temporalGuidance=[...(timed.some(t=>t?.gestures?.records?.some(r=>r.changes.length))?[gestureGuidance]:[]),...(timed.some(t=>t?.scrollPaint?.status==='observed')?[scrollPaintGuidance]:[])].map(s=>'\n\n'+s).join('');
   const opticalDetail = Object.values(report.profiles).some(p=>p.measurements?.details?.portableDetails?.status==='observed') ? '\n\n'+detailGuidance : '';
