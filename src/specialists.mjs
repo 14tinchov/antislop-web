@@ -241,7 +241,7 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
       continue;
     }
     const sheet = `${role}.png`;
-    await writeFile(join(out, sheet), PNG.sync.write(compose(ids.map(name => ({ name, image: images.get(name) })))),
+    if (out) await writeFile(join(out, sheet), PNG.sync.write(compose(ids.map(name => ({ name, image: images.get(name) })))),
       { mode: 0o600 });
     const scenes = heroPhase ? sequence.map(frame => ({ ...frame, profile: 'desktop', viewport: desktop.viewport })) : ids.map(id => {
       const [profile, ...state] = id.split('-');
@@ -250,17 +250,18 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
     const measurements = sceneOnly || heroPhase ? null : roleFacts(template, facts, measured, scenes);
     const evidenceIds = measurements ? [...ids, 'facts'] : ids;
     const instructions = roleInstructions(role, config, facts, ids);
-    const prompt = [
-      instructions,
+    const context = [
       ...(heroPhase ? [`Cronología de capturas (intervalos de tiempo y scroll, no instantes exactos): ${JSON.stringify(sequence)}`] : []),
       ...(measurements ? [`facts: ${JSON.stringify(measurements)}`] : []),
-    ].join('\n');
-    packets.roles[role] = { ...packet, status: 'ready', scenes, evidenceIds, sheet, instructions, prompt, measurements };
+    ];
+    const prompt = [instructions, ...context].join('\n');
+    const hostPrompt = [roleInstructions(role, config, facts, ids, true), JSON.stringify(scenes), ...context].join('\n');
+    packets.roles[role] = { ...packet, status: 'ready', scenes, evidenceIds, sheet, instructions, prompt, hostPrompt, measurements };
   }
   return { facts, packets };
 }
 
-function roleInstructions(role, { template, fields, question, heroPhase, sceneOnly }, facts, ids) {
+function roleInstructions(role, { template, fields, question, heroPhase, sceneOnly }, facts, ids, host = false) {
   const typography = template === 'typography';
   const sources = sceneOnly || heroPhase ? 'escenas adjuntas' : 'escenas adjuntas o facts';
   const layout = typography ? 'a tamaño original, una fila por momento' : sceneOnly ? 'a tamaño original' : 'máximo tres columnas';
@@ -280,6 +281,14 @@ function roleInstructions(role, { template, fields, question, heroPhase, sceneOn
     typography
       ? 'Puedes mencionar familias tipográficas seguras de facts si aportan. No transcribas otros nombres, marcas, textos, identificadores, URL ni archivos de la referencia. No incluyas código. Usa español.'
       : 'No transcribas nombres, marcas, textos, identificadores, URL ni archivos de la referencia. No incluyas código. Usa español.',
+    host ? [
+      'Return only JSON in this format, replacing the examples with actual values:',
+      JSON.stringify({ version: 1, role, findings: [{ profile: 'desktop', field: fields[0], confidence: 'observed',
+        detail: 'Qualitative visual description', evidence: heroPhase ? ['frame-id', 'another-frame-id'] : ['scene-id'], phase: heroPhase }] }),
+      'Use observed or inferred. One profile per finding. Omit unsupported findings instead of using null. An empty array means abstention.',
+      `Cite ${heroPhase ? `two to ${maxCitations} distinct ${heroPhase} frames` : `one to ${maxCitations} distinct scenes or facts when supplied`} for that profile.`,
+      `Use plain prose without numbers, commands or links, at most ${detailLimit} characters.`,
+    ].join('\n') :
     `Devuelve solo un objeto JSON, con las claves indicadas. Cada valor es null si falta evidencia, o { "confidence": "observado" | "inferido", "detail": "una o dos indicaciones concretas", "evidence": ["id"] }. Cada detail admite como máximo ${detailLimit} caracteres; prioriza rasgos discriminantes y procura no superar 450. Cita solo ${sources} (máximo ${maxCitations}). Una observación describe un dato visto, una inferencia es una lectura que no se midió.`,
     `Claves: ${fields.join(', ')}. Láminas en orden, de izquierda a derecha, ${layout}: ${ids.join(', ')}.`,
   ].join('\n');
