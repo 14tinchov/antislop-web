@@ -58,7 +58,8 @@ export function consentFact(value) {
 async function navigationState(page, options = {}) {
   return page.evaluate(({open,close,trigger,collect,controlled,parents}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
-    const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
+    const candidates = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')];
+    const controls = candidates.filter(e => {
       const b = e.getBoundingClientRect();
       const left = Math.max(0,b.left), top = Math.max(0,b.top);
       const right = Math.min(innerWidth,b.right), bottom = Math.min(innerHeight,b.bottom);
@@ -92,21 +93,31 @@ async function navigationState(page, options = {}) {
       }
       return {selector:':root>'+path.join('>'),clip:bounds(element)};
     }
-    const detached = collect === 'settled' && [...parents].filter(([parent]) => !parent.isConnected);
+    function regionScope(parent) {
+      const region = parent.closest(`${regionSelector},header,[role="banner"]`) ?? parent;
+      return JSON.stringify([region.localName,region.id,region.role,region.ariaLabel]);
+    }
+    if (collect === 'before') {
+      for (const element of candidates) {
+        const parent = element.parentElement;
+        if (parent && !parents.has(parent)) parents.set(parent, {id:parents.size,scope:regionScope(parent)});
+      }
+    }
+    const detached = new Map();
+    if (collect === 'settled') {
+      for (const [parent,{id,scope}] of parents) {
+        if (parent.isConnected) continue;
+        if (!detached.has(scope)) detached.set(scope, []);
+        detached.get(scope).push(id);
+      }
+    }
     const probes = collect && nonTriggers.flatMap(({element,label}) => {
       if (collect === 'settled' && panel && !panel.contains(element)) return [];
       if (collect === 'settled' && targets.length && !targets.some(region => region.contains(element))) return [];
       const parent = element.parentElement;
-      if (!parents.has(parent)) {
-        const region = parent.closest(`${regionSelector},header,[role="banner"]`) ?? parent;
-        const scope = JSON.stringify([region.localName,region.id,region.role,region.ariaLabel]);
-        if (collect === 'settled') {
-          const keys = detached.flatMap(([,prior]) => prior.scope === scope ? [JSON.stringify([prior.id,label])] : []);
-          return [{...probe(element), keys}];
-        }
-        parents.set(parent, {id:parents.size,scope});
-      }
-      return [{...probe(element), keys:[JSON.stringify([parents.get(parent).id,label])]}];
+      const prior = parents.get(parent);
+      const ids = prior ? [prior.id] : detached.get(regionScope(parent)) ?? [];
+      return [{...probe(element), keys:ids.map(id => JSON.stringify([id,label]))}];
     });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
