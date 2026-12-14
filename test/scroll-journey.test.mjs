@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { chromium } from 'playwright';
+import { sampleChoreography } from '../src/ordered-scroll.mjs';
 import { appendOrderedScroll, summarizeOrderedScroll } from '../src/ordered-scroll-analysis.mjs';
 import { promptFor } from '../src/style.mjs';
 
@@ -82,6 +84,22 @@ test('repeated text nodes do not crowd media out of the bounded journey', () => 
   assert.equal(journey.capped, true);
   assert.equal(journey.tracks.filter(t => t.role === 'text').length, 8);
   assert.equal(journey.tracks.filter(t => t.role === 'media').length, 1);
+});
+
+test('dropping primary rows invalidates the sampled journey', async () => {
+  const browser = await chromium.launch({channel:'chromium'});
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<style>div{position:absolute;font-size:32px}</style>' + '<div>Marker</div>'.repeat(1200));
+    assert.equal((await page.evaluate(sampleChoreography)).truncated, false);
+    await page.evaluate(() => document.body.append(document.querySelector('div').cloneNode(true)));
+    const sample = await page.evaluate(sampleChoreography);
+    const trace = capture(.75);
+    trace.frames[0].truncated = sample.truncated;
+    assert.equal(summarizeOrderedScroll(trace).architecture.scrollJourney.interruption, 'truncated');
+  } finally {
+    await browser.close();
+  }
 });
 
 test('missing, interrupted or unproven cycles do not earn scroll guidance', () => {

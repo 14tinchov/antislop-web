@@ -39,7 +39,7 @@ export function sampleChoreography() {
     properties: [...new Set((a.effect?.getKeyframes?.() ?? []).flatMap(k => Object.keys(k)))].filter(k => !['offset','computedOffset','easing','composite'].includes(k)).map(k => k.startsWith('--') ? 'custom-property' : k)
   }));
   const runtimeHints = { gsap: !!window.gsap, scrollTrigger: !!window.ScrollTrigger, lenis: !!window.Lenis };
-  let inspected = 0;
+  let inspected = 0, truncated = false;
   for (const el of document.querySelectorAll('body *')) {
     if (++inspected > 12000) { supplementalCapped = true; break; }
     const b = bounds(el);
@@ -114,7 +114,7 @@ export function sampleChoreography() {
     const primaryEligible = primary && !ordinarySmallText;
     const supplemental = !primaryEligible && temporalCandidate;
     if (!primaryEligible && !supplemental) continue;
-    if (primaryEligible && rows.length >= 1200) continue;
+    if (primaryEligible && rows.length >= 1200) { truncated = true; continue; }
     if (supplemental && supplementalRows.length >= supplementalLimit) { supplementalCapped = true; continue; }
     const effectiveColor = css.webkitTextFillColor || css.color;
     let ancestor = el.parentElement, group = id(el.parentElement || el);
@@ -138,7 +138,7 @@ export function sampleChoreography() {
       textLength: Math.min(10000, el.innerText?.trim().length ?? 0), artCount: Math.min(100, el.querySelectorAll('img,svg,canvas,video').length),
       ...(stageFacts.get(id(el))??{}) }))
     .filter(row => row.box[2] > 0 && row.box[3] > 0);
-  return { regions, y: round(state.root.scrollTop), max: round(state.root.scrollHeight - state.root.clientHeight), documentY: round(scrollY), viewport: [innerWidth,innerHeight], layoutViewport:[document.documentElement.clientWidth,document.documentElement.clientHeight], visualViewport:window.visualViewport?[visualViewport.width,visualViewport.height,visualViewport.scale]:null, scrollWidth:document.documentElement.scrollWidth, root: state.root === root ? 'document' : 'nested', clock: round(performance.now()), animations, runtimeHints, rows: [...rows, ...supplementalRows], detailRows, supplementalMotion: {count:supplementalRows.length, limit:supplementalLimit, capped:supplementalCapped} };
+  return { regions, truncated, y: round(state.root.scrollTop), max: round(state.root.scrollHeight - state.root.clientHeight), documentY: round(scrollY), viewport: [innerWidth,innerHeight], layoutViewport:[document.documentElement.clientWidth,document.documentElement.clientHeight], visualViewport:window.visualViewport?[visualViewport.width,visualViewport.height,visualViewport.scale]:null, scrollWidth:document.documentElement.scrollWidth, root: state.root === root ? 'document' : 'nested', clock: round(performance.now()), animations, runtimeHints, rows: [...rows, ...supplementalRows], detailRows, supplementalMotion: {count:supplementalRows.length, limit:supplementalLimit, capped:supplementalCapped} };
 }
 
 // Peripheral color fields are a heuristic, not an exact semantic palette.
