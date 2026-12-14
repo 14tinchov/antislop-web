@@ -35,5 +35,4 @@ jobs:
           mkdir -p "$package/test"
           cp test/example.test.mjs "$package/test/"
           cd "$package"
-          sed -i 's/font-size: 32px/font-size: 72px/' examples/synthetic.html
           node --test test/example.test.mjs
