@@ -3,7 +3,7 @@ import { consentFact, navigationFact, navigationInstructions, singleScreenFact }
 import { compositingFacts } from './optical-compositing.mjs';
 import { compareActionFacts, compareSceneGeometry, openingAnimationFacts, openingVideoFacts, videoCheckpoints } from './specialist-facts.mjs';
 import { compareTypography } from './typography.mjs';
-import { compareVisual, openingLayout } from './visual.mjs';
+import { compareVisual, firstViewComposition, openingLayout } from './visual.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { journeyGuidance } from './scroll-journey.mjs';
 
@@ -68,6 +68,10 @@ function profile(run, name) {
   const videoScenes = videoCheckpoints(run);
   const openingTiming = openingAnimationFacts(run).examples;
   const singleScreen = singleScreenFact(run, name);
+  const layout = openingLayout(run);
+  const visual = layout && run.visual?.initial?.composition
+    ? { ...run.visual, initial: { ...run.visual.initial, composition: firstViewComposition(run) } }
+    : run.visual;
   return {
     status: 'observed',
     viewport: run.viewport,
@@ -79,8 +83,8 @@ function profile(run, name) {
       text: palette(samples.filter(s => s.kind !== 'media' && s.text).map(s => s.type.color)),
     },
     geometry: { gaps: top(gaps, 7), radii: top(radii, 7) },
-    layout: openingLayout(run),
-    ...(run.visual && { visual: run.visual }),
+    layout,
+    ...(visual && { visual }),
     ...(videos.length && { videos }),
     ...(videoScenes.length && { videoScenes }),
     motion: {

@@ -11,7 +11,6 @@ import pngjs from 'pngjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
-import { firstViewComposition } from '../src/visual.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
@@ -107,8 +106,8 @@ test('the local example preserves responsive heading sizes without exporting sou
     const capture = structuredClone(evidence);
     const run = capture.runs.desktop;
     run.samples.find(sample => sample.tag === 'h1').paint.backgroundImage = 'linear-gradient(red, blue)';
+    run.visual.initial.composition.dominantMediaBox = { kind: 'gradient', widthPct: 39 };
     const openings = () => {
-      run.visual.initial.composition = firstViewComposition(run);
       const measured = fingerprint(capture);
       const adapted = portableBrief(measured);
       const facts = specialistFacts(capture, measured);
