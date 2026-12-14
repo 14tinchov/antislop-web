@@ -38,16 +38,16 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
     const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
-    for (const visible of [true, false]) {
-      await t.test(`header links cannot establish or obscure a ${visible ? 'visible' : 'transparent'} drawer`, async () => {
+    for (const [tag, visible] of [['nav', true], ['nav', false], ['div', true], ['div', false]]) {
+      await t.test(`utility links do not determine ${visible ? 'visible' : 'transparent'} ${tag} drawer state`, async () => {
         await page.setContent(`${meta}<style>
           header{display:flex;gap:12px}
           header:has([aria-expanded=true]) a{transform:translateX(${visible ? 0 : 20}px)}
-          nav{position:fixed;top:80px;bottom:0;left:0;width:300px;background:red;opacity:${Number(visible)}}
+          #drawer{position:fixed;top:80px;bottom:0;left:0;width:300px;background:red;opacity:${Number(visible)}}
         </style><header role="navigation" aria-label="Utility">
           <a href="#a">Home</a><a href="#b">Contact</a><a href="#c">News</a>
-          <button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true');document.querySelector('nav').hidden=this.ariaExpanded==='false'">Menu</button>
-        </header><nav hidden><a href="#item">About</a></nav>`);
+          <button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true');document.getElementById('drawer').hidden=this.ariaExpanded==='false'">Menu</button>
+        </header><${tag} id="drawer" hidden><a href="#item">About</a></${tag}>`);
         let settled;
         const navigation = await observeNamedNavigation(page, async phase => {
           if (phase === 'navigation-settled') settled = await pixel(page, 200);
