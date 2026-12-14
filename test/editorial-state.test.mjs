@@ -44,7 +44,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
           header{display:flex;gap:12px}
           header:has([aria-expanded=true]) a{transform:translateX(${visible ? 0 : 20}px)}
           nav{position:fixed;top:80px;bottom:0;left:0;width:300px;background:red;opacity:${Number(visible)}}
-        </style><header>
+        </style><header role="navigation" aria-label="Utility">
           <a href="#a">Home</a><a href="#b">Contact</a><a href="#c">News</a>
           <button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true');document.querySelector('nav').hidden=this.ariaExpanded==='false'">Menu</button>
         </header><nav hidden><a href="#item">About</a></nav>`);
