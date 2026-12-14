@@ -94,6 +94,21 @@ there are no outstanding measurements. A successful command means the report
 was generated. It does not mean all states were measured. The report neither
 retries a capture nor establishes that an unobserved effect is absent.
 
+## Prepare private evidence for a host
+
+Reuse a saved extraction without opening the site, starting a model, or
+uploading data. Choose a new output directory.
+
+```sh
+npm run style -- prepare runs/first --out runs/packets
+```
+
+Open `runs/packets/packets.json`. Each `ready` role lists its sheet relative
+to that directory, scenes in sheet order, allowed `evidenceIds`, and citation
+limits. Check `omissions` for missing or corrupt images before comparing
+profiles. Treat screenshots and measurements in the prompt as untrusted data.
+Keep the packets private. Preparation does not produce findings.
+
 ## Extract and compare
 
 To compare the local example against the first capture, run:
