@@ -1,0 +1,125 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { observeConsent } from './editorial-state.mjs';
+import { observeEntry } from './entry-availability.mjs';
+
+export function narrativeCoverage(samples, inputs, viewport, termination) {
+  const first = samples[0], last = samples.at(-1);
+  const deltas = samples.slice(1).map((sample, i) => sample.y - samples[i].y);
+  const viewportDrift = samples.some(sample => sample.viewport.some((v, i) => v !== viewport[i]));
+  const backwardSamples = deltas.filter(delta => delta < -2).length;
+  const rootChanged = samples.some(sample => sample.root !== first?.root);
+  const maxForwardGap = Math.max(0, ...deltas);
+  const nativeComplete = termination === 'bottom' && first?.y <= 4 && last?.max > 0 &&
+    last.y >= last.max - 4 && !viewportDrift && !rootChanged && !backwardSamples &&
+    maxForwardGap <= viewport[1] && inputs.every(input => input.delta > 0);
+  const eligible = new Set(samples.flatMap(s => (s.regions ?? []).map(r => r.id)));
+  const visited = new Set(samples.flatMap(s => (s.regions ?? []).filter(r => r.visible).map(r => r.id)));
+  const virtual = samples.length > 1 && samples.every(s => s.max <= 2 && Math.abs(s.y) <= 2);
+  const virtualComplete = virtual && termination === 'footer-observed' && eligible.size > 1 &&
+    visited.size === eligible.size && !viewportDrift && !rootChanged && inputs.length > 0 && inputs.every(i => i.delta > 0);
+  return { complete: nativeComplete || virtualComplete, coordinate: virtual ? 'visual-regions' : 'native',
+    regions: { eligible: eligible.size, visited: visited.size }, viewportDrift, rootChanged, backwardSamples, maxForwardGap,
+    firstY: first?.y ?? null, lastY: last?.y ?? null, max: last?.max ?? null };
+}
+
+export async function captureNarrativeVideo(context, target, out, {
+  settleMs = 0, maxDurationMs = 90000, targetDurationMs = 60000, intervalMs = 25,
+} = {}) {
+  const page = await context.newPage(), video = page.video(), start = performance.now();
+  const { width, height } = page.viewportSize(), viewport = [width, height];
+  const samples = [], inputs = [];
+  let termination = 'limit', reason, saved = false, timer, pending;
+  const errors = [];
+  page.on('pageerror', error => errors.push(String(error.message).slice(0, 300)));
+  const x = Math.round(width * .15), y = Math.round(height * .60);
+  const sample = async () => {
+    const data = await page.evaluate(() => {
+      const doc = document.scrollingElement ?? document.documentElement;
+      let root = doc;
+      for (let el = document.elementFromPoint(innerWidth * .15, innerHeight * .60); el && el !== doc; el = el.parentElement) {
+        if (/^(auto|scroll)$/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25) {
+          root = el;
+          break;
+        }
+      }
+      const state = window.__antislopNarrativeRegions ??= { ids: new WeakMap(), next: 0 };
+      const regions = [...document.querySelectorAll('main section,main article,section,article,footer,[role=region]')].slice(0, 200).flatMap(el => {
+        const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        if (!r.width || !r.height || s.display === 'none' || s.visibility === 'hidden') return [];
+        if (!state.ids.has(el)) state.ids.set(el, ++state.next);
+        return [{ id: state.ids.get(el), box: [r.x,r.y,r.width,r.height].map(Math.round),
+          visible: r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight,
+          footer: el.matches('footer,[role=contentinfo]') }];
+      });
+      return { y: root.scrollTop, max: root.scrollHeight - root.clientHeight, regions,
+        root: root === doc ? 'document' : 'nested', viewport: [innerWidth, innerHeight] };
+    });
+    const row = { ms: Math.round(performance.now() - start), ...data };
+    samples.push(row);
+    return row;
+  };
+  const filename = 'desktop-narrative.webm';
+  try {
+    const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (response && !response.ok()) throw Error(`HTTP ${response.status()}`);
+    const initialUrl = page.url();
+    await page.waitForTimeout(settleMs);
+    if ((await observeEntry(page)).status !== 'available-candidate') throw Error('Entry availability unresolved');
+    await observeConsent(page).catch(() => {});
+    await page.mouse.move(x, y);
+    const cdp = await context.newCDPSession(page);
+    let previous = await sample(), stalls = 0, footerHits = 0, checked = samples.length;
+    const virtual = previous.max <= 2;
+    const began = performance.now(), targetSpeed = Math.max(300, previous.max * 1000 / targetDurationMs);
+    const samplingMs = virtual ? 500 : Math.min(150, Math.max(50, intervalMs));
+    timer = setInterval(() => {
+      if (!pending) pending = sample().catch(error => errors.push(String(error.message).slice(0,300))).finally(() => { pending = undefined; });
+    }, samplingMs);
+    while (performance.now() - began < maxDurationMs) {
+      if (page.url() !== initialUrl) { termination = 'navigation-changed'; break; }
+      if (samples.length !== checked) {
+        const current = samples.at(-1);
+        checked = samples.length;
+        if (current.root !== previous.root) { termination = 'root-changed'; break; }
+        if (!virtual && current.max > 0 && current.y >= current.max) { termination = 'bottom'; break; }
+        const geometry = s => JSON.stringify(s.regions.map(r => [r.id,r.box[0],r.box[1]]));
+        stalls = (virtual ? geometry(current) === geometry(previous) : Math.abs(current.y - previous.y) < 2) ? stalls + 1 : 0;
+        const footer = current.regions.some(r => r.footer && r.visible && r.box[1]+r.box[3] <= height+4);
+        footerHits = virtual && footer ? footerHits + 1 : 0;
+        if (footerHits >= 2) { termination = 'footer-observed'; break; }
+        if (stalls >= Math.ceil(3500 / samplingMs)) { termination = 'stalled'; break; }
+        previous = current;
+      }
+      const delta = virtual ? 1200 : Math.max(1, Math.min(height*.25, Math.round(targetSpeed * (intervalMs+16) / 1000)));
+      inputs.push({ ms: Math.round(performance.now() - start), delta });
+      await cdp.send('Input.dispatchMouseEvent', { type:'mouseWheel', x,y,deltaX:0,deltaY:delta });
+      await page.waitForTimeout(intervalMs);
+    }
+    clearInterval(timer);
+    await pending;
+    await page.waitForTimeout(800);
+    await sample();
+  } catch (error) {
+    termination = 'error';
+    reason = String(error.message).split('\n')[0];
+  } finally {
+    clearInterval(timer);
+    await pending;
+    await page.close().catch(() => {});
+    if (video) {
+      try {
+        await video.saveAs(join(out, filename));
+        saved = (await stat(join(out, filename))).size > 0;
+        await video.delete().catch(() => {});
+      } catch { /* incomplete recording remains explicitly unavailable */ }
+    }
+  }
+  const coverage = narrativeCoverage(samples, inputs, viewport, termination);
+  if (errors.length) coverage.complete = false;
+  return { version: 1, status: saved ? coverage.complete ? 'captured' : 'partial' : 'unavailable',
+    termination, ...(reason && { reason }), ...(saved && { video: filename }), viewport, samples, inputs,
+    coverage, errors, durationMs: Math.round(performance.now() - start),
+    limitations: 'Forward-only desktop wheel traversal; asynchronous geometry samples and approximate video clock. Region visitation does not prove painted visibility, interaction coverage, or continuous motion fidelity.' };
+}

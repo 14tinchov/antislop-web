@@ -4,5 +4,56 @@ AntiSlop Web aims to recreate an authorized website's layout, typography, colors
 motion, and interactions for a different business. The business brief supplies
 the new content and assets.
 
+## Generate your first prompt
+
+Run these commands from the repository root with Node.js 20 or newer and npm.
+The lockfile pins Playwright 1.58.2 and pngjs 7.0.0. Install the matching
+Chromium build, including the full browser. On Linux, use
+`npx --no-install playwright install --with-deps chromium` if system libraries
+are missing.
+
+```sh
+npm ci
+npx --no-install playwright install chromium
+npm run example -- runs/first
+```
+
+The example serves `examples/synthetic.html` on a temporary loopback port.
+It requires no model, API key, or other repository. Use a new output directory
+for each run. Open `runs/first/prompt.md` for the generated instructions or
+`runs/first/brief.json` for structured measurements. The heading should measure
+72 px on desktop and tablet and 32 px on mobile. The example's text should not
+appear in the prompt. Keep the run directory private. It also contains screenshots,
+`style.json`, and the raw capture in `evidence.json.gz`.
+
+## Extract and compare
+
+To compare the local example against the first capture, run:
+
+```sh
+npm run style -- compare examples/synthetic.html --reference runs/first --out runs/comparison
+```
+
+Inspect `runs/comparison/comparison.json` for per-profile differences.
+A completed comparison still requires visual review. For an authorized website,
+replace `URL` below with its HTTP or HTTPS address. Use `--full-scroll` for
+ordered desktop and mobile captures.
+
+```sh
+npm run style -- extract URL --out runs/reference --full-scroll
+npm run style -- --help
+npm test
+```
+
+`extract` and `compare` run locally. Both accept `--settle-ms`,
+`--screenshot-timeout-ms`, `--gesture-frames`, `--full-scroll`, and
+`--motion-video` (which enables full scroll). Exit code 2 means incomplete
+capture coverage. Check the reported profiles before using the results.
+The inherited CLI and prompts currently use Spanish. The optional `analyze`,
+`plan`, and `review` commands use an external OpenCode installation and can
+send evidence to a model provider. They are outside the local example.
+
+## Status
+
 The [v0.0.1 milestone](https://github.com/14tinchov/antislop-web/milestone/1)
 tracks development. There is no installable release yet.

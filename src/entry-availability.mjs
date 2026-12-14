@@ -1,0 +1,106 @@
+import { PNG } from 'pngjs';
+
+export function entryGeometry() {
+  const area = innerWidth * innerHeight;
+  const hits = new Map();
+  for (const y of [.1,.3,.5,.7,.9]) for (const x of [.1,.3,.5,.7,.9]) {
+    for (let e = document.elementFromPoint(innerWidth*x,innerHeight*y); e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+      if (s.position === 'fixed' && r.width*r.height >= area*.8) hits.set(e,(hits.get(e) ?? 0)+1);
+    }
+  }
+  const exposed = [...document.querySelectorAll('a[href],button,input,select,textarea,[role=button],main,[role=main],h1')].filter(e => {
+    const r=e.getBoundingClientRect(), x=Math.min(innerWidth,r.right), y=Math.min(innerHeight,r.bottom);
+    if(r.width<3||r.height<3||r.right<=0||r.bottom<=0||r.left>=innerWidth||r.top>=innerHeight||!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
+    return e.contains(document.elementFromPoint((Math.max(0,r.left)+x)/2,(Math.max(0,r.top)+y)/2));
+  });
+  const narrativeCarrier = e => {
+    const main = e.closest('main,[role=main]');
+    if (!main || main.getBoundingClientRect().height < innerHeight * 1.5) return false;
+    const sections = [...e.querySelectorAll('section,article,[role=region]')];
+    if (sections.length < 2) return false;
+    return sections.some(section => {
+      const r = section.getBoundingClientRect();
+      const x = (Math.max(0,r.left)+Math.min(innerWidth,r.right))/2;
+      const y = (Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
+      return r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight
+        && section.contains(document.elementFromPoint(x,y))
+        && section.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})
+        && section.innerText.trim().length > 0;
+    });
+  };
+  const cover = [...hits].filter(([e,count])=>count>=20&&!exposed.some(control=>e.contains(control))&&!narrativeCarrier(e)).length;
+  const paintedCover=[...document.querySelectorAll('body *')].filter(e=>{
+    const s=getComputedStyle(e), r=e.getBoundingClientRect();
+    if(s.position!=='fixed'||s.pointerEvents!=='none'||!(Number(s.zIndex)>0)||!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+    const intersection=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
+    const color=s.backgroundColor.match(/^rgba?\(([^)]+)\)/)?.[1].split(',').map(Number);
+    const alpha=color?.length===4?color[3]:color?.length===3?1:0;
+    return intersection>=area*.8&&alpha*Number(s.opacity)>=.6&&!exposed.some(control=>e.contains(control));
+  }).length;
+  const paintTransition=document.getAnimations().filter(animation=>{
+    const e=animation.effect?.target;
+    if(!(e instanceof Element)||!['running','pending'].includes(animation.playState))return false;
+    const timing=animation.effect.getComputedTiming(), r=e.getBoundingClientRect(), s=getComputedStyle(e);
+    const intersection=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
+    if(!Number.isFinite(timing.endTime)||intersection<area*.65||!['absolute','fixed'].includes(s.position)||s.pointerEvents!=='none')return false;
+    return animation.effect.getKeyframes().some(frame=>['opacity','visibility','clipPath','backgroundColor'].some(key=>key in frame));
+  }).length;
+  return {paintedCover,paintTransition,clock:performance.now(),viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],ready:document.readyState,cover,exposed:exposed.length,height:(document.scrollingElement??document.documentElement).scrollHeight};
+}
+
+function visualDelta(a,b) {
+  if(!a||a.width!==b.width||a.height!==b.height)return 1;
+  let changed=0,total=0;
+  for(let y=4;y<b.height;y+=12)for(let x=4;x<b.width;x+=12){
+    const i=(y*b.width+x)*4;
+    changed+=Math.abs(a.data[i]-b.data[i])+Math.abs(a.data[i+1]-b.data[i+1])+Math.abs(a.data[i+2]-b.data[i+2])>90;
+    total++;
+  }
+  return changed/total;
+}
+
+export async function observeEntry(page, {save=async()=>{}, maxMs=18000, intervalMs=300}={}) {
+  const start=performance.now(), samples=[];
+  let previous, stable=0, sawCover=false;
+  while(performance.now()-start<maxMs){
+    const before=await page.evaluate(entryGeometry);
+    const png=await page.screenshot({timeout:2500});
+    const after=await page.evaluate(entryGeometry);
+    const pixel=PNG.sync.read(png), delta=visualDelta(previous,pixel);
+    const comparable=JSON.stringify(before.viewport)===JSON.stringify(after.viewport)&&JSON.stringify(before.scroll)===JSON.stringify(after.scroll);
+    const blocked=before.cover>0||after.cover>0||before.paintedCover>0||after.paintedCover>0;
+    const transitioning=before.paintTransition>0||after.paintTransition>0;
+    sawCover ||= blocked;
+    stable= !blocked&&!transitioning&&comparable&&after.ready!=='loading'&&delta<.15 ? stable+1 : 0;
+    const phase=blocked&&!transitioning?'loading-candidate':stable>=2?'content-candidate':'entry-transition-candidate';
+    const sample={id:samples.length,phase,before,after,delta,comparable};
+    samples.push(sample);
+    await save(sample,png);
+    if(stable>=2)return {status:'available-candidate',sawCover,samples,selected:sample.id};
+    previous=pixel;
+    await page.waitForTimeout(intervalMs);
+  }
+  return {status:'unresolved',sawCover,samples,selected:null};
+}
+
+export function classifyViewportRecovery(portrait, landscape, returned) {
+  return portrait === 'unresolved' && landscape === 'available-candidate' && returned === 'unresolved'
+    ? 'reversible-viewport-gate-candidate' : 'inconclusive';
+}
+
+export async function probeViewportRecovery(page, { save, initial }) {
+  const original = page.viewportSize();
+  if (!original || original.width >= original.height) return { status: 'inconclusive' };
+  const alternate = { width: original.height, height: original.width };
+  let landscape;
+  try {
+    await page.setViewportSize(alternate);
+    landscape = await observeEntry(page, { save: (sample, png) => save('landscape', sample, png) });
+  } finally {
+    await page.setViewportSize(original);
+  }
+  const returned = await observeEntry(page, { save: (sample, png) => save('return', sample, png) });
+  return { status: classifyViewportRecovery(initial.status, landscape.status, returned.status),
+    original, alternate, landscape, returned, limitation: 'Viewport resize changes width and orientation together; the exact gate condition is unknown.' };
+}

@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { observeConsent, observeNamedNavigation, navigationFact } from '../src/editorial-state.mjs';
+import { inspect } from '../src/capture.mjs';
+import { compositingFacts } from '../src/optical-compositing.mjs';
+import { measureHeading, portablePaintedContrast } from '../src/painted-text-contrast.mjs';
+import { centralPaint } from '../src/painted-trajectory.mjs';
+import pngjs from 'pngjs';
+const { PNG } = pngjs;
+
+test('consent rejection is scoped to a named visible dialog and preserves geometry', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<main style="height:1200px">Editorial</main><div role="dialog" style="position:fixed;bottom:0;background:white">Cookies<button onclick="this.parentElement.remove()">Decline</button></div>');
+    const phases=[];
+    const result=await observeConsent(page,phase=>{phases.push(phase);return phase+'.png';});
+    assert.equal(result.status,'dismissed-comparable');
+    assert.deepEqual(phases,['consent-before','consent-after']);
+    await page.setContent('<div role="dialog">Delete account<button onclick="this.parentElement.remove()">Decline</button></div>');
+    assert.equal((await observeConsent(page)).status,'not-observed');
+    assert.equal(await page.getByRole('dialog').count(),1);
+  } finally { await browser.close(); }
+});
+
+test('named navigation proves opening and restoration at the same scroll',async()=>{
+  const browser=await chromium.launch();
+  try {
+    const page=await browser.newPage();
+    await page.setContent('<header><button onclick="document.querySelector(\'nav\').hidden=false">Menu</button><nav hidden><a href="#x">Section</a><button onclick="this.parentElement.hidden=true">Close menu</button></nav></header><main id="x">Content</main>');
+    const row=await observeNamedNavigation(page,async()=>null);
+    assert.equal(row.status,'observed-reversible');
+    assert.deepEqual(navigationFact(row).visibleControls,[1,3,1]);
+    await page.setContent('<header><button>Unlabelled action</button></header>');
+    assert.equal((await observeNamedNavigation(page,async()=>null)).status,'unavailable');
+    const localizedMarkup = `<header>
+      <button aria-label="打开目录" aria-controls="menu" aria-expanded="false">目录</button>
+      <nav id="menu" hidden><a href="#item">Item</a></nav>
+    </header><script>
+      const button = document.querySelector('button');
+      const panel = document.querySelector('nav');
+      window.inputs = [];
+      for (const event of ['pointermove', 'pointerdown']) {
+        addEventListener(event, e => window.inputs.push([e.type,e.pointerType]));
+      }
+      function set(open) {
+        panel.hidden = !open;
+        button.setAttribute('aria-expanded', String(open));
+        button.setAttribute('aria-label', open ? '关闭目录' : '打开目录');
+      }
+      button.onclick = () => set(panel.hidden);
+      document.addEventListener('keydown', event => { if (event.key === 'Escape') set(false); });
+    </script>`;
+    await page.setContent(localizedMarkup);
+    const localized = await observeNamedNavigation(page, async () => null);
+    assert.equal(localized.status, 'observed-reversible');
+    assert.deepEqual(navigationFact(localized).controls, { open: 'keyboard', close: 'escape', focusReturned: true });
+    const mobile = await browser.newPage({hasTouch:true, isMobile:true});
+    await mobile.setContent(localizedMarkup);
+    const tapped = await observeNamedNavigation(mobile,async()=>null,true);
+    assert.equal(navigationFact(tapped)?.controls.open,'tap');
+    assert.deepEqual(await mobile.evaluate(() => window.inputs[0]), ['pointerdown','touch']);
+    await page.setContent(`<button onclick="this.textContent = this.textContent === 'Open menu' ? 'Close menu' : 'Open menu'">Open menu</button>`);
+    assert.equal((await observeNamedNavigation(page,async()=>null)).status,'inconclusive');
+    await page.setContent(`<button onclick="document.querySelector('nav').hidden=false;document.querySelector('#close').hidden=false">Open menu</button>
+      <button id="close" hidden>Close menu</button><nav hidden style="position:fixed;inset:0;clip-path:inset(50%)"><a href="#x">Hidden choice</a></nav>`);
+    assert.equal((await observeNamedNavigation(page,async()=>null)).status,'inconclusive');
+  } finally {await browser.close();}
+});
+
+test('ancestor blend is captured and actual paint distinguishes isolated mix',async()=>{
+  const browser=await chromium.launch();
+  try {
+    const page=await browser.newPage({viewport:{width:500,height:300}});
+    const markup=isolated=>`<style>body{background:#f0e8cd;margin:0}.layer{position:relative;${isolated?'isolation:isolate;':''}} .ink{mix-blend-mode:difference;color:#fff}h1{margin:0;font:48px sans-serif}</style><div class="layer"><div class="ink"><h1>Painted letters</h1></div></div>`;
+    await page.setContent(markup(false));
+    const facts=compositingFacts(await page.evaluate(inspect));
+    assert.ok(facts.some(r=>r.role==='heading'&&r.modes.includes('difference')));
+    const good=portablePaintedContrast(await measureHeading(page));
+    await page.setContent(markup(true));
+    const bad=portablePaintedContrast(await measureHeading(page));
+    assert.ok(good.highestTileP90>5);
+    assert.ok(bad.highestTileP90<2);
+  } finally {await browser.close();}
+});
+
+test('central samples track changing paint independently of the peripheral surface',()=>{
+  const png=new PNG({width:120,height:120});
+  const render=width=>{for(let y=0;y<png.height;y++)for(let x=0;x<png.width;x++)png.data.set(Math.abs(x-60)<width?[225,135,22,255]:[25,30,20,255],(y*png.width+x)*4);return centralPaint(png);};
+  const before=render(12),after=render(35);
+  const share=rows=>rows.find(r=>r.rgb[0]>200)?.share??0;
+  assert.ok(share(after)>share(before));
+  assert.deepEqual(render(12),before);
+});
