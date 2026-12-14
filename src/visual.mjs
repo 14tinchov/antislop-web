@@ -157,9 +157,9 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
   return { roles, grids, order: { x: order(0), y: order(1) }, overlaps };
 }
 
-export function firstViewComposition({ viewport, samples, capped, scrollOffset }) {
+export function firstViewComposition({ viewport, samples, capped, scrollOffset }, sources) {
   if (!scrollOffset || scrollOffset.some(offset => offset !== 0) || capped) return null;
-  const { headline, dominant, sharedWith } = compositionSources({ viewport, samples });
+  const { headline, dominant, sharedWith } = sources ?? compositionSources({ viewport, samples });
   const media = dominant ? {
     kind: dominant.kind,
     ...(sharedWith && { sharedWith }),

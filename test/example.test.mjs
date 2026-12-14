@@ -11,6 +11,7 @@ import pngjs from 'pngjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
+import { visualPlan } from '../src/visual-checks.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
@@ -120,6 +121,10 @@ test('the local example preserves responsive heading sizes without exporting sou
     };
     const image = run.samples.find(sample => sample.tag === 'img');
     image.box = image.viewportBox = [584, 72, 200, 120];
+    const width = visualPlan(capture).checks.find(check =>
+      check.profile === 'desktop' && check.role === 'dominantMediaBox' && check.property === 'widthPct');
+    assert.equal(width.expected, 14);
+    assert.equal(width.nodeState.tag, 'img');
     for (const { layout, dominantMediaBox } of openings()) {
       assert.equal(dominantMediaBox.kind, 'img');
       assert.equal(dominantMediaBox.widthPct, 14);
