@@ -5,6 +5,13 @@ const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img'
 const geometry = ['x', 'y', 'width', 'height'];
 const typography = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign', 'color'];
 
+function stableFrame(point, viewport, offset) {
+  const scene = point.scene;
+  return point.early?.scrollY === offset && point.late?.scrollY === offset &&
+    (!scene || (isDeepStrictEqual(scene.viewport, viewport) &&
+      isDeepStrictEqual(scene.scrollOffset, [0, offset])));
+}
+
 function conditions(evidence, profile) {
   const run = evidence.runs?.[profile];
   const settings = evidence.settings;
@@ -18,7 +25,7 @@ function conditions(evidence, profile) {
       !run.samples?.some(sample => sample.inViewport) || run.viewport?.length !== 2 ||
       !isDeepStrictEqual(run.viewport, settings.profiles[profile]) ||
       !isDeepStrictEqual(run.scrollOffset, [0, 0]) || initial?.length !== 1 ||
-      initial[0].late?.scrollY !== 0) return null;
+      !stableFrame(initial[0], run.viewport, 0)) return null;
   const { channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs } = settings;
   return structuredClone({
     browser: evidence.browser, channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs,
@@ -54,7 +61,7 @@ export function visualPlan(evidence) {
     const offset = points[0]?.late?.scrollY;
     const rendered = run?.visual?.[state]?.rendered;
     if (offset > 0 || rendered) {
-      const stable = points.length === 1 && offset > 0 && points[0].early?.scrollY === offset;
+      const stable = points.length === 1 && offset > 0 && stableFrame(points[0], run.viewport, offset);
       for (const tone of ['dark', 'mid', 'light']) {
         add('viewport', `${tone}Pct`, rendered?.tonePct?.[tone], 1, stable ? { scrollY: offset } : null, state);
       }

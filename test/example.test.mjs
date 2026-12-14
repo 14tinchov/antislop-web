@@ -120,6 +120,11 @@ test('the local example preserves responsive heading sizes without exporting sou
     const scrolled = differentScroll.checks.filter(row => row.profile === 'mobile' && row.state === 'after-one-screen');
     assert.ok(scrolled.length && scrolled.every(row => row.status === 'unverified'));
     assert.ok(differentScroll.checks.filter(row => row.state === 'initial').every(row => row.status === 'passed'));
+    const shiftedScene = await check((_, run) => {
+      run.checkpoints.find(point => point.action === 'after-one-screen').scene.scrollOffset[0] = 120;
+    });
+    assert.equal(shiftedScene.checks.filter(row => row.profile === 'mobile' &&
+      row.state === 'after-one-screen' && row.status === 'unverified').length, 3);
     const size = plan.checks.find(row => row.profile === 'mobile' && row.role === 'h1' && row.property === 'fontSize');
     size.excludeReason = 'Approved compact title';
     await writeFile(planFile, JSON.stringify(plan));
