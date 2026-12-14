@@ -39,6 +39,29 @@ The check does not install software or contact a model provider. Optional
 vision support depends on your host and model. You can run the local example
 without either.
 
+## Check coverage before analysis
+
+Read an existing extraction without opening a browser or calling a model.
+The command prints a private JSON report to standard output.
+
+```sh
+npm run --silent style -- coverage runs/first
+```
+
+Check `profiles.desktop.opening` and `profiles.mobile.opening` separately.
+Each state has a status and a reason:
+
+- `measured` means the saved run contains the observations for that state.
+- `unverified` means the run requested the state but the evidence is missing
+  or inconclusive. A persistent loader can leave the opening unverified.
+- `not-applicable` means the state was outside the recorded scope. For example,
+  a basic run skips ordered scroll, and mobile skips hover.
+
+`next` recommends one measurement and explains the gap. It is `null` when
+there are no outstanding measurements. A successful command means the report
+was generated. It does not mean all states were measured. The report neither
+retries a capture nor establishes that an unobserved effect is absent.
+
 ## Extract and compare
 
 To compare the local example against the first capture, run:
