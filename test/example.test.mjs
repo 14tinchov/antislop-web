@@ -63,6 +63,79 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(brief.profiles[profile].typography.heading[0].size, size, profile);
   }
 
+  await t.test('visual checks locate mobile defects without access to a prompt', async () => {
+    const directory = join(root, 'visual');
+    await mkdir(directory);
+    const planFile = join(directory, 'plan.json');
+    const command = async (...args) => {
+      const { stdout } = await promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory });
+      assert.doesNotMatch(stdout, /SentinelFND01|127\.0\.0\.1/);
+      return JSON.parse(stdout);
+    };
+    const plan = await command('visual-plan', output);
+    await writeFile(planFile, JSON.stringify(plan));
+    const check = async change => {
+      const candidate = structuredClone(evidence);
+      const mobile = candidate.runs.mobile;
+      change(mobile.samples.find(sample => sample.tag === 'h1'), mobile);
+      await writeFile(join(directory, 'evidence.json.gz'), gzipSync(JSON.stringify(candidate)));
+      return command('visual-check', directory, '--plan', planFile);
+    };
+    const control = await check(title => { title.text = 'New business'; });
+    assert.ok(control.checks.length > 0);
+    assert.deepEqual(control.checks.filter(row => row.status !== 'passed'), []);
+    const shifted = await check(title => { title.box[0] += 0.5; });
+    assert.equal(shifted.checks.find(row => row.profile === 'mobile' && row.property === 'x').status, 'passed');
+    for (const [role, property, change] of [
+      ['h1', 'fontSize', title => { title.type.fontSize = '24px'; }],
+      ['h1', 'textAlign', title => { title.type.textAlign = 'center'; }],
+      ['h1', 'x', title => { title.box[0] += 12; }],
+      ['body', 'backgroundColor', (_, run) => { run.background[1] = 'rgb(255, 255, 255)'; }],
+    ]) {
+      const { checks } = await check(change);
+      const failures = checks.filter(row => row.status === 'failed');
+      assert.ok(failures.some(row => row.role === role && row.property === property), property);
+      assert.ok(failures.every(row => row.profile === 'mobile'));
+    }
+    const mismatch = await check((_, run) => { run.scrollOffset = [0, 200]; });
+    const mobile = mismatch.checks.filter(row => row.profile === 'mobile');
+    assert.ok(mobile.length && mobile.every(row => row.status === 'unverified' && row.reason));
+    const missing = await check((_, run) => { run.samples = []; });
+    assert.equal(missing.checks.find(row => row.profile === 'mobile' && row.property === 'fontSize').status, 'unverified');
+    const expanded = await check((title, run) => {
+      title.state['aria-expanded'] = 'true';
+      run.visual.initial.composition.headline.centerX = 'center';
+    });
+    assert.equal(expanded.checks.find(row => row.profile === 'mobile' && row.role === 'headline' &&
+      row.property === 'centerX').status, 'unverified');
+    await check((_, run) => { run.viewport = [980, 2121]; });
+    const wrongViewport = await command('visual-plan', directory);
+    await writeFile(planFile, JSON.stringify(wrongViewport));
+    const sameMismatch = await command('visual-check', directory, '--plan', planFile);
+    assert.ok(sameMismatch.checks.filter(row => row.profile === 'mobile').every(row => row.status === 'unverified'));
+    await writeFile(planFile, JSON.stringify(plan));
+    const differentScroll = await check((_, run) => {
+      run.checkpoints.find(point => point.action === 'after-one-screen').late.scrollY += 50;
+    });
+    const scrolled = differentScroll.checks.filter(row => row.profile === 'mobile' && row.state === 'after-one-screen');
+    assert.ok(scrolled.length && scrolled.every(row => row.status === 'unverified'));
+    assert.ok(differentScroll.checks.filter(row => row.state === 'initial').every(row => row.status === 'passed'));
+    const shiftedScene = await check((_, run) => {
+      run.checkpoints.find(point => point.action === 'after-one-screen').scene.scrollOffset[0] = 120;
+    });
+    assert.equal(shiftedScene.checks.filter(row => row.profile === 'mobile' &&
+      row.state === 'after-one-screen' && row.status === 'unverified').length, 3);
+    const size = plan.checks.find(row => row.profile === 'mobile' && row.role === 'h1' && row.property === 'fontSize');
+    size.excludeReason = 'Approved compact title';
+    await writeFile(planFile, JSON.stringify(plan));
+    const override = await check(title => {
+      title.type.fontSize = '24px';
+      title.type.textAlign = 'center';
+    });
+    assert.deepEqual(override.excluded.map(row => row.property), ['fontSize']);
+    assert.deepEqual(override.checks.filter(row => row.status === 'failed').map(row => row.property), ['textAlign']);
+  });
+
   await t.test('coverage reads saved profiles without recapture or inference', async () => {
     const before = await readdir(output);
     const { profiles } = await coverage(output);

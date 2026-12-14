@@ -58,6 +58,7 @@
     "src/translation-evidence.mjs",
     "src/typography.mjs",
     "src/validation-agents.mjs",
+    "src/visual-checks.mjs",
     "src/visual.mjs",
     "examples/extract.mjs",
     "examples/synthetic.html"

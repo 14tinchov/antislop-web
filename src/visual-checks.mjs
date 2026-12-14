@@ -1,0 +1,131 @@
+import { isDeepStrictEqual } from 'node:util';
+import { compositionSources } from './visual.mjs';
+
+const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
+const geometry = ['x', 'y', 'width', 'height'];
+const typography = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign', 'color'];
+
+function stableFrame(point, viewport, offset) {
+  const scene = point.scene;
+  return point.early?.scrollY === offset && point.late?.scrollY === offset &&
+    (!scene || (isDeepStrictEqual(scene.viewport, viewport) &&
+      isDeepStrictEqual(scene.scrollOffset, [0, offset])));
+}
+
+function conditions(evidence, profile) {
+  const run = evidence.runs?.[profile];
+  const settings = evidence.settings;
+  const initial = run?.checkpoints?.filter(point => point.action === 'initial');
+  if (evidence.version !== 1 || !evidence.browser || !settings?.profiles?.[profile] ||
+      !settings.channel || !Number.isFinite(settings.deviceScaleFactor) ||
+      !Number.isFinite(settings.firstViewWaitMs) || !settings.checkScrollDelayMs ||
+      run?.status !== 'captured' || run.capped !== false || run.fontsReady !== true ||
+      run.entryAvailability?.status !== 'available-candidate' ||
+      !['not-observed', 'dismissed-comparable'].includes(run.consent?.status) ||
+      !run.samples?.some(sample => sample.inViewport) || run.viewport?.length !== 2 ||
+      !isDeepStrictEqual(run.viewport, settings.profiles[profile]) ||
+      !isDeepStrictEqual(run.scrollOffset, [0, 0]) || initial?.length !== 1 ||
+      !stableFrame(initial[0], run.viewport, 0)) return null;
+  const { channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs } = settings;
+  return structuredClone({
+    browser: evidence.browser, channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs,
+    requested: settings.profiles[profile], viewport: run.viewport, scrollOffset: run.scrollOffset,
+    consent: run.consent.status,
+  });
+}
+
+export function visualPlan(evidence) {
+  const checks = [];
+  const contexts = {};
+  for (const profile of ['desktop', 'tablet', 'mobile']) {
+    const run = evidence.runs?.[profile];
+    if (!run && !evidence.settings?.profiles?.[profile]) continue;
+    contexts[profile] = conditions(evidence, profile);
+    function add(role, property, value, tolerance = 0, nodeState = {}, state = 'initial') {
+      const expected = Number.isFinite(value) || (typeof value === 'string' && value.trim()) ? value : null;
+      checks.push({ profile, state, role, property, expected, tolerance, nodeState });
+    }
+    add('html', 'backgroundColor', run?.background?.[0]);
+    add('body', 'backgroundColor', run?.background?.[1]);
+    const composition = run?.visual?.initial?.composition;
+    const sources = composition && contexts[profile] ? compositionSources(run) : {};
+    for (const role of ['headline', 'dominantMediaBox']) {
+      if (!composition?.[role]) continue;
+      const source = role === 'headline' ? sources.headline : sources.dominant?.sample;
+      const state = source?.state ? { tag: source.tag, ...source.state } : null;
+      add(role, 'centerX', composition[role].centerX, 0, state);
+      for (const key of ['topPct', 'widthPct', 'heightPct']) add(role, key, composition[role][key], 1, state);
+    }
+    const state = 'after-one-screen';
+    const points = run?.checkpoints?.filter(point => point.action === state) ?? [];
+    const offset = points[0]?.late?.scrollY;
+    const rendered = run?.visual?.[state]?.rendered;
+    if (offset > 0 || rendered) {
+      const stable = points.length === 1 && offset > 0 && stableFrame(points[0], run.viewport, offset);
+      for (const tone of ['dark', 'mid', 'light']) {
+        add('viewport', `${tone}Pct`, rendered?.tonePct?.[tone], 1, stable ? { scrollY: offset } : null, state);
+      }
+    }
+    const visible = run?.samples?.filter(sample => sample.inViewport) ?? [];
+    for (const role of roles) {
+      const matches = visible.filter(sample => (sample.role === 'button' ? 'button' : sample.tag) === role);
+      if (!matches.length) continue;
+      const node = matches.length === 1 ? matches[0] : null;
+      const state = structuredClone(node?.state ?? null);
+      geometry.forEach((key, i) => add(role, key, node?.box?.[i], 1, state));
+      add(role, 'backgroundColor', node?.paint?.backgroundColor, 0, state);
+      if (role === 'img' || role === 'video') {
+        add(role, 'objectFit', node?.paint?.objectFit, 0, state);
+        continue;
+      }
+      for (const key of typography) {
+        const value = node?.type?.[key];
+        const px = /^-?\d+(?:\.\d+)?px$/.test(value);
+        add(role, key, px ? parseFloat(value) : value, px ? 1 : 0, state);
+      }
+      if (role === 'h1' || role === 'h2') {
+        geometry.forEach((key, i) => add(role, `text.${key}`, node?.textViewportBox?.[i], 1, state));
+      }
+    }
+  }
+  return { version: 1, contexts, checks };
+}
+
+const identity = check => [check.profile, check.state, check.role, check.property].join('/');
+
+export function compareVisual(plan, candidateEvidence) {
+  if (plan.version !== 1 || !Array.isArray(plan.checks) || !plan.checks.length) {
+    throw new Error('Expected a version 1 visual plan with checks');
+  }
+  const candidate = visualPlan(candidateEvidence);
+  const observations = new Map(candidate.checks.map(check => [identity(check), check]));
+  const checks = [], excluded = [];
+  for (const check of plan.checks) {
+    if (Object.hasOwn(check, 'excludeReason')) {
+      if (typeof check.excludeReason !== 'string' || !check.excludeReason.trim()) {
+        throw new Error('excludeReason must be a nonblank string');
+      }
+      excluded.push(check);
+      continue;
+    }
+    const { profile, expected, tolerance } = check;
+    if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('Invalid visual tolerance');
+    const context = plan.contexts?.[profile];
+    const observation = observations.get(identity(check));
+    const actual = observation?.expected ?? null;
+    let reason;
+    if (!context || !candidate.contexts[profile]) reason = 'Incomplete initial capture';
+    else if (!isDeepStrictEqual(context, candidate.contexts[profile])) reason = 'Capture conditions differ';
+    else if (!check.nodeState || !observation?.nodeState) reason = 'Missing or ambiguous role or state';
+    else if (!isDeepStrictEqual(check.nodeState, observation.nodeState)) reason = 'Node state differs';
+    else if (expected == null || actual == null) reason = 'Missing measurement';
+    if (reason) {
+      checks.push({ ...check, actual, status: 'unverified', reason });
+      continue;
+    }
+    const passed = typeof expected === 'number' && typeof actual === 'number'
+      ? Math.abs(actual - expected) <= tolerance : actual === expected;
+    checks.push({ ...check, actual, status: passed ? 'passed' : 'failed' });
+  }
+  return { version: 1, checks, excluded };
+}
