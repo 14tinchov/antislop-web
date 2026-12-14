@@ -27,7 +27,7 @@ function matchesVerticalTranslation(track) {
   return track.matrixDy !== null && Math.abs(track.matrixDy - track.residual) <= 2;
 }
 
-function effects(back, forward) {
+function effects(back, forward, movingSticky) {
   const kinds = [];
   const resized = back.properties.includes('projected-size') || forward.properties.includes('projected-size');
   if (!resized && reverses(back.dx, forward.dx, 2)) kinds.push('horizontal');
@@ -36,7 +36,7 @@ function effects(back, forward) {
   }
   if (!resized && forward.position !== 'fixed' && back.position !== 'fixed' && reverses(back.residual, forward.residual, 2)) {
     const translated = matchesVerticalTranslation(back) && matchesVerticalTranslation(forward);
-    const sticky = forward.position === 'sticky' && back.position === 'sticky';
+    const sticky = forward.position === 'sticky' && back.position === 'sticky' && movingSticky.has(forward.node);
     if (Math.abs(forward.screenDy) <= 2 && Math.abs(back.screenDy) <= 2) {
       if (sticky || translated) kinds.push('pin');
     } else if (translated && forward.position !== 'sticky' && back.position !== 'sticky' && reverses(back.screenDy, forward.screenDy, 2)) {
@@ -53,6 +53,13 @@ export function scrollJourney(trace, frames, viewportDrift) {
   if (reason) return {status:'unverified', inputMethod, interruption:reason, tracks:[], limitations};
 
   const tracks = new Map();
+  const firstSticky = new Map(), movingSticky = new Set();
+  for (const frame of frames) for (const row of frame.rows) {
+    if (row.position !== 'sticky' || !Number.isFinite(row.box?.[1])) continue;
+    const first = firstSticky.get(row.id);
+    if (!first) firstSticky.set(row.id, {scroll:frame.y, top:row.box[1], parent:row.parent});
+    else if (first.parent === row.parent && Math.abs(frame.y-first.scroll) > 2 && Math.abs(row.box[1]-first.top) > 2) movingSticky.add(row.id);
+  }
   const counts = {text:0, media:0, layer:0};
   let capped = false, unmatchedReturns = 0;
   for (let i = 0; i + 3 < frames.length; i++) {
@@ -69,7 +76,7 @@ export function scrollJourney(trace, frames, viewportDrift) {
       const {node, role, dx, screenDy, scrollDy, residual, opacity} = forward;
       const retreat = back.get(node);
       if (!retreat || !unchanged(pause.get(node)) || !unchanged(restored.get(node))) continue;
-      const kinds = effects(retreat, forward);
+      const kinds = effects(retreat, forward, movingSticky);
       if (!kinds.length) continue;
       const track = tracks.get(node) ?? {node, role, intervals:[]};
       if (track.intervals.length >= 6 || (!tracks.has(node) && counts[role] >= 8)) {

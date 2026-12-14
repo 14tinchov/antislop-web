@@ -46,6 +46,8 @@ test('touch samples distinguish a pinned layer, fixed decoration and a horizonta
   trace.inputMethod = 'touch';
   for (const {rows,y} of trace.frames) {
     for (const position of ['sticky', 'fixed']) rows.push({...rows[0], id:rows.length+1, position, box:[0,0,100,100]});
+    rows[1].box[1] = Math.min(0,300-y);
+    rows.push({...rows[0], id:7, parent:3, position:'sticky', box:[0,0,80,40]});
     rows.push({...rows[0], id:4, kind:'text', box:[100-y/4,300-y,100,100], opacity:y/400});
     rows.push({...rows[0], id:5, parent:2, box:[y/4,10,80,40], transform:`matrix(1,0,0,1,${y/4},0)`});
     rows.push({...rows[0], id:6, box:[0,20,80,40], transform:`matrix(1,0,0,1,0,${y})`});
