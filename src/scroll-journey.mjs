@@ -23,6 +23,10 @@ function interruption(trace, frames, viewportDrift) {
   }
 }
 
+function matchesVerticalTranslation(track) {
+  return track.matrixDy !== null && Math.abs(track.matrixDy - track.residual) <= 2;
+}
+
 function effects(back, forward) {
   const kinds = [];
   const resized = back.properties.includes('projected-size') || forward.properties.includes('projected-size');
@@ -33,7 +37,8 @@ function effects(back, forward) {
   if (!resized && forward.position !== 'fixed' && back.position !== 'fixed' && reverses(back.residual, forward.residual, 2)) {
     if (Math.abs(forward.screenDy) <= 2 && Math.abs(back.screenDy) <= 2) {
       if (forward.position === 'sticky' || forward.properties.some(p => p === 'transform' || p === 'translate')) kinds.push('pin');
-    } else if (forward.position !== 'sticky' && back.position !== 'sticky' && reverses(back.screenDy, forward.screenDy, 2)) {
+    } else if (forward.position !== 'sticky' && back.position !== 'sticky' && reverses(back.screenDy, forward.screenDy, 2) &&
+        matchesVerticalTranslation(back) && matchesVerticalTranslation(forward)) {
       kinds.push('vertical-parallax');
     }
   }

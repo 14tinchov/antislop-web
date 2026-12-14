@@ -19,7 +19,7 @@ function changes(a,b,tol) {
   for(const prop of ['translate','rotate','scale','clip','mask','maskPosition','maskSize'])if(typeof a[prop]==='string'&&typeof b[prop]==='string'&&canonical(prop,a[prop])!==canonical(prop,b[prop]))result.push(prop);
   if(Number.isFinite(a.opacity)&&Number.isFinite(b.opacity)&&!close(a.opacity,b.opacity,.02))result.push('opacity');
   if(a.box&&b.box&&(!close(a.box[2],b.box[2],tol)||!close(a.box[3],b.box[3],tol)))result.push('projected-size');
-  return result;
+  return {properties:result, matrixDy:m?.length===6&&n?.length===6?n[5]-m[5]:null};
 }
 export function differentialPair(a,b,tolerance=2) {
   if(!comparable(a,b)||!Number.isFinite(a.y)||!Number.isFinite(b.y))return {status:'incomparable',tracks:[]};
@@ -30,7 +30,7 @@ export function differentialPair(a,b,tolerance=2) {
     const dx=r.box[0]-p.box[0],sy=r.box[1]-p.box[1],residual=sy+dy;
     const stationary=Math.abs(dx)<=tolerance&&Math.abs(sy)<=tolerance;
     const geometry=Math.abs(dy)<=tolerance?(stationary?'stationary':'motion-at-fixed-scroll'):Math.abs(dx)<=tolerance&&Math.abs(residual)<=tolerance?'scroll-following':stationary?'viewport-stationary':'relative-motion';
-    tracks.push({node:r.id,role:role(r),geometry,properties:changes(p,r,tolerance),
+    tracks.push({node:r.id,role:role(r),geometry,...changes(p,r,tolerance),
       dx,screenDy:sy,scrollDy:dy,residual,position:r.position,
       ...([p.opacity,r.opacity].every(Number.isFinite)&&{opacity:[p.opacity,r.opacity]})});
   }

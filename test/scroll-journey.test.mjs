@@ -7,7 +7,8 @@ function capture(rate = 1) {
   const samples = [['opening',0], ['forward',200], ['settled',200], ['hold',200], ['reverse',0], ['return',200], ['forward',400], ['end',400]];
   const frames = samples.map(([phase,y], id) => ({
     id, phase, y, max:400, root:'document', viewport:[800,600],
-    rows:[{id:1, parent:0, kind:'media', box:[0,300-y*rate,120,100], position:'static', opacity:1}],
+    rows:[{id:1, parent:0, kind:'media', box:[0,300-y*rate,120,100], position:'static', opacity:1,
+      transform:rate === 1 ? 'none' : `matrix(1,0,0,1,0,${y*(1-rate)})`}],
   }));
   return {status:'captured', termination:'bottom', inputMethod:'wheel', frames};
 }
@@ -61,6 +62,7 @@ test('crossing a sticky threshold is not vertical parallax', () => {
   for (const {rows,y} of trace.frames) {
     rows[0].position = 'sticky';
     rows[0].box[1] = Math.max(0,100-y);
+    rows.push({...rows[0], id:2, parent:1, position:'static', box:[0,rows[0].box[1]+10,90,60]});
   }
   const summary = summarizeOrderedScroll(trace);
   assert.deepEqual(summary.architecture.scrollJourney.tracks, []);
