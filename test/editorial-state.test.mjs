@@ -38,12 +38,13 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
     const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
-    for (const state of ['visible', 'translucent', 'invisible close', 'transparent', 'unpainted', 'occluded', 'pointer-transparent cover']) {
+    for (const state of ['visible', 'drawer', 'translucent', 'invisible close', 'transparent', 'unpainted', 'occluded', 'pointer-transparent cover']) {
       await t.test(`${state} navigation`, async () => {
-        const visible = state === 'visible' || state === 'translucent';
+        const visible = ['visible', 'drawer', 'translucent'].includes(state);
+        const opacity = state === 'transparent' ? 0 : state === 'translucent' ? .95 : 1;
         await page.setContent(`${meta}<button onclick="document.querySelector('nav').hidden=false">Menu</button>
-          ${visible ? '<a href="#section">Section</a>' : ''}
-          <nav hidden style="position:fixed;inset:0;background:red;opacity:${state === 'transparent' ? 0 : state === 'translucent' ? .95 : 1}">
+          ${visible ? `<a href="#home">${state === 'drawer' ? 'Home' : 'Section'}</a>` : ''}
+          <nav hidden style="position:fixed;inset:0;background:red;opacity:${opacity};${state === 'drawer' ? 'width:300px' : ''}">
             <a href="#section">Section</a><button onclick="this.parentElement.hidden=true">Close menu</button>
           </nav>
           <style>${state === 'unpainted' ? 'nav,nav *{color:transparent;background:transparent!important;border-color:transparent}' : ''}
@@ -62,7 +63,8 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
         const claims = prompts(profile, viewport, { navigation }).map(prompt => [
           prompt.includes('Se observó navegación discreta reversible'), /"fullViewportPanel":\s*true/.test(prompt),
         ]);
-        assert.deepEqual([!!fact, ...claims], [visible, [visible, visible], [visible, visible]]);
+        const full = visible && state !== 'drawer';
+        assert.deepEqual([!!fact, ...claims], [visible, [visible, full], [visible, full]]);
         if (visible) {
           assert.equal(fact.controls.open, touch ? 'tap' : 'keyboard');
           assert.equal(fact.controls.close, touch ? 'tap' : 'click');
