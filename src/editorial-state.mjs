@@ -54,29 +54,16 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(async ({open,close,opener,collectLabels,priorLabels,hadPanel}) => {
+  return page.evaluate(({open,close,trigger,collectLabels,priorLabels,hadPanel}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
-    const candidates = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
+    const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
       const left = Math.max(0,b.left), top = Math.max(0,b.top);
       const right = Math.min(innerWidth,b.right), bottom = Math.min(innerHeight,b.bottom);
       return right > left && bottom > top && !e.matches(':disabled,[aria-disabled="true"]') &&
+        e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
         e.contains(document.elementFromPoint((left+right)/2,(top+bottom)/2));
     });
-    const controls = candidates.length ? await new Promise((resolve,reject) => {
-      const observer = new IntersectionObserver(entries => {
-        clearTimeout(timeout);
-        observer.disconnect();
-        if (entries.length !== candidates.length) return reject(new Error('Incomplete navigation observation'));
-        resolve(entries.filter(entry => entry.isVisible).map(entry => entry.target));
-      }, {trackVisibility:true,delay:100});
-      const timeout = setTimeout(() => {
-        observer.disconnect();
-        reject(new Error('Navigation visibility timed out'));
-      }, 500);
-      for (const element of candidates) observer.observe(element);
-    }) : [];
-    if (opener && !controls.includes(opener)) return null;
     const nonTriggers = controls.flatMap(e => {
       const label = (e.getAttribute('aria-label') || e.textContent || '').trim();
       return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
@@ -89,8 +76,7 @@ async function navigationState(page, options = {}) {
           e.contains(document.elementFromPoint(innerWidth*x,innerHeight*y))));
     });
     const labels = [...new Set(nonTriggers.map(({label})=>label))];
-    const probes = priorLabels && nonTriggers.filter(({element,label}) =>
-      panel && !hadPanel ? panel.contains(element) : !priorLabels.includes(label)).slice(0,3).map(({element}) => {
+    function probe(element) {
       const b = element.getBoundingClientRect();
       const x = Math.max(0,Math.floor(b.left)), y = Math.max(0,Math.floor(b.top));
       const path = [];
@@ -99,14 +85,17 @@ async function navigationState(page, options = {}) {
       }
       return {selector:':root>'+path.join('>'),clip:{x,y,
         width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y}};
-    });
+    }
+    const probes = priorLabels && nonTriggers.filter(({element,label}) =>
+      panel && !hadPanel ? panel.contains(element) : !priorLabels.includes(label)).slice(0,3).map(({element}) => probe(element));
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:labels.length,fullViewportPanel:!!panel,
+      ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null}),
       ...(collectLabels && {labels}), ...(probes && {probes})};
   }, {open:openMenu.source,close:closeMenu.source,...options});
 }
 
-async function paintedChoice(page, probes) {
+async function hasPaint(page, probes) {
   const { PNG } = await import('pngjs');
   for (const {selector,clip} of probes) {
     const shot = async (hide = false) => PNG.sync.read(await page.screenshot({
@@ -118,6 +107,12 @@ async function paintedChoice(page, probes) {
     if (!normal.equals(hidden) && normal.equals(await shot())) return true;
   }
   return false;
+}
+
+async function visibleTriggerState(page, locator) {
+  const trigger = await locator.elementHandle({ timeout: 650 });
+  const {triggerProbe, ...state} = await navigationState(page, {trigger}).finally(() => trigger.dispose());
+  return triggerProbe && await hasPaint(page, [triggerProbe]) ? state : null;
 }
 
 export async function observeNamedNavigation(page, screenshot, touch = false) {
@@ -134,8 +129,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   await context.route('**/*', guard);
   let before;
   try {
-    const opener = await open.elementHandle({ timeout: 650 });
-    const initial = await navigationState(page, {opener}).finally(() => opener.dispose());
+    const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
@@ -167,7 +161,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     const closeCount = await close.count();
     const closing = closeCount === 1 ? close : expanded;
     const revealed = (settled.navigationChoices > before.navigationChoices ||
-      (!before.fullViewportPanel && settled.fullViewportPanel)) && await paintedChoice(page, probes).catch(() => false);
+      (!before.fullViewportPanel && settled.fullViewportPanel)) && await hasPaint(page, probes).catch(() => false);
     if (url !== page.url() || !comparable(before,settled) || closeCount > 1 ||
         await closing.count() !== 1 || await closing.evaluate(e => e.closest('form') !== null || e.disabled)) {
       return {status:'inconclusive',before,samples};
@@ -179,6 +173,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       if (await closing.count() === 0 || !await closing.isVisible()) closed = 'escape';
     }
     if (closed !== 'escape') {
+      if (!await visibleTriggerState(page, closing)) return {status:'inconclusive', before, samples};
       if (touch) {
         await closing.tap({timeout:650});
         closed = 'tap';
