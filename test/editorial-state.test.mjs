@@ -38,15 +38,16 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
     const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
-    for (const state of ['visible', 'transparent', 'unpainted', 'occluded', 'pointer-transparent cover']) {
+    for (const state of ['visible', 'translucent', 'invisible close', 'transparent', 'unpainted', 'occluded', 'pointer-transparent cover']) {
       await t.test(`${state} navigation`, async () => {
-        const visible = state === 'visible';
+        const visible = state === 'visible' || state === 'translucent';
         await page.setContent(`${meta}<button onclick="document.querySelector('nav').hidden=false">Menu</button>
           ${visible ? '<a href="#section">Section</a>' : ''}
-          <nav hidden style="position:fixed;inset:0;background:red;opacity:${state === 'transparent' ? 0 : 1}">
+          <nav hidden style="position:fixed;inset:0;background:red;opacity:${state === 'transparent' ? 0 : state === 'translucent' ? .95 : 1}">
             <a href="#section">Section</a><button onclick="this.parentElement.hidden=true">Close menu</button>
           </nav>
           <style>${state === 'unpainted' ? 'nav,nav *{color:transparent;background:transparent!important;border-color:transparent}' : ''}
+          ${state === 'invisible close' ? 'nav button{opacity:0}' : ''}
           nav:not([hidden]) ~ div {position:fixed;inset:0;background:white;
             pointer-events:${state === 'occluded' ? 'auto' : 'none'}}</style>
           ${state.includes('cover') || state === 'occluded' ? '<div></div>' : ''}`);
@@ -55,7 +56,8 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
           if (phase === 'navigation-settled') settled = await pixel(page, 200);
           return null;
         }, touch);
-        assert.deepEqual(settled, visible ? red : white);
+        if (state === 'translucent') assert.ok(settled[0] === 255 && settled[1] > 0 && settled[1] < 20);
+        else assert.deepEqual(settled, visible || state === 'invisible close' ? red : white);
         const fact = navigationFact(navigation);
         const claims = prompts(profile, viewport, { navigation }).map(prompt => [
           prompt.includes('Se observó navegación discreta reversible'), /"fullViewportPanel":\s*true/.test(prompt),
