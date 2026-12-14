@@ -53,16 +53,30 @@ export function consentFact(value) {
     { status: value.status } : undefined;
 }
 
-async function navigationState(page) {
-  return page.evaluate(({open,close}) => {
+async function navigationState(page, opener) {
+  return page.evaluate(async ({open,close,opener}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
-    const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
+    const candidates = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
       const left = Math.max(0,b.left), top = Math.max(0,b.top);
       const right = Math.min(innerWidth,b.right), bottom = Math.min(innerHeight,b.bottom);
       return right > left && bottom > top && !e.matches(':disabled,[aria-disabled="true"]') &&
-        document.elementsFromPoint((left+right)/2,(top+bottom)/2).some(hit => e.contains(hit));
+        e.contains(document.elementFromPoint((left+right)/2,(top+bottom)/2));
     });
+    const controls = candidates.length ? await new Promise((resolve,reject) => {
+      const observer = new IntersectionObserver(entries => {
+        clearTimeout(timeout);
+        observer.disconnect();
+        if (entries.length !== candidates.length) return reject(new Error('Incomplete navigation observation'));
+        resolve(entries.filter(entry => entry.isVisible).map(entry => entry.target));
+      }, {trackVisibility:true,delay:100});
+      const timeout = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error('Navigation visibility timed out'));
+      }, 500);
+      for (const element of candidates) observer.observe(element);
+    }) : [];
+    if (opener && !controls.includes(opener)) return null;
     const nonTriggers = controls.flatMap(e => {
       const label = (e.getAttribute('aria-label') || e.textContent || '').trim();
       return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
@@ -72,11 +86,11 @@ async function navigationState(page) {
       return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
         nonTriggers.some(({element}) => e.contains(element)) &&
         [.25,.75].every(x => [.25,.75].every(y =>
-          document.elementsFromPoint(innerWidth*x,innerHeight*y).some(hit => e.contains(hit))));
+          e.contains(document.elementFromPoint(innerWidth*x,innerHeight*y))));
     });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label})=>label)).size,fullViewportPanel};
-  }, {open:openMenu.source,close:closeMenu.source});
+  }, {open:openMenu.source,close:closeMenu.source,opener});
 }
 
 export async function observeNamedNavigation(page, screenshot, touch = false) {
@@ -93,7 +107,9 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   await context.route('**/*', guard);
   let before;
   try {
-    const initial = await navigationState(page);
+    const opener = await open.elementHandle({ timeout: 650 });
+    const initial = await navigationState(page, opener).finally(() => opener.dispose());
+    if (!initial) return {status:'unavailable'};
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
     before = await navigationState(page);
@@ -118,8 +134,9 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     const expanded = page.getByRole('button',{name:/^(menu|menú)$/i}).and(page.locator('[aria-expanded="true"]')).filter({visible:true});
     const closeCount = await close.count();
     const closing = closeCount === 1 ? close : expanded;
-    if (url !== page.url() || !comparable(before,settled) || (settled.navigationChoices <= before.navigationChoices &&
-        (before.fullViewportPanel || !settled.fullViewportPanel)) || closeCount > 1 ||
+    const revealed = settled.navigationChoices > before.navigationChoices ||
+      (!before.fullViewportPanel && settled.fullViewportPanel);
+    if (url !== page.url() || !comparable(before,settled) || closeCount > 1 ||
         await closing.count() !== 1 || await closing.evaluate(e => e.closest('form') !== null || e.disabled)) {
       return {status:'inconclusive',before,samples};
     }
@@ -143,7 +160,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       returned = await navigationState(page);
     }
     const focusReturned = await open.count() === 1 && await open.evaluate(e => e === document.activeElement && e.matches(':focus-visible'));
-    return {status:url===page.url()&&restored()&&
+    return {status:revealed&&url===page.url()&&restored()&&
         !await closing.isVisible()?'observed-reversible':'inconclusive',
       before,samples,returned, controls:{open:opened,close:closed,focusReturned}, returnScreenshot:await screenshot('navigation-return')};
   } catch {
@@ -172,7 +189,7 @@ export function singleScreenFact(run, profile) {
   const gestureTolerance = Math.max(16,run.viewport?.[1]*.05);
   return run.height === run.viewport?.[1] && probe?.context?.maxScrollY === 0 &&
     (probe.context.nestedMaxScrollY ?? 0) === 0 && probe.context.visibleScrollRegion === false && probe.status === 'sampled' &&
-    probe.event?.trusted === true && probe.samples?.length >= 2 &&
+    probe.event?.trusted === true && probe.paintStable === true && probe.samples?.length >= 2 &&
     anchors?.length > 0 && anchors.every(Number.isFinite) && Array.isArray(surface) && surface.every(Number.isFinite) &&
     probe.samples.every(sample => sample.scrollY === 0 && (sample.nestedY === null || sample.nestedY === 0) &&
       sample.anchors?.length === anchors.length && anchors.every((y,i) =>
