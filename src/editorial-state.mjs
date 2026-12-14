@@ -56,7 +56,7 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,settled,controlled,priorChoices}) => {
+  return page.evaluate(({open,close,trigger,collect,controlled}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
@@ -91,24 +91,38 @@ async function navigationState(page, options = {}) {
       }
       return {selector:':root>'+path.join('>'),clip:bounds(element)};
     }
-    if (priorChoices && !settled) {
-      for (const {element} of nonTriggers) priorChoices.set(element, bounds(element));
-    }
-    const probes = settled && nonTriggers.filter(({element}) => {
-      if (panel && !panel.contains(element)) return false;
-      if (targets.length && !targets.some(region => region.contains(element))) return false;
-      const prior = priorChoices.get(element);
-      if (!prior) return true;
-      const current = bounds(element);
-      return prior.x === current.x && prior.y === current.y;
-    })
-      .sort((a,b) => Number(priorChoices.has(a.element)) - Number(priorChoices.has(b.element)))
-      .slice(0,3).map(({element}) => probe(element));
+    const probes = collect && nonTriggers.flatMap(({element,label}) => {
+      if (collect === 'settled' && panel && !panel.contains(element)) return [];
+      if (collect === 'settled' && targets.length && !targets.some(region => region.contains(element))) return [];
+      const choice = probe(element);
+      return [{...choice, key:JSON.stringify([choice.selector.slice(0,choice.selector.lastIndexOf('>')),label])}];
+    });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
       ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null}),
       ...(probes && {probes})};
   }, {open:openMenu.source,close:closeMenu.source,...options});
+}
+
+async function paintedBefore(page, choices, baseline) {
+  const painted = new Set();
+  if (!choices.length) return painted;
+  const selectors = choices.map(choice => choice.selector).join(',');
+  const hidden = PNG.sync.read(await page.screenshot({
+    scale:'css', timeout:1000, style:`${selectors}{transition:none!important;opacity:0!important}`,
+  }));
+  if (hidden.width !== baseline.width || hidden.height !== baseline.height) throw new Error('Viewport changed');
+  for (const {key,clip:{x,y,width,height}} of choices) {
+    for (let row = y; row < y + height; row++) {
+      const start = 4 * (row * baseline.width + x);
+      const end = start + 4 * width;
+      if (!baseline.data.subarray(start,end).equals(hidden.data.subarray(start,end))) {
+        painted.add(key);
+        break;
+      }
+    }
+  }
+  return painted;
 }
 
 function changedInk(normal, hidden, clip, baseline) {
@@ -158,17 +172,18 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   };
   const url = page.url();
   await context.route('**/*', guard);
-  let before, priorChoices;
+  let before;
   try {
     const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
     const controlled = await open.getAttribute('aria-controls', {timeout:650});
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    priorChoices = await page.evaluateHandle(() => new WeakMap());
-    before = await navigationState(page, {controlled, priorChoices});
+    const {probes:priorChoices,...initialState} = await navigationState(page, {controlled, collect:'before'});
+    before = initialState;
     if (!comparable(initial,before)) return {status:'inconclusive'};
     const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
+    const priorPaint = await paintedBefore(page, priorChoices, baseline);
     let opened = 'click';
     if (touch) {
       await open.tap({timeout:650});
@@ -184,9 +199,8 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     let probes;
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
-      const {probes:choices,...sample} = await navigationState(page, phase === 'settled'
-        ? {controlled, settled:true, priorChoices} : {controlled});
-      probes = choices;
+      const {probes:choices,...sample} = await navigationState(page, {controlled, collect:phase === 'settled' && phase});
+      if (choices) probes = choices.filter(choice => !priorPaint.has(choice.key)).slice(0,3);
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
     const settled = samples.at(-1);
@@ -225,7 +239,6 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   } catch {
     return {status:'inconclusive',before};
   } finally {
-    await priorChoices?.dispose();
     await context.unroute('**/*',guard);
   }
 }
