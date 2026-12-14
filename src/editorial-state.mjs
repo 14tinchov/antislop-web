@@ -54,7 +54,7 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,collectLabels,priorLabels,hadPanel}) => {
+  return page.evaluate(({open,close,trigger,remember,prior}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
@@ -75,7 +75,9 @@ async function navigationState(page, options = {}) {
         [.25,.75].every(x => [.25,.75].every(y =>
           e.contains(document.elementFromPoint(innerWidth*x,innerHeight*y))));
     });
-    const labels = [...new Set(nonTriggers.map(({label})=>label))];
+    if (remember) {
+      for (const {element,label} of nonTriggers) remember.set(element, label);
+    }
     function probe(element) {
       const b = element.getBoundingClientRect();
       const x = Math.max(0,Math.floor(b.left)), y = Math.max(0,Math.floor(b.top));
@@ -86,12 +88,12 @@ async function navigationState(page, options = {}) {
       return {selector:':root>'+path.join('>'),clip:{x,y,
         width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y}};
     }
-    const probes = priorLabels && nonTriggers.filter(({element,label}) =>
-      panel && !hadPanel ? panel.contains(element) : !priorLabels.includes(label)).slice(0,3).map(({element}) => probe(element));
+    const probes = prior && nonTriggers.filter(({element,label}) =>
+      prior.get(element) !== label && (!panel || panel.contains(element))).slice(0,3).map(({element}) => probe(element));
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
-      controls:controls.length, navigationChoices:labels.length,fullViewportPanel:!!panel,
+      controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
       ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null}),
-      ...(collectLabels && {labels}), ...(probes && {probes})};
+      ...(probes && {probes})};
   }, {open:openMenu.source,close:closeMenu.source,...options});
 }
 
@@ -127,14 +129,14 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   };
   const url = page.url();
   await context.route('**/*', guard);
-  let before;
+  let before, prior;
   try {
     const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    const {labels,...baseline} = await navigationState(page, {collectLabels:true});
-    before = baseline;
+    prior = await page.evaluateHandle(() => new WeakMap());
+    before = await navigationState(page, {remember:prior});
     if (!comparable(initial,before)) return {status:'inconclusive'};
     let opened = 'click';
     if (touch) {
@@ -151,8 +153,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     let probes;
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
-      const {probes:choices,...sample} = await navigationState(page, phase === 'settled'
-        ? {priorLabels:labels, hadPanel:before.fullViewportPanel} : {});
+      const {probes:choices,...sample} = await navigationState(page, phase === 'settled' ? {prior} : {});
       probes = choices;
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
@@ -192,6 +193,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   } catch {
     return {status:'inconclusive',before};
   } finally {
+    await prior?.dispose();
     await context.unroute('**/*',guard);
   }
 }
