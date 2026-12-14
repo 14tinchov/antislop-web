@@ -1,3 +1,5 @@
+import { PNG } from 'pngjs';
+
 const rejection = /^(decline|reject all|reject optional|reject non-essential|only necessary|rechazar todo|rechazar)$/i;
 const consentText = /cookies?|consentimiento|cookie consent/i;
 const openMenu = /^(open menu|menu|open navigation|menú|abrir menú|打开目录)$/i;
@@ -53,30 +55,110 @@ export function consentFact(value) {
     { status: value.status } : undefined;
 }
 
-async function navigationState(page) {
-  return page.evaluate(({open,close}) => {
+async function navigationState(page, options = {}) {
+  return page.evaluate(({open,close,trigger,collect,controlled,parents}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
       const b = e.getBoundingClientRect();
       const left = Math.max(0,b.left), top = Math.max(0,b.top);
       const right = Math.min(innerWidth,b.right), bottom = Math.min(innerHeight,b.bottom);
       return right > left && bottom > top && !e.matches(':disabled,[aria-disabled="true"]') &&
-        document.elementsFromPoint((left+right)/2,(top+bottom)/2).some(hit => e.contains(hit));
+        e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+        e.contains(document.elementFromPoint((left+right)/2,(top+bottom)/2));
     });
     const nonTriggers = controls.flatMap(e => {
       const label = (e.getAttribute('aria-label') || e.textContent || '').trim();
       return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
     });
-    const fullViewportPanel = [...document.querySelectorAll('nav,[role="navigation"],[role="dialog"]')].some(e => {
+    const targets = (controlled ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
+    const regions = [...document.querySelectorAll('nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]')];
+    const panel = (targets.length ? targets : regions).find(e => {
       const b = e.getBoundingClientRect();
       return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
         nonTriggers.some(({element}) => e.contains(element)) &&
         [.25,.75].every(x => [.25,.75].every(y =>
-          document.elementsFromPoint(innerWidth*x,innerHeight*y).some(hit => e.contains(hit))));
+          e.contains(document.elementFromPoint(innerWidth*x,innerHeight*y))));
+    });
+    function bounds(element) {
+      const b = element.getBoundingClientRect();
+      const x = Math.max(0,Math.floor(b.left)), y = Math.max(0,Math.floor(b.top));
+      return {x,y,width:Math.min(innerWidth,Math.ceil(b.right))-x,height:Math.min(innerHeight,Math.ceil(b.bottom))-y};
+    }
+    function probe(element) {
+      const path = [];
+      for (let e = element; e.parentElement; e = e.parentElement) {
+        path.unshift(`:nth-child(${[...e.parentElement.children].indexOf(e)+1})`);
+      }
+      return {selector:':root>'+path.join('>'),clip:bounds(element)};
+    }
+    const probes = collect && nonTriggers.flatMap(({element,label}) => {
+      if (collect === 'settled' && panel && !panel.contains(element)) return [];
+      if (collect === 'settled' && targets.length && !targets.some(region => region.contains(element))) return [];
+      const parent = element.parentElement;
+      if (!parents.has(parent)) parents.set(parent, parents.size);
+      return [{...probe(element), key:JSON.stringify([parents.get(parent),label])}];
     });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
-      controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label})=>label)).size,fullViewportPanel};
-  }, {open:openMenu.source,close:closeMenu.source});
+      controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
+      ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null}),
+      ...(probes && {probes})};
+  }, {open:openMenu.source,close:closeMenu.source,...options});
+}
+
+async function paintedBefore(page, choices, baseline) {
+  const painted = new Set();
+  if (!choices.length) return painted;
+  const selectors = choices.map(choice => choice.selector).join(',');
+  const hidden = PNG.sync.read(await page.screenshot({
+    scale:'css', timeout:1000, style:`${selectors}{transition:none!important;opacity:0!important}`,
+  }));
+  if (hidden.width !== baseline.width || hidden.height !== baseline.height) throw new Error('Viewport changed');
+  for (const {key,clip:{x,y,width,height}} of choices) {
+    for (let row = y; row < y + height; row++) {
+      const start = 4 * (row * baseline.width + x);
+      const end = start + 4 * width;
+      if (!baseline.data.subarray(start,end).equals(hidden.data.subarray(start,end))) {
+        painted.add(key);
+        break;
+      }
+    }
+  }
+  return painted;
+}
+
+function changedInk(normal, hidden, clip, baseline) {
+  if (normal.width !== hidden.width || normal.height !== hidden.height) return false;
+  if (!baseline) return !normal.data.equals(hidden.data);
+  if (clip.x + normal.width > baseline.width || clip.y + normal.height > baseline.height) return false;
+  for (let y = 0; y < normal.height; y++) {
+    for (let x = 0; x < normal.width; x++) {
+      const i = 4 * (y * normal.width + x);
+      const j = 4 * ((clip.y + y) * baseline.width + clip.x + x);
+      const pixel = normal.data.readUInt32LE(i);
+      if (pixel !== hidden.data.readUInt32LE(i) && pixel !== baseline.data.readUInt32LE(j)) return true;
+    }
+  }
+  return false;
+}
+
+async function hasPaint(page, probes, baseline) {
+  for (const {selector,clip} of probes) {
+    const shot = async (hide = false) => PNG.sync.read(await page.screenshot({
+      clip,scale:'css',timeout:800,
+      style:`${selector}{outline:none!important;transition:none!important;${hide ? 'opacity:0!important' : ''}}`,
+    }));
+    const normal = await shot();
+    const hidden = await shot(true);
+    if (!changedInk(normal, hidden, clip, baseline)) continue;
+    if (normal.data.equals((await shot()).data)) return true;
+  }
+  return false;
+}
+
+async function visibleTriggerState(page, locator) {
+  const trigger = await locator.elementHandle({ timeout: 650 });
+  const {triggerProbe, ...state} = await navigationState(page, {trigger}).finally(() => trigger.dispose());
+  return triggerProbe && await hasPaint(page, [triggerProbe]) ? state : null;
 }
 
 export async function observeNamedNavigation(page, screenshot, touch = false) {
@@ -91,13 +173,19 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
   };
   const url = page.url();
   await context.route('**/*', guard);
-  let before;
+  let before, parents;
   try {
-    const initial = await navigationState(page);
+    const initial = await visibleTriggerState(page, open);
+    if (!initial) return {status:'unavailable'};
+    const controlled = await open.getAttribute('aria-controls', {timeout:650});
     if (touch) await open.tap({trial:true,timeout:3000});
     else await open.click({trial:true,timeout:3000});
-    before = await navigationState(page);
+    parents = await page.evaluateHandle(() => new Map());
+    const {probes:priorChoices,...initialState} = await navigationState(page, {controlled, parents, collect:'before'});
+    before = initialState;
     if (!comparable(initial,before)) return {status:'inconclusive'};
+    const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
+    const priorPaint = await paintedBefore(page, priorChoices, baseline);
     let opened = 'click';
     if (touch) {
       await open.tap({timeout:650});
@@ -110,19 +198,22 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       } else await open.click({timeout:650});
     }
     const samples = [];
+    let probes;
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
-      samples.push({phase,...await navigationState(page),screenshot:await screenshot('navigation-'+phase)});
+      const {probes:choices,...sample} = await navigationState(page, {controlled, parents, collect:phase === 'settled' && phase});
+      if (choices) probes = choices.filter(choice => !priorPaint.has(choice.key)).slice(0,3);
+      samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
     const settled = samples.at(-1);
     const expanded = page.getByRole('button',{name:/^(menu|menú)$/i}).and(page.locator('[aria-expanded="true"]')).filter({visible:true});
     const closeCount = await close.count();
     const closing = closeCount === 1 ? close : expanded;
-    if (url !== page.url() || !comparable(before,settled) || (settled.navigationChoices <= before.navigationChoices &&
-        (before.fullViewportPanel || !settled.fullViewportPanel)) || closeCount > 1 ||
+    if (url !== page.url() || !comparable(before,settled) || closeCount > 1 ||
         await closing.count() !== 1 || await closing.evaluate(e => e.closest('form') !== null || e.disabled)) {
       return {status:'inconclusive',before,samples};
     }
+    const revealed = await hasPaint(page, probes, baseline).catch(() => false);
     let closed = 'click';
     if (opened === 'keyboard') {
       await page.keyboard.press('Escape');
@@ -130,25 +221,27 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       if (await closing.count() === 0 || !await closing.isVisible()) closed = 'escape';
     }
     if (closed !== 'escape') {
+      if (!await visibleTriggerState(page, closing)) return {status:'inconclusive', before, samples};
       if (touch) {
         await closing.tap({timeout:650});
         closed = 'tap';
       } else await closing.click({timeout:650});
     }
-    let returned = await navigationState(page);
+    let returned = await navigationState(page, {controlled});
     const restored = () => returned.controls===before.controls && returned.navigationChoices===before.navigationChoices &&
       returned.fullViewportPanel===before.fullViewportPanel && comparable(before,returned);
     for (let i = 0; i < 8 && !restored(); i++) {
       await page.waitForTimeout(250);
-      returned = await navigationState(page);
+      returned = await navigationState(page, {controlled});
     }
     const focusReturned = await open.count() === 1 && await open.evaluate(e => e === document.activeElement && e.matches(':focus-visible'));
-    return {status:url===page.url()&&restored()&&
+    return {status:revealed&&url===page.url()&&restored()&&
         !await closing.isVisible()?'observed-reversible':'inconclusive',
       before,samples,returned, controls:{open:opened,close:closed,focusReturned}, returnScreenshot:await screenshot('navigation-return')};
   } catch {
     return {status:'inconclusive',before};
   } finally {
+    await parents?.dispose();
     await context.unroute('**/*',guard);
   }
 }
@@ -172,7 +265,7 @@ export function singleScreenFact(run, profile) {
   const gestureTolerance = Math.max(16,run.viewport?.[1]*.05);
   return run.height === run.viewport?.[1] && probe?.context?.maxScrollY === 0 &&
     (probe.context.nestedMaxScrollY ?? 0) === 0 && probe.context.visibleScrollRegion === false && probe.status === 'sampled' &&
-    probe.event?.trusted === true && probe.samples?.length >= 2 &&
+    probe.event?.trusted === true && probe.paintStable === true && probe.samples?.length >= 2 &&
     anchors?.length > 0 && anchors.every(Number.isFinite) && Array.isArray(surface) && surface.every(Number.isFinite) &&
     probe.samples.every(sample => sample.scrollY === 0 && (sample.nestedY === null || sample.nestedY === 0) &&
       sample.anchors?.length === anchors.length && anchors.every((y,i) =>

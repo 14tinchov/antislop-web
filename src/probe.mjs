@@ -83,6 +83,40 @@ export function runtimeMarkers() {
   ];
 }
 
+async function observePaint(page) {
+  let session, baseline, timer;
+  let changed = false;
+  const fail = () => { changed = true; };
+  try {
+    session = await page.context().newCDPSession(page);
+    const firstFrame = new Promise(resolve => {
+      session.on('Page.screencastFrame', ({ data, sessionId }) => {
+        void session.send('Page.screencastFrameAck', { sessionId }).catch(fail);
+        baseline ??= data;
+        changed ||= !data || data !== baseline;
+        resolve();
+      });
+    });
+    // Let Chromium present the new document before requesting its first frame.
+    const arm = async () => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (changed) return;
+      await session.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+      await firstFrame;
+    };
+    await Promise.race([arm(), new Promise((_, reject) => { timer = setTimeout(reject, 1000); })]);
+  } catch {
+    fail();
+  } finally {
+    clearTimeout(timer);
+  }
+  return async () => {
+    await session?.send('Page.stopScreencast').catch(fail);
+    await session?.detach().catch(fail);
+    return !!baseline && !changed;
+  };
+}
+
 async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefore = false } = {}) {
   const point = await page.evaluate(fallback => {
     const v = visualViewport;
@@ -163,16 +197,26 @@ async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefor
     };
   }, { point, kind });
   try {
-    const before = await recorder.evaluate(probe => probe.read());
-    const input = await send(point);
+    const context = await recorder.evaluate(probe => probe.context);
+    const fixedCandidate = context.maxScrollY === 0 && (context.nestedMaxScrollY ?? 0) === 0 &&
+      context.visibleScrollRegion === false;
+    const stopPaint = fixedCandidate ? await observePaint(page) : null;
+    let before, input, paintStable;
     const samples = [];
-    for (const delay of [45, 105, 350]) {
-      await page.waitForTimeout(delay);
-      samples.push(await recorder.evaluate(probe => probe.read()));
+    try {
+      before = await recorder.evaluate(probe => probe.read());
+      input = await send(point);
+      for (const delay of [45, 105, 350]) {
+        await page.waitForTimeout(delay);
+        samples.push(await recorder.evaluate(probe => probe.read()));
+      }
+    } finally {
+      paintStable = await stopPaint?.();
     }
-    const { event, context } = await recorder.evaluate(probe => ({ event: probe.event(), context: probe.context }));
+    const event = await recorder.evaluate(probe => probe.event());
     return {
       status: 'sampled', input, event, context,
+      ...(fixedCandidate && { paintStable }),
       samples: [before, ...samples].map(({ ms, ...sample }) => ({ ms: ms - before.ms, ...sample })),
       ...(recordBefore && { beforeScreenshot }),
       screenshot: await screenshot(kind),
