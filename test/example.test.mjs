@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -21,9 +21,25 @@ async function coverage(directory) {
 test('the local example preserves responsive heading sizes without exporting source copy or URL', async t => {
   const root = await mkdtemp(join(tmpdir(), 'antislop-web-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const skills = join(root, '.agents', 'skills');
+  await mkdir(skills, { recursive: true });
+  const skill = join(skills, 'antislop-web');
+  await symlink(new URL('../skills/antislop-web', import.meta.url), skill, 'dir');
+  const document = await readFile(join(skill, 'SKILL.md'), 'utf8');
+  const metadata = document.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1];
+  assert.match(metadata, /^name: antislop-web$/m);
+  assert.match(metadata, /^description: .*[\p{L}\p{N}]/mu);
+
+  const engine = join(await realpath(skill), '../..');
+  const example = join(engine, 'examples', 'extract.mjs');
   const output = join(root, 'capture');
-  const example = fileURLToPath(new URL('../examples/extract.mjs', import.meta.url));
-  await promisify(execFile)(process.execPath, [example, output], { cwd: root });
+  await writeFile(join(root, 'opencode'), '#!/bin/sh\n: > "$0.called"\nexit 1\n', { mode: 0o700 });
+  const { stdout } = await promisify(execFile)(process.execPath, [example, output], {
+    cwd: root, env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+  });
+  assert.ok(stdout.includes(join(output, 'prompt.md')));
+  assert.equal((await readdir(root)).includes('opencode.called'), false);
+  assert.equal((await readdir(output)).includes('specialists.json'), false);
 
   const evidence = JSON.parse(gunzipSync(await readFile(join(output, 'evidence.json.gz'))));
   const brief = JSON.parse(await readFile(join(output, 'brief.json'), 'utf8'));
