@@ -3,7 +3,7 @@ import { consentFact, navigationFact, navigationInstructions, singleScreenFact }
 import { compositingFacts } from './optical-compositing.mjs';
 import { compareActionFacts, compareSceneGeometry, openingAnimationFacts, openingVideoFacts, videoCheckpoints } from './specialist-facts.mjs';
 import { compareTypography } from './typography.mjs';
-import { compareVisual } from './visual.mjs';
+import { compareVisual, openingLayout } from './visual.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { journeyGuidance } from './scroll-journey.mjs';
 
@@ -79,6 +79,7 @@ function profile(run, name) {
       text: palette(samples.filter(s => s.kind !== 'media' && s.text).map(s => s.type.color)),
     },
     geometry: { gaps: top(gaps, 7), radii: top(radii, 7) },
+    layout: openingLayout(run),
     ...(run.visual && { visual: run.visual }),
     ...(videos.length && { videos }),
     ...(videoScenes.length && { videoScenes }),
@@ -115,6 +116,7 @@ export function portableBrief(measured) {
       }))]));
     return [name, {
       typography, viewport: run.viewport,
+      ...(run.layout && { layout: run.layout }),
       ...(run.editorialState && { editorialState: run.editorialState }),
       colors: Object.fromEntries(Object.entries(run.colors).map(([role, list]) => [role, list.map(x => x.value)])),
       gaps: run.geometry.gaps.slice(0, 4).map(x => x.value),
@@ -132,10 +134,14 @@ export function portableBrief(measured) {
 }
 
 export function openingInstructions(profiles) {
-  if (!Object.values(profiles).some(run => run.openingSequence?.tracks?.length)) return [];
-  return [
+  const instructions = [];
+  if (Object.values(profiles).some(run => run.layout)) instructions.push(
+    'En la apertura conserva por perfil las proporciones de layout, los ejes de alineación, los márgenes, la retícula y los solapamientos. box y clipped indican [x, y, ancho, alto] en px CSS respecto al viewport antes y después del recorte de pantalla. viewportPct expresa la caja completa en porcentajes. insets negativos indican desborde. order ordena los bordes iniciales por eje, con posibles empates. overlaps mide intersecciones dentro de pantalla, no oclusión ni orden de capas. Las cajas no miden área pintada. Los píxeles renderizados describen la vista completa, no un rol. Si ambiguous es true, no presupongas que el candidato es el mismo en otro perfil.',
+  );
+  if (Object.values(profiles).some(run => run.openingSequence?.tracks?.length)) instructions.push(
     'openingSequence registra cambios del DOM antes del scroll. Conserva por perfil el orden y las trayectorias de cada rol. Cada muestra es [ms desde navegación, valor]. Los intervalos de inicio, duración y desfase son estimaciones y la curva es aproximada. No deduzcas el orden de inicios solapados ni completes tiempos ausentes con declaraciones CSS. Estas muestras no prueban visibilidad pintada ni el final de la entrada.',
-  ];
+  );
+  return instructions;
 }
 
 export function promptFor(brief) {
@@ -144,7 +150,7 @@ export function promptFor(brief) {
     'Conserva la jerarquía de tipos, la relación entre fondos y texto, el ritmo de espaciado y la intensidad de los efectos.',
     'Conserva las familias cromáticas observadas por rol, con valores propios cercanos en matiz, luminosidad y saturación. Distingue fondos, tinta, acentos y colores de medios; no cambies de familia arbitrariamente al crear una identidad original.',
     'Las familias indican el carácter tipográfico. Si no tienes una licencia para usarlas, elige sustitutas y ajusta sus proporciones.',
-    'Adapta la composición al contenido nuevo. Conserva las relaciones de escala, posición y peso visual observadas sin reconstruir el layout original.',
+    'Adapta la composición al contenido nuevo. Conserva las relaciones de escala, posición y peso visual observadas.',
     ...openingInstructions(brief.profiles),
     ...journeyGuidance(Object.values(brief.orderedScroll ?? {})),
     ...(Object.values(brief.profiles).some(run => run.declaredOpeningTiming?.length) ? [
@@ -153,7 +159,7 @@ export function promptFor(brief) {
     'visual describe la apertura (initial) y el tono tras desplazarse (after-one-screen). rendered mide proporciones de píxeles claros, medios y oscuros y colores frecuentes, incluso sobre imágenes. composition estima cajas visibles, no área realmente pintada. Si hay medios dominantes, crea arte original con peso, posición y tono análogos. Adapta esas relaciones a cada pantalla.',
     'Si aparece contrastAgainstGround, un color ocupa casi toda la vista. La medida ubica dónde se concentran los píxeles que contrastan con ese fondo. Usa esa escala y posición antes que el tamaño del canvas para decidir cuánto ocupar.',
     ...(Object.values(brief.orderedScroll??{}).some(p=>p.stageMeasurements) ? ['Asocia las mediciones tipográficas y los controles a la región y perfil correspondientes. Las cajas no acreditan área pintada ni las familias CSS la cara renderizada. No extrapoles las medidas del hero a todas las secciones.'] : []),
-    ...(brief.orderedScroll ? ['El recorrido ordenado aporta superficies por etapa, regiones semánticas y candidatos de movimiento. Integra las funciones editoriales con contenido original, sin rellenar con altura vacía; separa entrada de progreso de scroll, pintura de glifos de opacidad global y movimiento de capas del desplazamiento normal. Las señales no demuestran causalidad ni una curva exacta. Separa rotación matricial, escala, trazos SVG, clipping y gesto de arte pintado; usa solo efectos respaldados, estados absolutos reversibles, límites locales de layout y viewport efectivo estable; conserva la navegación nativa y accesibilidad. Mantén los microdetalles respaldados: jerarquía de marcador, guía discontinua y superposición progresiva separadas, grosor ópticamente subordinado, bordes, oclusión, contraste y microtipografía; no conviertas una línea fina en una banda ni copies la geometría de la referencia.'] : []),
+    ...(brief.orderedScroll ? ['El recorrido ordenado aporta superficies por etapa, regiones semánticas y candidatos de movimiento. Integra las funciones editoriales con contenido original, sin rellenar con altura vacía; separa entrada de progreso de scroll, pintura de glifos de opacidad global y movimiento de capas del desplazamiento normal. Las señales no demuestran causalidad ni una curva exacta. Separa rotación matricial, escala, trazos SVG, clipping y gesto de arte pintado; usa solo efectos respaldados, estados absolutos reversibles, límites locales de layout y viewport efectivo estable; conserva la navegación nativa y accesibilidad. Mantén los microdetalles respaldados: jerarquía de marcador, guía discontinua y superposición progresiva separadas, grosor ópticamente subordinado, bordes, oclusión, contraste y microtipografía; no conviertas una línea fina en una banda.'] : []),
     'Usa textos y recursos propios. No busques ni reproduzcas la referencia.',
     ...(Object.values(brief.profiles).some(run => run.videos?.length || run.videoScenes?.length) ? [
       'Si usas un video de reemplazo, conserva su peso visual, encuadre y recorte con un clip propio o autorizado. Las cajas no miden el área pintada. Los atributos y un solo estado no prueban reproducción, scroll ligado a fotogramas ni tiempos de transición. Prevé una imagen fija ante movimiento reducido o falta de video.',

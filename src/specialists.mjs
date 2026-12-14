@@ -354,7 +354,7 @@ export function specialistPrompt(brief, report) {
     .filter(([, role]) => role.status === 'observed').map(([name, role]) => [name,
       Object.fromEntries(Object.entries(role.findings).map(([key, finding]) => [key,
         `${finding.confidence === 'inferido' ? 'Inferencia: ' : ''}${finding.detail}`]))]));
-  const measurements = Object.fromEntries(['desktop', 'mobile'].flatMap(name => {
+  const measurements = Object.fromEntries(['desktop', 'tablet', 'mobile'].flatMap(name => {
     const profile = report.facts.profiles[name];
     const style = brief.profiles[name];
     if (profile?.status !== 'captured' || !style?.viewport) return [];
@@ -369,6 +369,7 @@ export function specialistPrompt(brief, report) {
       ? { inputPx: action.inputPx, prevented: action.event?.defaultPrevented, ...action.trace.at(-1) }
       : 'not-tested';
     return [[name, { viewport: style.viewport, screens: profile.pageHeightInScreens, tone, type,
+      ...(style.layout && { layout: style.layout }),
       ...(profile.singleScreen && {singleScreen:true}),
       consent: profile.consent, compositing: profile.compositing, paintedContrast: profile.paintedContrast, navigation: profile.navigation,
       textColors: colors?.text?.slice(0, 3), wheel: input(profile.wheel), touch: input(profile.touch),
@@ -381,7 +382,7 @@ export function specialistPrompt(brief, report) {
     'Construye la landing pedida. Conserva con la mayor fidelidad posible la composición observable, la escala del arte, el carácter del tipo y la secuencia de estados. Cambia contenido, marca y recursos: diseña medios nuevos con el mismo peso, encuadre y contraste. No copies ni busques la referencia.',
     'Conserva las familias cromáticas observadas por rol: fondo dominante, tinta principal e inversa, superficies oscuras, acentos de acción y cierre. Elige valores propios cercanos en matiz, luminosidad y saturación, con contraste legible; no sustituyas una familia por otra al cambiar la identidad. Separa colores de medios e interfaz; usa las mediciones de píxeles como anclas, no como código CSS copiado. Declara tokens por rol y sección y comprueba sus muestras renderizadas en escritorio y móvil.',
     'Prioriza estructura y dirección de arte de la apertura en escritorio y móvil. Si la apertura original es muy vacía, no la llenes con tarjetas, encabezados accesorios ni llamadas a la acción grandes. Si la imagen domina, un adorno pequeño no la sustituye.',
-    'Traduce la jerarquía observada a HTML semántico y CSS responsive: identifica roles, eje de alineación, orden, anclaje, proporciones relativas, espacios vacíos y capas independientes. Conserva las relaciones generales respaldadas: si el titular es centrado y el arte inferior subordinado, no los conviertas en dos columnas de igual peso; si se observaron columnas, no las conviertas arbitrariamente en una pila. Usa una identidad, arte, texto, geometría y composición visualmente diferenciados; adapta con flujo, grid o flex, tamaños fluidos y recorte local de decoración. Comprueba que el mensaje y el arte contextual sean reconocibles en el primer viewport de cada perfil, cuando se observaron allí.',
+    'Traduce la jerarquía observada a HTML semántico y CSS responsive: identifica roles, eje de alineación, orden, anclaje, proporciones relativas, espacios vacíos y capas independientes. Conserva las relaciones generales respaldadas: si el titular es centrado y el arte inferior subordinado, no los conviertas en dos columnas de igual peso; si se observaron columnas, no las conviertas arbitrariamente en una pila. Usa identidad, arte y texto propios; adapta con flujo, grid o flex, tamaños fluidos y recorte local de decoración. Comprueba que el mensaje y el arte contextual sean reconocibles en el primer viewport de cada perfil, cuando se observaron allí.',
     ...(Object.values(measurements).some(item => item.consent?.status === 'dismissed-comparable') ? [
       'Se verificó la retirada explícita de un aviso de consentimiento sin cambiar la geometría. No lo transfieras como elemento editorial ni lo sustituyas por un panel intrusivo de preferencias. Conserva la jerarquía y las acciones desocultadas.',
     ] : []),

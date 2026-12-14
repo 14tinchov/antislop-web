@@ -76,16 +76,79 @@ function mediaKind({ tag, paint }) {
 export function compositionSources({ viewport, samples }) {
   const [width, height] = viewport;
   const visible = samples.filter(sample => sample.viewportBox);
-  const headline = visible.filter(s => s.kind === 'display' || s.kind === 'heading')
+  const headlines = visible.filter(s => s.kind === 'display' || s.kind === 'heading')
     .filter(s => s.text && s.textViewportBox)
     .sort((a, b) => parseFloat(b.type.fontSize) - parseFloat(a.type.fontSize) ||
-      area(b.textViewportBox) - area(a.textViewportBox))[0];
-  const dominant = visible.flatMap(sample => {
+      area(b.textViewportBox) - area(a.textViewportBox));
+  const media = visible.flatMap(sample => {
     const kind = mediaKind(sample);
     return kind && area(sample.viewportBox) >= width * height * 0.015 ? [{ kind, sample }] : [];
   }).sort((a, b) => area(b.sample.viewportBox) - area(a.sample.viewportBox) ||
-    Number(['css-image', 'gradient'].includes(a.kind)) - Number(['css-image', 'gradient'].includes(b.kind)))[0];
-  return { headline, dominant };
+    Number(['css-image', 'gradient'].includes(a.kind)) - Number(['css-image', 'gradient'].includes(b.kind)));
+  return { headline: headlines[0], dominant: media[0], counts: { headline: headlines.length, media: media.length } };
+}
+
+const round = value => Math.round(value * 100) / 100;
+const validBox = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0;
+const pixels = value => /^\d+(?:\.\d+)?px$/.test(value) ? parseFloat(value) : null;
+
+function tracks(value) {
+  const sizes = value?.replace(/\[[^\]]*\]/g, ' ').trim().split(/\s+/);
+  if (!sizes || sizes.length > 12) return null;
+  const values = sizes.map(pixels);
+  return values.every(Number.isFinite) ? values : null;
+}
+
+function gridMeasurement({ layout, box }) {
+  if (!['grid', 'inline-grid'].includes(layout?.display)) return [];
+  const columns = tracks(layout.gridTemplateColumns);
+  const rows = tracks(layout.gridTemplateRows);
+  if (!columns && !rows) return [];
+  const gap = value => value === 'normal' ? 0 : pixels(value);
+  return [{ box, columns, rows, rowGap: gap(layout.rowGap), columnGap: gap(layout.columnGap) }];
+}
+
+export function openingLayout({ viewport, samples, capped, scrollOffset }) {
+  if (capped || scrollOffset?.length !== 2 || scrollOffset.some(n => n !== 0) ||
+      viewport?.length !== 2 || !viewport.every(n => Number.isFinite(n) && n > 0) || !samples?.length) return null;
+  const visible = samples.filter(s => validBox(s.viewportBox) && validBox(s.box));
+  const { headline, dominant, counts } = compositionSources({ viewport, samples: visible });
+  const controls = visible.filter(s => s.kind === 'control').sort((a, b) => area(b.viewportBox) - area(a.viewportBox));
+  const sources = { headline, media: dominant?.sample, control: controls[0] };
+  const [width, height] = viewport;
+  const roles = {};
+  for (const [name, sample] of Object.entries(sources)) {
+    if (!sample) continue;
+    const { box, viewportBox, type } = sample;
+    const [x, y, w, h] = box;
+    const candidates = name === 'control' ? controls.length : counts[name];
+    roles[name] = {
+      box, ...(viewportBox.some((n, i) => n !== box[i]) && { clipped: viewportBox }),
+      viewportPct: box.map((n, i) => round(100 * n / viewport[i % 2])),
+      insets: { top: y, right: round(width - x - w), bottom: round(height - y - h), left: x },
+      center: [round(x + w / 2), round(y + h / 2)],
+      ...(name !== 'media' && ['left', 'right', 'center', 'start', 'end', 'justify'].includes(type?.textAlign)
+        && { textAlign: type.textAlign }),
+      ...(candidates > 1 && { ambiguous: true, candidates }),
+      paintedArea: 'unknown',
+    };
+  }
+  const names = Object.keys(roles);
+  const grids = visible.sort((a, b) => area(b.viewportBox) - area(a.viewportBox)).flatMap(gridMeasurement).slice(0, 3);
+  if (!names.length && !grids.length) return null;
+  const order = axis => [...names].sort((a, b) => roles[a].box[axis] - roles[b].box[axis]);
+  const overlaps = [];
+  for (const [i, a] of names.entries()) {
+    for (const b of names.slice(i + 1)) {
+      if (sources[a] === sources[b]) continue;
+      const [x, y, w, h] = sources[a].viewportBox;
+      const [u, v, s, t] = sources[b].viewportBox;
+      const width = round(Math.min(x + w, u + s) - Math.max(x, u));
+      const height = round(Math.min(y + h, v + t) - Math.max(y, v));
+      if (width > 0 && height > 0) overlaps.push({ roles: [a, b], width, height });
+    }
+  }
+  return { roles, grids, order: { x: order(0), y: order(1) }, overlaps };
 }
 
 export function firstViewComposition({ viewport, samples, capped, scrollOffset }) {

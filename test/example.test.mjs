@@ -7,6 +7,10 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import pngjs from 'pngjs';
+import { specialistFacts } from '../src/specialist-facts.mjs';
+import { specialistPrompt } from '../src/specialists.mjs';
+import { fingerprint } from '../src/style.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
@@ -62,6 +66,41 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(heading.type.fontSize, size, profile);
     assert.equal(brief.profiles[profile].typography.heading[0].size, size, profile);
   }
+
+  await t.test('both prompts preserve the asymmetric grid and the change of overlap axis', async () => {
+    const facts = specialistFacts(evidence, fingerprint(evidence));
+    const enriched = specialistPrompt(brief, { facts, roles: {} });
+    const { measurements } = JSON.parse(enriched.match(/```json([\s\S]*?)```/)[1]);
+    for (const text of [prompt, enriched]) {
+      assert.doesNotMatch(text, /SentinelFND01|127\.0\.0\.1|private-line|data:image|gridTemplateColumns/);
+    }
+    for (const name of ['desktop', 'tablet', 'mobile']) {
+      assert.deepEqual(measurements[name].layout, brief.profiles[name].layout);
+    }
+    const desktop = measurements.desktop.layout;
+    assert.deepEqual(desktop.grids, [{ box: [96, 72, 1248, 450], columns: [456, 760], rows: [450], rowGap: 20, columnGap: 32 }]);
+    assert.deepEqual(desktop.roles.headline.box, [96, 72, 560, 120]);
+    assert.equal(desktop.roles.headline.textAlign, 'right');
+    assert.deepEqual(desktop.roles.media.insets, { left: 584, top: 72, right: 96, bottom: 378 });
+    assert.deepEqual(desktop.roles.media.viewportPct, [40.56, 8, 52.78, 50]);
+    assert.deepEqual(desktop.order.x, ['headline', 'media']);
+    assert.deepEqual(desktop.overlaps, [{ roles: ['headline', 'media'], width: 72, height: 120 }]);
+    assert.equal(desktop.roles.media.paintedArea, 'unknown');
+    const mobile = measurements.mobile.layout;
+    assert.deepEqual(mobile.grids, [{ box: [20, 20, 350, 280], columns: [350], rows: [240, 20], rowGap: 20, columnGap: 20 }]);
+    assert.deepEqual(mobile.roles.media.box, [20, 20, 350, 240]);
+    assert.deepEqual(mobile.roles.headline.box, [20, 220, 300, 80]);
+    assert.equal(mobile.roles.headline.textAlign, 'left');
+    assert.deepEqual(mobile.order.y, ['media', 'headline']);
+    assert.deepEqual(mobile.overlaps, [{ roles: ['headline', 'media'], width: 300, height: 40 }]);
+    const { data } = pngjs.PNG.sync.read(await readFile(join(output, 'mobile-initial.png')));
+    let tealPixels = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] === 0 && data[i + 1] === 128 && data[i + 2] === 128) tealPixels++;
+    }
+    assert.equal(tealPixels, 350 * 240 - 300 * 40);
+    assert.equal(mobile.roles.media.paintedArea, 'unknown');
+  });
 
   await t.test('visual checks locate mobile defects without access to a prompt', async () => {
     const directory = join(root, 'visual');
