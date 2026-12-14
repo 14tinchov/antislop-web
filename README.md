@@ -179,6 +179,38 @@ The inherited CLI and prompts currently use Spanish. The optional `analyze`,
 `plan`, and `review` commands use an external OpenCode installation and can
 send evidence to a model provider. They are outside the local example.
 
+## Check visual fidelity offline
+
+Before you generate a page, save the reference checks in a private directory.
+Use the capture from `npm run example -- runs/first` for this control.
+
+```sh
+npm run --silent style -- visual-plan runs/first > runs/visual-plan.json
+```
+
+Review the expected values and tolerances. For an intentional business change,
+add an `excludeReason` string to the specific check, for example
+`"excludeReason": "The new brand requires a white background"`. Keep the
+plan separate from the generation prompt.
+
+After you capture the candidate with `compare`, run:
+
+```sh
+npm run --silent style -- visual-check runs/comparison --plan runs/visual-plan.json > runs/report.json
+```
+
+Both commands read saved evidence without a model or a browser. A successful
+exit means the command produced JSON. Inspect `checks` by profile, state,
+role and property. `passed` means the difference falls within tolerance.
+`failed` identifies a difference outside tolerance. `unverified` explains
+why the evidence cannot support a verdict. Review `excluded` separately.
+The initial view uses unique visible roles, computed styles and headline
+and media placement. Repeated roles are ambiguous. After one screen of
+scroll, only the rendered tone distribution is checked at matching stable
+offsets. The default tolerance is one CSS pixel for lengths and one percentage
+point for proportions. Colors and categorical values must match exactly.
+These checks do not verify motion or confirm that the whole page matches.
+
 ## Audit the installed package
 
 From the checkout, install the tarball into a temporary project and check it

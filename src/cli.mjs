@@ -8,6 +8,8 @@ import { capture } from './capture.mjs';
 import { compare, fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const usage = `Uso:
+  npm run --silent style -- visual-plan <reference extraction>
+  npm run --silent style -- visual-check <candidate extraction> --plan <visual-plan.json>
   npm run --silent style -- coverage <directorio extraído>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
   npm run style -- prepare <directorio extraído> --out <directorio privado nuevo>
@@ -150,6 +152,17 @@ async function main() {
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  if (command === 'visual-plan' || command === 'visual-check') {
+    const checking = command === 'visual-check';
+    if (positionals.length !== 2 || Object.keys(values).length !== Number(checking) ||
+        (checking && !values.plan)) throw new Error(usage);
+    const { visualPlan, compareVisual } = await import('./visual-checks.mjs');
+    const evidence = await readEvidence(input);
+    const result = checking
+      ? compareVisual(JSON.parse(await readFile(values.plan, 'utf8')), evidence)
+      : visualPlan(evidence);
+    return console.log(JSON.stringify(result, null, 2));
+  }
   if (command === 'compose') {
     if (positionals.length !== 2 || !values.out || !values.packets || !values.responses || Object.keys(values).length !== 3) {
       throw new Error(usage);
