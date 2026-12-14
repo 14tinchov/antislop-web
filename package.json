@@ -7,6 +7,8 @@
     "node": ">=20"
   },
   "files": [
+    "skills/antislop-web/SKILL.md",
+    "skills/antislop-web/references/adapt.md",
     "src/agent-runner.mjs",
     "src/animation-architecture.mjs",
     "src/animation-css-hints.mjs",
