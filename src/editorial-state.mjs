@@ -160,12 +160,11 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     const expanded = page.getByRole('button',{name:/^(menu|menú)$/i}).and(page.locator('[aria-expanded="true"]')).filter({visible:true});
     const closeCount = await close.count();
     const closing = closeCount === 1 ? close : expanded;
-    const revealed = (settled.navigationChoices > before.navigationChoices ||
-      (!before.fullViewportPanel && settled.fullViewportPanel)) && await hasPaint(page, probes).catch(() => false);
     if (url !== page.url() || !comparable(before,settled) || closeCount > 1 ||
         await closing.count() !== 1 || await closing.evaluate(e => e.closest('form') !== null || e.disabled)) {
       return {status:'inconclusive',before,samples};
     }
+    const revealed = probes.length > 0 && await hasPaint(page, probes).catch(() => false);
     let closed = 'click';
     if (opened === 'keyboard') {
       await page.keyboard.press('Escape');
