@@ -38,6 +38,28 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
     const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
+    for (const visible of [true, false]) {
+      await t.test(`header links cannot establish or obscure a ${visible ? 'visible' : 'transparent'} drawer`, async () => {
+        await page.setContent(`${meta}<style>
+          header{display:flex;gap:12px}
+          header:has([aria-expanded=true]) a{transform:translateX(${visible ? 0 : 20}px)}
+          nav{position:fixed;top:80px;bottom:0;left:0;width:300px;background:red;opacity:${Number(visible)}}
+        </style><header>
+          <a href="#a">Home</a><a href="#b">Contact</a><a href="#c">News</a>
+          <button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true');document.querySelector('nav').hidden=this.ariaExpanded==='false'">Menu</button>
+        </header><nav hidden><a href="#item">About</a></nav>`);
+        let settled;
+        const navigation = await observeNamedNavigation(page, async phase => {
+          if (phase === 'navigation-settled') settled = await pixel(page, 200);
+          return null;
+        }, touch);
+        assert.deepEqual(settled, visible ? red : white);
+        assert.equal(!!navigationFact(navigation), visible);
+        for (const prompt of prompts(profile, viewport, { navigation })) {
+          assert.equal(prompt.includes('Se observó navegación discreta reversible'), visible);
+        }
+      });
+    }
     await t.test('expanding a transparent container does not reveal its existing link', async () => {
       await page.setContent(`${meta}<style>
         body{margin:0}button{appearance:none;outline:none;background:white;color:black;border:none}nav{position:fixed;top:0;left:0}
