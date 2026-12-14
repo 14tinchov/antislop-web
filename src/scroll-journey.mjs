@@ -35,10 +35,11 @@ function effects(back, forward) {
     kinds.push('opacity');
   }
   if (!resized && forward.position !== 'fixed' && back.position !== 'fixed' && reverses(back.residual, forward.residual, 2)) {
+    const translated = matchesVerticalTranslation(back) && matchesVerticalTranslation(forward);
+    const sticky = forward.position === 'sticky' && back.position === 'sticky';
     if (Math.abs(forward.screenDy) <= 2 && Math.abs(back.screenDy) <= 2) {
-      if (forward.position === 'sticky' || forward.properties.some(p => p === 'transform' || p === 'translate')) kinds.push('pin');
-    } else if (forward.position !== 'sticky' && back.position !== 'sticky' && reverses(back.screenDy, forward.screenDy, 2) &&
-        matchesVerticalTranslation(back) && matchesVerticalTranslation(forward)) {
+      if (sticky || translated) kinds.push('pin');
+    } else if (translated && forward.position !== 'sticky' && back.position !== 'sticky' && reverses(back.screenDy, forward.screenDy, 2)) {
       kinds.push('vertical-parallax');
     }
   }

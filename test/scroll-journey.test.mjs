@@ -45,10 +45,14 @@ test('touch samples distinguish a pinned layer, fixed decoration and a horizonta
   for (const {rows,y} of trace.frames) {
     for (const position of ['sticky', 'fixed']) rows.push({...rows[0], id:rows.length+1, position, box:[0,0,100,100]});
     rows.push({...rows[0], id:4, kind:'text', box:[100-y/4,300-y,100,100], opacity:y/400});
+    rows.push({...rows[0], id:5, parent:2, box:[y/4,10,80,40], transform:`matrix(1,0,0,1,${y/4},0)`});
+    rows.push({...rows[0], id:6, box:[0,20,80,40], transform:`matrix(1,0,0,1,0,${y})`});
   }
   const {inputMethod, tracks} = summarizeOrderedScroll(trace).architecture.scrollJourney;
   assert.equal(inputMethod, 'touch');
-  assert.deepEqual(tracks.map(t => t.node), [2,4]);
+  assert.deepEqual(tracks.map(t => t.node), [2,4,5,6]);
+  assert.deepEqual(tracks[2].intervals[0].kinds, ['horizontal']);
+  assert.deepEqual(tracks[3].intervals[0].kinds, ['pin']);
   assert.deepEqual(tracks[0].intervals[0].kinds, ['pin']);
   assert.equal(tracks[0].intervals[0].positioning, 'sticky');
   const [reveal] = tracks[1].intervals;
