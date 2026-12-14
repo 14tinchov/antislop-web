@@ -38,6 +38,24 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
     const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
+    await t.test('a recolored or remounted utility link cannot reveal an invisible duplicate', async () => {
+      await page.setContent(`${meta}<header>
+        <a href="#home">Home</a><a href="#news">News</a>
+        <button aria-expanded="false" onclick="
+          this.ariaExpanded=String(this.ariaExpanded!=='true');
+          const active=this.ariaExpanded==='true';
+          this.parentElement.firstElementChild.style.color=active?'red':'';
+          this.previousElementSibling.outerHTML=this.previousElementSibling.outerHTML;
+          this.previousElementSibling.style.position='relative';
+          this.previousElementSibling.style.top=active?'24px':'0';
+          document.querySelector('nav').hidden=!active">Menu</button>
+      </header><nav hidden style="position:fixed;top:80px;opacity:0"><a href="#home">Home</a></nav>`);
+      const navigation = await observeNamedNavigation(page, async () => null, touch);
+      assert.equal(navigationFact(navigation), undefined);
+      for (const prompt of prompts(profile, viewport, { navigation })) {
+        assert.doesNotMatch(prompt, /Se observó navegación discreta reversible/);
+      }
+    });
     for (const [tag, visible] of [['nav', true], ['nav', false], ['div', true], ['div', false]]) {
       await t.test(`utility links do not determine ${visible ? 'visible' : 'transparent'} ${tag} drawer state`, async () => {
         await page.setContent(`${meta}<style>
