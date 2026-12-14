@@ -73,7 +73,7 @@ function mediaKind({ tag, paint }) {
   if (/(?:linear|radial|conic)-gradient\(/.test(paint.backgroundImage ?? '')) return 'gradient';
 }
 
-function compositionCandidates({ viewport, samples }) {
+export function compositionSources({ viewport, samples }) {
   const [width, height] = viewport;
   const visible = samples.filter(sample => sample.viewportBox);
   const headlines = visible.filter(s => s.kind === 'display' || s.kind === 'heading')
@@ -85,12 +85,13 @@ function compositionCandidates({ viewport, samples }) {
     return kind && area(sample.viewportBox) >= width * height * 0.015 ? [{ kind, sample }] : [];
   }).sort((a, b) => area(b.sample.viewportBox) - area(a.sample.viewportBox) ||
     Number(['css-image', 'gradient'].includes(a.kind)) - Number(['css-image', 'gradient'].includes(b.kind)));
-  return { headlines, media };
-}
-
-export function compositionSources(run) {
-  const { headlines, media } = compositionCandidates(run);
-  return { headline: headlines[0], dominant: media[0] };
+  const controls = visible.filter(s => s.kind === 'control').sort((a, b) => area(b.viewportBox) - area(a.viewportBox));
+  const independent = media.filter(({ sample }) => !['heading', 'display', 'control'].includes(sample.kind));
+  const dominant = independent[0] ?? media[0];
+  const headline = headlines[0], control = controls[0];
+  const sharedWith = dominant && (dominant.sample === headline ? 'headline' : dominant.sample === control ? 'control' : null);
+  const counts = { headline: headlines.length, media: independent.length || media.length, control: controls.length };
+  return { headline, control, dominant, sharedWith, counts };
 }
 
 const round = value => Math.round(value * 100) / 100;
@@ -117,13 +118,8 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
   if (capped || scrollOffset?.length !== 2 || scrollOffset.some(n => n !== 0) ||
       viewport?.length !== 2 || !viewport.every(n => Number.isFinite(n) && n > 0) || !samples?.length) return null;
   const visible = samples.filter(s => validBox(s.viewportBox) && validBox(s.box));
-  const { headlines, media } = compositionCandidates({ viewport, samples: visible });
-  const controls = visible.filter(s => s.kind === 'control').sort((a, b) => area(b.viewportBox) - area(a.viewportBox));
-  const independent = media.filter(({ sample }) => !['heading', 'display', 'control'].includes(sample.kind));
-  const dominant = independent[0] ?? media[0];
-  const sources = { headline: headlines[0], media: dominant?.sample, control: controls[0] };
-  const counts = { headline: headlines.length, media: independent.length || media.length, control: controls.length };
-  const sharedWith = ['headline', 'control'].find(role => sources[role] === sources.media);
+  const { headline, control, dominant, sharedWith, counts } = compositionSources({ viewport, samples: visible });
+  const sources = { headline, media: dominant?.sample, control };
   const [width, height] = viewport;
   const roles = {};
   for (const [name, sample] of Object.entries(sources)) {
@@ -163,9 +159,10 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
 
 export function firstViewComposition({ viewport, samples, capped, scrollOffset }) {
   if (!scrollOffset || scrollOffset.some(offset => offset !== 0) || capped) return null;
-  const { headline, dominant } = compositionSources({ viewport, samples });
+  const { headline, dominant, sharedWith } = compositionSources({ viewport, samples });
   const media = dominant ? {
     kind: dominant.kind,
+    ...(sharedWith && { sharedWith }),
     ...describe(dominant.sample.viewportBox, viewport),
     ...(dominant.kind === 'img' || dominant.kind === 'video'
       ? { fit: ['fill', 'contain', 'cover', 'none', 'scale-down'].includes(dominant.sample.paint.objectFit)

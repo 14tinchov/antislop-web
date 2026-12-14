@@ -11,6 +11,7 @@ import pngjs from 'pngjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
+import { firstViewComposition } from '../src/visual.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
@@ -106,23 +107,29 @@ test('the local example preserves responsive heading sizes without exporting sou
     const capture = structuredClone(evidence);
     const run = capture.runs.desktop;
     run.samples.find(sample => sample.tag === 'h1').paint.backgroundImage = 'linear-gradient(red, blue)';
-    const layouts = () => {
+    const openings = () => {
+      run.visual.initial.composition = firstViewComposition(run);
       const measured = fingerprint(capture);
       const adapted = portableBrief(measured);
       const facts = specialistFacts(capture, measured);
       return [promptFor(adapted), specialistPrompt(adapted, { facts, roles: {} })].map(text => {
         const parsed = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
-        return (parsed.profiles ?? parsed.measurements).desktop.layout;
+        const profile = (parsed.profiles ?? parsed.measurements).desktop;
+        const { dominantMediaBox } = (profile.visual ?? profile.tone).initial.composition;
+        return { layout: profile.layout, dominantMediaBox };
       });
     };
     const image = run.samples.find(sample => sample.tag === 'img');
     image.box = image.viewportBox = [584, 72, 200, 120];
-    for (const layout of layouts()) {
+    for (const { layout, dominantMediaBox } of openings()) {
+      assert.equal(dominantMediaBox.kind, 'img');
+      assert.equal(dominantMediaBox.widthPct, 14);
       assert.deepEqual(layout.roles.media.box, [584, 72, 200, 120]);
       assert.deepEqual(layout.overlaps, [{ roles: ['headline', 'media'], width: 72, height: 120 }]);
     }
     run.samples = run.samples.filter(sample => sample !== image);
-    for (const layout of layouts()) {
+    for (const { layout, dominantMediaBox } of openings()) {
+      assert.equal(dominantMediaBox.sharedWith, 'headline');
       assert.equal(layout.roles.media.sharedWith, 'headline');
       assert.deepEqual(layout.overlaps, []);
     }
