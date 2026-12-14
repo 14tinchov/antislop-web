@@ -8,6 +8,7 @@ import { capture } from './capture.mjs';
 import { compare, fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const usage = `Uso:
+  npm run --silent style -- coverage <directorio extraído>
   npm run style -- extract <URL pública> --out <directorio nuevo> [--settle-ms <0-30000>]
   npm run style -- compare <URL o HTML local> --reference <directorio extraído> --out <directorio nuevo> [--settle-ms <0-30000>]
   npm run style -- analyze <directorio extraído> --out <directorio nuevo> [--model <proveedor/modelo>] [--agents|--media-layers|--opening-map] [--skill-library <directorio>]
@@ -21,6 +22,30 @@ async function readEvidence(directory) {
   const evidence = JSON.parse(await promisify(gunzip)(raw));
   if (evidence.version !== 1 || !evidence.runs) throw new Error('Versión de evidencia no compatible.');
   return evidence;
+}
+
+async function reportCoverage(directory) {
+  const { assessCoverage } = await import('./coverage.mjs');
+  const evidence = await readEvidence(directory);
+  const profiles = evidence.settings?.profiles;
+  if (!profiles || !Object.keys(profiles).length || Array.isArray(evidence.runs) || typeof evidence.runs !== 'object') {
+    throw new Error('Se requiere evidencia de extracción con perfiles y capturas.');
+  }
+  for (const [name, size] of Object.entries(profiles)) {
+    if (!['desktop', 'tablet', 'mobile'].includes(name) || !Array.isArray(size) ||
+        size.length !== 2 || !size.every(n => Number.isInteger(n) && n > 0)) {
+      throw new Error('Perfil de extracción no compatible.');
+    }
+    const run = evidence.runs[name];
+    if (run?.status !== 'failed' || run.entryAvailability) continue;
+    try {
+      const entry = JSON.parse(await readFile(join(directory, `${name}-availability.json`), 'utf8'));
+      if (entry?.status === 'unresolved') run.entryAvailability = entry;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw new Error(`No se pudo leer la disponibilidad de ${name}.`);
+    }
+  }
+  console.log(JSON.stringify(assessCoverage(evidence), null, 2));
 }
 
 async function analyze(directory, out, model, { agents, 'media-layers': mediaLayers, 'opening-map': openingMap, 'skill-library': skillLibrary }) {
@@ -123,6 +148,10 @@ async function main() {
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  if (command === 'coverage') {
+    if (positionals.length !== 2 || Object.keys(values).length) throw new Error(usage);
+    return reportCoverage(input);
+  }
   const captures = command === 'extract' || command === 'compare';
   const referenceRequired = command === 'compare' || command === 'review';
   const experiments = ['agents', 'media-layers', 'opening-map'].filter(flag => values[flag]);

@@ -1,0 +1,131 @@
+const measurements = {
+  opening: 'Capture visible content at the top after entry settles.',
+  viewport: 'Sample visible elements at the requested viewport size.',
+  orderedScroll: 'Record an ordered traversal with distinct scroll positions.',
+  motionVideo: 'Record motion video with timed frames and scroll telemetry.',
+  narrativeVideo: 'Record a complete forward traversal with timed geometry.',
+  gestureFrames: 'Save frames before and after a trusted gesture.',
+  scroll: 'Sample the page at two different scroll positions.',
+  motion: 'Take early and late readings at a checkpoint.',
+  heroMotion: 'Record timed opening frames.',
+  reducedMotion: 'Sample arrival and settled states with reduced motion.',
+  wheel: 'Sample the page before and after a wheel input.',
+  touch: 'Sample the page before and after a touch swipe.',
+  hover: 'Compare a visible control before and after hover.',
+  focus: 'Compare a visible control before and after focus.',
+  menu: 'Observe a safe menu disclosure before and after activation.',
+};
+
+const list = value => Array.isArray(value) ? value : [];
+const matches = (pair, expected) => list(pair).length === 2 && pair.every((n, i) => n === expected?.[i]);
+const increasing = (a, b) => Number.isFinite(a) && Number.isFinite(b) && b > a;
+const paired = (rows, read) => list(rows).some((row, i, all) => i > 0 && increasing(read(all[i - 1]), read(row)));
+
+function motionPair(early, late) {
+  return increasing(early?.time, late?.time) && [early, late].every(frame =>
+    Number.isFinite(frame.scrollY) && Array.isArray(frame.animations));
+}
+
+function openingGap(run, size, viewportGap) {
+  const entry = run?.entryAvailability;
+  if (entry?.status === 'unresolved' && list(entry.samples).some(s => s?.phase === 'loading-candidate'))
+    return 'A loading cover was observed without a confirmed content opening.';
+  if (viewportGap) return viewportGap;
+  const sample = list(entry?.samples)[entry?.selected];
+  if (!matches(run.scrollOffset, [0, 0])) return 'The opening position is not confirmed at the top.';
+  if (entry?.status !== 'available-candidate' || !Number.isInteger(entry.selected) ||
+      sample?.id !== entry.selected || sample.phase !== 'content-candidate' || sample.comparable !== true)
+    return 'No comparable content sample was selected.';
+  if (![sample.before, sample.after].every(frame => matches(frame?.viewport, size) && matches(frame.scroll, [0, 0])))
+    return 'The selected sample does not confirm the opening viewport and position.';
+  if ([sample.before, sample.after].some(frame => frame.cover !== 0 || frame.paintedCover !== 0 || frame.paintTransition !== 0) ||
+      !['interactive', 'complete'].includes(sample.after.ready) || !Number.isFinite(sample.delta) || sample.delta >= 0.15)
+    return 'The selected sample does not confirm stable, uncovered content.';
+  return null;
+}
+
+function gesture(probe, kind) {
+  return probe?.status === 'sampled' && probe.input?.kind === kind && probe.event?.trusted === true &&
+    probe.samples?.[0]?.ms === 0 && list(probe.samples).some(s => increasing(0, s?.ms) && Number.isFinite(s.scrollY)) &&
+    Number.isFinite(probe.samples[0].scrollY);
+}
+
+function control(probe, field) {
+  return probe?.status === 'sampled' && [probe.before, probe.after].every(s => typeof s?.[field] === 'boolean');
+}
+
+function assessProfile(name, run, settings) {
+  const desktop = name === 'desktop', mobile = name === 'mobile';
+  const size = settings.profiles?.[name];
+  const scheduled = Object.hasOwn(settings.profiles ?? {}, name);
+  const ordered = (settings.fullScroll === true || settings.motionVideo === true) && (desktop || mobile);
+  const viewportGap = run?.status !== 'captured' ? 'No successful capture for this profile.'
+    : list(size).length !== 2 || !size.every(n => Number.isFinite(n) && n > 0) || !matches(run.viewport, size)
+      ? 'The recorded viewport does not match the requested size.'
+      : !list(run.samples).some(s => s?.inViewport === true) ? 'No visible sample in this viewport.' : null;
+  function state(inScope, reason, gap) {
+    if (!scheduled || !inScope) return { status: 'not-applicable', reason: 'Outside the capture schedule.' };
+    if (gap) return { status: 'unverified', reason: gap };
+    return { status: 'measured', reason };
+  }
+  function phase(inScope, observed, reason, gap) {
+    return state(inScope, reason, viewportGap || (!observed && gap));
+  }
+
+  const checkpoints = list(run?.checkpoints);
+  const traversal = run?.orderedScroll;
+  const video = traversal?.motionVideo, narrative = run?.narrativeVideo;
+  const wheel = gesture(run?.wheel, 'wheel'), touch = mobile && gesture(run?.touch, 'touch-swipe');
+  const probe = mobile ? run?.touch : run?.wheel;
+  const controls = run?.interactions;
+  const hover = !mobile && control(controls?.hover, 'hovered');
+  const focus = control(controls?.focus, 'focused');
+  const menu = control(controls?.menu, 'expanded') || control(controls?.menu, 'controlledVisible');
+  return {
+    opening: state(true, 'Comparable content selected at the top.', openingGap(run, size, viewportGap)),
+    viewport: state(true, 'Visible samples match the requested viewport.', viewportGap),
+    scroll: phase(true, paired(checkpoints, c => c?.late?.scrollY),
+      'Checkpoints show scroll displacement.', 'No confirmed displacement between checkpoints.'),
+    orderedScroll: phase(ordered, traversal?.status === 'captured' && traversal.termination === 'bottom' &&
+      !traversal.viewportDrift && matches(traversal.expectedViewport, size) && paired(traversal.frames, f => f?.y),
+      'Ordered frames show scroll displacement.', 'No complete traversal with observed displacement.'),
+    motion: phase(true, checkpoints.some(c => motionPair(c?.early, c?.late)),
+      'Early and late readings share a checkpoint.', 'No timed checkpoint pair.'),
+    heroMotion: phase(desktop || (mobile && ordered), run?.heroVisual?.status === 'sampled' &&
+      paired(run.heroVisual.frames, f => f?.phase === 'entry' && f.screenshot && f.before?.ms),
+      'Timed hero frames recorded.', 'No complete timed hero frame pair.'),
+    reducedMotion: phase(name === (settings.reducedMotionProfile ?? 'desktop'), motionPair(run?.reduced?.initial, run?.reduced?.settled),
+      'Reduced-motion arrival and settled readings recorded.', 'No timed reduced-motion pair.'),
+    motionVideo: phase(ordered && settings.motionVideo === true, video?.status === 'captured' && video.video &&
+      paired(video.frames, f => f?.image && f.timeMs) && paired(video.telemetry, t => Number.isFinite(t?.y) && t.timeMs),
+      'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
+    narrativeVideo: phase(desktop && (settings.motionVideo === true || settings.narrativeVideo === true),
+      narrative?.status === 'captured' && narrative.video && narrative.coverage?.complete &&
+      paired(narrative.samples, s => Number.isFinite(s?.y) && s.ms),
+      'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
+    interaction: phase(true, wheel || touch || hover || focus || menu,
+      'At least one input has paired observations.', 'No input has paired observations.'),
+    wheel: phase(true, wheel, 'Trusted wheel input sampled.', 'No paired readings around a trusted wheel input.'),
+    touch: phase(mobile, touch, 'Trusted touch swipe sampled.', 'No paired readings around a trusted touch swipe.'),
+    hover: phase(!mobile, hover, 'Hover states sampled.', 'No paired hover states.'),
+    focus: phase(true, focus, 'Focus states sampled.', 'No paired focus states.'),
+    menu: phase(true, menu, 'Menu states sampled.', 'No paired disclosure states.'),
+    gestureFrames: phase(settings.gestureFrames === true && (desktop || mobile),
+      (mobile ? touch : wheel) && probe.beforeScreenshot && probe.screenshot && probe.beforeScreenshot !== probe.screenshot,
+      'Gesture has before and after frames.', 'Missing paired frames for a trusted gesture.'),
+  };
+}
+
+export function assessCoverage(evidence) {
+  const profiles = {};
+  for (const name of ['desktop', 'tablet', 'mobile'])
+    profiles[name] = assessProfile(name, evidence?.runs?.[name], evidence?.settings ?? {});
+  for (const [phase, measurement] of Object.entries(measurements)) {
+    for (const [profile, states] of Object.entries(profiles)) {
+      if (phase === 'opening' && evidence.runs?.[profile]?.status === 'captured' && states.viewport.status === 'unverified') continue;
+      if (states[phase].status === 'unverified')
+        return { version: 1, profiles, next: { profile, phase, measurement, why: states[phase].reason } };
+    }
+  }
+  return { version: 1, profiles, next: null };
+}

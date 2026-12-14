@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
+
+const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+
+async function coverage(directory) {
+  const { stdout } = await promisify(execFile)(process.execPath, [cli, 'coverage', directory], {
+    cwd: directory, env: { PLAYWRIGHT_BROWSERS_PATH: join(directory, 'no-browser') },
+  });
+  assert.doesNotMatch(stdout, /SentinelFND01|127\.0\.0\.1|private-value/);
+  return JSON.parse(stdout);
+}
 
 test('the local example preserves responsive heading sizes without exporting source copy or URL', async t => {
   const root = await mkdtemp(join(tmpdir(), 'antislop-web-'));
@@ -36,4 +46,81 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(heading.type.fontSize, size, profile);
     assert.equal(brief.profiles[profile].typography.heading[0].size, size, profile);
   }
+
+  await t.test('coverage reads saved profiles without recapture or inference', async () => {
+    const before = await readdir(output);
+    const { profiles } = await coverage(output);
+    assert.deepEqual(await readdir(output), before);
+    for (const name of ['desktop', 'mobile']) {
+      assert.equal(profiles[name].opening.status, 'measured');
+      assert.equal(profiles[name].viewport.status, 'measured');
+      assert.equal(profiles[name].scroll.status, 'measured');
+      assert.equal(profiles[name].motion.status, 'measured');
+      assert.equal(profiles[name].interaction.status, 'measured');
+      assert.equal(profiles[name].orderedScroll.status, 'not-applicable');
+      assert.equal(profiles[name].motionVideo.status, 'not-applicable');
+    }
+    assert.equal(profiles.mobile.hover.status, 'not-applicable');
+    assert.equal(profiles.desktop.touch.status, 'not-applicable');
+  });
+
+  const partial = join(root, 'partial');
+  await mkdir(partial);
+  async function inspect(mobile, settings = evidence.settings) {
+    const runs = { ...evidence.runs, mobile };
+    await writeFile(join(partial, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...evidence, settings, runs })));
+    return coverage(partial);
+  }
+
+  await t.test('a loader, missing mobile run or empty samples cannot establish a mobile opening', async () => {
+    const loader = { status: 'unresolved', sawCover: true, selected: null, samples: [{ phase: 'loading-candidate' }] };
+    await writeFile(join(partial, 'mobile-availability.json'), JSON.stringify(loader));
+    const blocked = await inspect({ status: 'failed', reason: 'private-value' });
+    assert.match(blocked.profiles.mobile.opening.reason, /cover|load/i);
+    assert.equal(blocked.profiles.mobile.opening.status, 'unverified');
+    for (const mobile of [
+      { ...evidence.runs.mobile, entryAvailability: loader },
+      undefined,
+      { ...evidence.runs.mobile, samples: [] },
+      { ...evidence.runs.mobile, viewport: evidence.runs.desktop.viewport },
+    ]) {
+      const { profiles, next } = await inspect(mobile);
+      assert.equal(profiles.desktop.opening.status, 'measured');
+      assert.equal(profiles.mobile.opening.status, 'unverified');
+      assert.equal(next.profile, 'mobile');
+      assert.ok(next.measurement && next.why);
+    }
+  });
+
+  await t.test('a transient cover does not invalidate a settled opening', async () => {
+    const mobile = evidence.runs.mobile;
+    const { profiles } = await inspect({
+      ...mobile, entryAvailability: { ...mobile.entryAvailability, sawCover: true },
+    });
+    assert.equal(profiles.mobile.opening.status, 'measured');
+  });
+
+  await t.test('requested but absent phases remain distinct from unscheduled phases', async () => {
+    const mobile = {
+      ...evidence.runs.mobile,
+      orderedScroll: { status: 'captured', termination: 'stalled', frames: [{ y: 0 }, { y: 1 }] },
+      checkpoints: evidence.runs.mobile.checkpoints.map(({ early, late }) => ({
+        early: { time: early.time, scrollY: 0 }, late: { time: late.time, scrollY: 0 },
+      })),
+      wheel: { status: 'sampled' }, touch: { status: 'sampled' },
+    };
+    const { profiles, next } = await inspect(mobile, {
+      ...evidence.settings, fullScroll: true, motionVideo: true, narrativeVideo: true, gestureFrames: true,
+    });
+    assert.equal(next.phase, 'orderedScroll');
+    assert.equal(profiles.mobile.scroll.status, 'unverified');
+    assert.equal(profiles.mobile.motion.status, 'unverified');
+    assert.equal(profiles.mobile.interaction.status, 'unverified');
+    for (const phase of ['orderedScroll', 'motionVideo', 'gestureFrames']) {
+      assert.equal(profiles.mobile[phase].status, 'unverified');
+      assert.equal(profiles.tablet[phase].status, 'not-applicable');
+    }
+    assert.equal(profiles.desktop.narrativeVideo.status, 'unverified');
+    assert.equal(profiles.mobile.narrativeVideo.status, 'not-applicable');
+  });
 });
