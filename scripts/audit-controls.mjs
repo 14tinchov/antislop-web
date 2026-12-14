@@ -29,6 +29,8 @@ test('the installed package passes and isolated defects fail', async t => {
     ['invalid-link', 'README.md', file => appendFile(file, `\n<a href="skills/${marker}/SKILL.md">skill</a>\n`)],
     ['invalid-import', 'src/cli.mjs', file => appendFile(file, `\nimport('./${marker}.mjs');\n`)],
     ['invalid-import', 'src/cli.mjs', file => appendFile(file, "\nimport '../src%2Fdoctor.mjs';\n")],
+    ['invalid-import', 'src/cli.mjs', file => appendFile(file, "\nimport '../README.md';\n")],
+    ['invalid-import', 'src/cli.mjs', file => appendFile(file, "\nimport '../package.json';\n")],
     ['symlink', 'outside', file => symlink(installed, file, 'dir')],
     ['unapproved-asset', 'examples/synthetic.html', file => appendFile(file, marker)],
   ]) {

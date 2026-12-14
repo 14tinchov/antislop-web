@@ -98,7 +98,7 @@ function checkImports(file, text, installed, dependencies) {
     for (const { n: name, t: type } of imports) {
       if (type === ImportType.ImportMeta) continue;
       if (name && (isBuiltin(name) || Object.hasOwn(dependencies, name))) continue;
-      if (/^\.\.?\//.test(name) && localTarget(file, name, installed)) continue;
+      if (/^\.\.?\/[^?#]+\.mjs$/.test(name) && localTarget(file, name, installed)) continue;
       report(file, 'invalid-import');
     }
   } catch {
