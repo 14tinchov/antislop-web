@@ -71,7 +71,8 @@ async function navigationState(page, options = {}) {
       return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
     });
     const targets = (controlled ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
-    const regions = [...document.querySelectorAll('nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]')];
+    const regionSelector = 'nav,dialog,[role="navigation"],[role="dialog"],[role="menu"]';
+    const regions = [...document.querySelectorAll(regionSelector)];
     const panel = (targets.length ? targets : regions).find(e => {
       const b = e.getBoundingClientRect();
       return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
@@ -91,12 +92,21 @@ async function navigationState(page, options = {}) {
       }
       return {selector:':root>'+path.join('>'),clip:bounds(element)};
     }
+    const detached = collect === 'settled' && [...parents].filter(([parent]) => !parent.isConnected);
     const probes = collect && nonTriggers.flatMap(({element,label}) => {
       if (collect === 'settled' && panel && !panel.contains(element)) return [];
       if (collect === 'settled' && targets.length && !targets.some(region => region.contains(element))) return [];
       const parent = element.parentElement;
-      if (!parents.has(parent)) parents.set(parent, parents.size);
-      return [{...probe(element), key:JSON.stringify([parents.get(parent),label])}];
+      if (!parents.has(parent)) {
+        const region = parent.closest(`${regionSelector},header,[role="banner"]`) ?? parent;
+        const scope = JSON.stringify([region.localName,region.id,region.role,region.ariaLabel]);
+        if (collect === 'settled') {
+          const keys = detached.flatMap(([,prior]) => prior.scope === scope ? [JSON.stringify([prior.id,label])] : []);
+          return [{...probe(element), keys}];
+        }
+        parents.set(parent, {id:parents.size,scope});
+      }
+      return [{...probe(element), keys:[JSON.stringify([parents.get(parent).id,label])]}];
     });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
@@ -113,7 +123,7 @@ async function paintedBefore(page, choices, baseline) {
     scale:'css', timeout:1000, style:`${selectors}{transition:none!important;opacity:0!important}`,
   }));
   if (hidden.width !== baseline.width || hidden.height !== baseline.height) throw new Error('Viewport changed');
-  for (const {key,clip:{x,y,width,height}} of choices) {
+  for (const {keys:[key],clip:{x,y,width,height}} of choices) {
     for (let row = y; row < y + height; row++) {
       const start = 4 * (row * baseline.width + x);
       const end = start + 4 * width;
@@ -202,7 +212,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
       await page.waitForTimeout(delay);
       const {probes:choices,...sample} = await navigationState(page, {controlled, parents, collect:phase === 'settled' && phase});
-      if (choices) probes = choices.filter(choice => !priorPaint.has(choice.key)).slice(0,3);
+      if (choices) probes = choices.filter(({keys}) => !keys.some(key => priorPaint.has(key))).slice(0,3);
       samples.push({phase,...sample,screenshot:await screenshot('navigation-'+phase)});
     }
     const settled = samples.at(-1);
