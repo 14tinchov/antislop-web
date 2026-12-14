@@ -35,12 +35,13 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     t.after(() => browser.close());
     const touch = profile === 'mobile';
     const viewport = [width, 844];
-    const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch });
+    const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
+    const meta = '<meta name="viewport" content="width=device-width, initial-scale=1">';
     const red = [255, 0, 0], white = [255, 255, 255];
     for (const state of ['visible', 'transparent', 'unpainted', 'occluded', 'pointer-transparent cover']) {
       await t.test(`${state} navigation`, async () => {
         const visible = state === 'visible';
-        await page.setContent(`<button onclick="document.querySelector('nav').hidden=false">Menu</button>
+        await page.setContent(`${meta}<button onclick="document.querySelector('nav').hidden=false">Menu</button>
           ${visible ? '<a href="#section">Section</a>' : ''}
           <nav hidden style="position:fixed;inset:0;background:red;opacity:${state === 'transparent' ? 0 : 1}">
             <a href="#section">Section</a><button onclick="this.parentElement.hidden=true">Close menu</button>
@@ -67,20 +68,30 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
         }
       });
     }
-    for (const state of ['stationary', 'moving', 'returning']) {
+    for (const state of ['stationary', 'moving', 'returning', 'between samples']) {
       await t.test(`${state} pointer-transparent layer`, async () => {
         const moving = state !== 'stationary';
-        await page.setContent(`<style>html,body{margin:0;overflow:hidden}main{height:100vh}
+        await page.setContent(`${meta}<style>html,body{margin:0;overflow:hidden}main{height:100vh}
           aside{position:fixed;inset:0;pointer-events:none;background:red}</style>
           <main>Stage</main><aside></aside>
-          <script>addEventListener('${touch ? 'touchmove' : 'wheel'}', () => {
+          <script type="module">
             const layer = document.querySelector('aside');
-            layer.style.transform = 'translateY(${moving ? -300 : 0}px)';
-            if (${state === 'returning'}) setTimeout(() => layer.style.transform = 'none', 400);
-          })</script>`);
+            const move = () => layer.style.transform = 'translateY(${moving ? -300 : 0}px)';
+            const reset = () => layer.style.transform = 'none';
+            if (${state === 'between samples'}) {
+              addEventListener('touchmove', move);
+              addEventListener('touchend', reset);
+              addEventListener('wheel', () => { setTimeout(move, 300); setTimeout(reset, 500); });
+            } else {
+              addEventListener('${touch ? 'touchmove' : 'wheel'}', () => {
+                move();
+                if (${state === 'returning'}) setTimeout(reset, 400);
+              });
+            }
+          </script>`);
         assert.deepEqual(await pixel(page, 700), red);
         const gesture = (touch ? touchProbe : wheelProbe)(page, viewport, async () => null);
-        if (state === 'returning') {
+        if (state === 'returning' || state === 'between samples') {
           await page.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().top === -300,
             null, { timeout: 3000 });
           assert.deepEqual(await pixel(page, 700), white);
@@ -88,6 +99,10 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
         const probe = await gesture;
         assert.equal(probe.event.trusted, true);
         assert.ok(probe.samples.every(s => s.scrollY === 0));
+        if (state === 'between samples') {
+          await page.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().top === 0,
+            null, { timeout: 3000 });
+        }
         assert.deepEqual(await pixel(page, 700), state === 'moving' ? white : red);
         const observations = { [touch ? 'touch' : 'wheel']: probe };
         const claims = prompts(profile, viewport, observations).map(prompt => [
