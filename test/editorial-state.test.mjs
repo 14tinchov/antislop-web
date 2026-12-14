@@ -1,13 +1,93 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { observeConsent, observeNamedNavigation, navigationFact } from '../src/editorial-state.mjs';
+import { observeConsent, observeNamedNavigation, navigationFact, singleScreenFact } from '../src/editorial-state.mjs';
+import { wheelProbe, touchProbe } from '../src/probe.mjs';
+import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
+import { specialistFacts } from '../src/specialist-facts.mjs';
+import { specialistPrompt } from '../src/specialists.mjs';
 import { inspect } from '../src/capture.mjs';
 import { compositingFacts } from '../src/optical-compositing.mjs';
 import { measureHeading, portablePaintedContrast } from '../src/painted-text-contrast.mjs';
 import { centralPaint } from '../src/painted-trajectory.mjs';
 import pngjs from 'pngjs';
 const { PNG } = pngjs;
+
+function prompts(profile, viewport, observations) {
+  const capture = { runs: { [profile]: {
+    status: 'captured', viewport, height: viewport[1], samples: [], checkpoints: [], background: [],
+    failures: [], css: { unreadable: 0 }, hover: { status: 'unavailable' }, ...observations,
+  } } };
+  const measured = fingerprint(capture);
+  const brief = portableBrief(measured);
+  const facts = specialistFacts(capture, measured);
+  return [promptFor(brief), specialistPrompt(brief, { facts, roles: {} })];
+}
+
+async function pixel(page, y) {
+  const { data } = PNG.sync.read(await page.screenshot({ clip: { x: 180, y, width: 1, height: 1 } }));
+  return [...data.slice(0, 3)];
+}
+
+for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
+  test(`${profile} painted navigation and gesture claims in both prompts`, async t => {
+    const browser = await chromium.launch({ channel: 'chromium' });
+    t.after(() => browser.close());
+    const touch = profile === 'mobile';
+    const viewport = [width, 844];
+    const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch });
+    const red = [255, 0, 0], white = [255, 255, 255];
+    for (const state of ['visible', 'transparent', 'occluded', 'pointer-transparent cover']) {
+      await t.test(`${state} navigation`, async () => {
+        const visible = state === 'visible';
+        await page.setContent(`<button onclick="document.querySelector('nav').hidden=false">Menu</button>
+          <nav hidden style="position:fixed;inset:0;background:red;opacity:${state === 'transparent' ? 0 : 1}">
+            <a href="#section">Section</a><button onclick="this.parentElement.hidden=true">Close menu</button>
+          </nav>
+          <style>nav:not([hidden]) ~ div {position:fixed;inset:0;background:white;
+            pointer-events:${state === 'occluded' ? 'auto' : 'none'}}</style>
+          ${state.includes('cover') || state === 'occluded' ? '<div></div>' : ''}`);
+        let settled;
+        const navigation = await observeNamedNavigation(page, async phase => {
+          if (phase === 'navigation-settled') settled = await pixel(page, 200);
+          return null;
+        }, touch);
+        assert.deepEqual(settled, visible ? red : white);
+        const fact = navigationFact(navigation);
+        const claims = prompts(profile, viewport, { navigation }).map(prompt => [
+          prompt.includes('Se observó navegación discreta reversible'), /"fullViewportPanel":\s*true/.test(prompt),
+        ]);
+        assert.deepEqual([!!fact, ...claims], [visible, [visible, visible], [visible, visible]]);
+        if (visible) {
+          assert.equal(fact.controls.open, touch ? 'tap' : 'keyboard');
+          assert.equal(fact.controls.close, touch ? 'tap' : 'click');
+          assert.deepEqual(await pixel(page, 200), white);
+        }
+      });
+    }
+    for (const moving of [false, true]) {
+      await t.test(moving ? 'moving pointer-transparent layer' : 'stationary layer', async () => {
+        await page.setContent(`<style>html,body{margin:0;overflow:hidden}main{height:100vh}
+          aside{position:fixed;inset:0;pointer-events:none;background:red}</style>
+          <main>Stage</main><aside></aside>
+          <script>addEventListener('${touch ? 'touchmove' : 'wheel'}', () => {
+            document.querySelector('aside').style.transform = 'translateY(${moving ? -300 : 0}px)';
+          })</script>`);
+        assert.deepEqual(await pixel(page, 700), red);
+        const probe = await (touch ? touchProbe : wheelProbe)(page, viewport, async () => null);
+        assert.equal(probe.event.trusted, true);
+        assert.ok(probe.samples.every(s => s.scrollY === 0));
+        assert.deepEqual(await pixel(page, 700), moving ? white : red);
+        const observations = { [touch ? 'touch' : 'wheel']: probe };
+        const claims = prompts(profile, viewport, observations).map(prompt => [
+          prompt.includes('Documento de una sola pantalla'), /"singleScreen":\s*true/.test(prompt),
+        ]);
+        const fixed = singleScreenFact({ height: 844, viewport, ...observations }, profile);
+        assert.deepEqual([!!fixed, ...claims], [!moving, [!moving, !moving], [!moving, !moving]]);
+      });
+    }
+  });
+}
 
 test('consent rejection is scoped to a named visible dialog and preserves geometry', async () => {
   const browser = await chromium.launch();
