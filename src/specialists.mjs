@@ -322,9 +322,9 @@ function roleFacts(role, facts, measured, attached) {
     if (role === 'typography') return [name, { ...facts.typography.profiles[name],
       compositing: profile.compositing, paintedContrast: profile.paintedContrast }];
     const base = { viewport: profile.viewport, coverage: profile.coverage, consent: profile.consent, compositing: profile.compositing, paintedContrast: profile.paintedContrast, navigation: profile.navigation };
-    const scenes = profile.scenes.filter(scene => attached.some(item => item.id === scene.id));
     const { wheel, touch, interactions, hover, reducedMotion, opening, videos, videoScenes, openingAnimation } = profile;
-    if (role === 'behavior') return [name, { ...base, wheel, touch, interactions, scrollY: scenes.map(scene => scene.y) }];
+    if (role === 'behavior') return [name, { ...base, wheel, touch, interactions, scrollY: profile.scenes.map(scene => scene.y) }];
+    const scenes = profile.scenes.filter(scene => attached.some(item => item.id === scene.id));
     if (role === 'motion') return [name, { ...base, wheel, touch, hover, reducedMotion, videos, videoScenes, openingAnimation, scenes: scenes.map(
       ({ id, y, tMs, changes, earlyAnimation, lateAnimation }) => ({ id, y, tMs, changes, earlyAnimation, lateAnimation })) }];
     if (role === 'art') {
