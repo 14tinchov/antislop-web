@@ -1,0 +1,195 @@
+const rejection = /^(decline|reject all|reject optional|reject non-essential|only necessary|rechazar todo|rechazar)$/i;
+const consentText = /cookies?|consentimiento|cookie consent/i;
+const openMenu = /^(open menu|menu|open navigation|menú|abrir menú|打开目录)$/i;
+const closeMenu = /^(close menu|close navigation|cerrar menú|关闭目录)$/i;
+
+async function state(page) {
+  return page.evaluate(() => ({
+    viewport: [innerWidth, innerHeight], scroll: [scrollX, scrollY], height: document.documentElement.scrollHeight,
+    dialogs: [...document.querySelectorAll('[role="dialog"],dialog')].filter(e => {
+      const b = e.getBoundingClientRect();
+      return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 && b.top < innerHeight &&
+        b.left < innerWidth && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    }).map(e => {
+      const b = e.getBoundingClientRect();
+      return { box: [b.x, b.y, b.width, b.height], buttons: e.querySelectorAll('button').length };
+    }).slice(0, 12),
+  }));
+}
+
+const comparable = (a, b) => a.viewport.every((n, i) => n === b.viewport[i]) &&
+  a.scroll.every((n, i) => Math.abs(n - b.scroll[i]) <= 2) && a.height === b.height;
+
+export async function observeConsent(page, screenshot = async () => null) {
+  const dialog = page.getByRole('dialog').filter({ hasText: consentText });
+  const button = dialog.getByRole('button', { name: rejection }).filter({ visible: true });
+  if (await button.count() !== 1) return { status: 'not-observed' };
+  const el = button.first();
+  if (await el.evaluate(e => e.closest('form') !== null || e.disabled)) return { status: 'not-observed' };
+  const before = await state(page);
+  const beforeScreenshot = await screenshot('consent-before');
+  const context = page.context();
+  const guard = route => {
+    const r = route.request();
+    return r.isNavigationRequest() || !['GET', 'HEAD'].includes(r.method()) ? route.abort() : route.fallback();
+  };
+  await context.route('**/*', guard);
+  try {
+    await el.click({ timeout: 1200 });
+    await page.waitForTimeout(650);
+    const after = await state(page);
+    const afterScreenshot = await screenshot('consent-after');
+    return { status: comparable(before, after) && after.dialogs.length < before.dialogs.length ?
+      'dismissed-comparable' : 'changed-or-inconclusive', before, after, beforeScreenshot, afterScreenshot };
+  } catch {
+    return { status: 'changed-or-inconclusive', before, beforeScreenshot };
+  } finally {
+    await context.unroute('**/*', guard);
+  }
+}
+
+export function consentFact(value) {
+  return ['dismissed-comparable', 'changed-or-inconclusive', 'not-observed'].includes(value?.status) ?
+    { status: value.status } : undefined;
+}
+
+async function navigationState(page) {
+  return page.evaluate(({open,close}) => {
+    const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
+    const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')].filter(e => {
+      const b = e.getBoundingClientRect();
+      const left = Math.max(0,b.left), top = Math.max(0,b.top);
+      const right = Math.min(innerWidth,b.right), bottom = Math.min(innerHeight,b.bottom);
+      return right > left && bottom > top && !e.matches(':disabled,[aria-disabled="true"]') &&
+        document.elementsFromPoint((left+right)/2,(top+bottom)/2).some(hit => e.contains(hit));
+    });
+    const nonTriggers = controls.flatMap(e => {
+      const label = (e.getAttribute('aria-label') || e.textContent || '').trim();
+      return label && !triggerNames.some(re => re.test(label)) ? [{element:e,label}] : [];
+    });
+    const fullViewportPanel = [...document.querySelectorAll('nav,[role="navigation"],[role="dialog"]')].some(e => {
+      const b = e.getBoundingClientRect();
+      return b.left <= 2 && b.top <= 2 && b.right >= innerWidth - 2 && b.bottom >= innerHeight - 2 &&
+        nonTriggers.some(({element}) => e.contains(element)) &&
+        [.25,.75].every(x => [.25,.75].every(y =>
+          document.elementsFromPoint(innerWidth*x,innerHeight*y).some(hit => e.contains(hit))));
+    });
+    return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
+      controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label})=>label)).size,fullViewportPanel};
+  }, {open:openMenu.source,close:closeMenu.source});
+}
+
+export async function observeNamedNavigation(page, screenshot, touch = false) {
+  const open = page.getByRole('button', { name: openMenu }).filter({ visible: true });
+  const close = page.getByRole('button',{name:closeMenu}).filter({visible:true});
+  if (await open.count() !== 1 || await close.count() !== 0 || await open.evaluate(e =>
+    e.closest('form') !== null || e.disabled || e.getAttribute('aria-expanded') === 'true')) return {status:'unavailable'};
+  const context = page.context();
+  const guard = route => {
+    const r = route.request();
+    return r.isNavigationRequest() || !['GET','HEAD'].includes(r.method()) ? route.abort() : route.fallback();
+  };
+  const url = page.url();
+  await context.route('**/*', guard);
+  let before;
+  try {
+    const initial = await navigationState(page);
+    if (touch) await open.tap({trial:true,timeout:3000});
+    else await open.click({trial:true,timeout:3000});
+    before = await navigationState(page);
+    if (!comparable(initial,before)) return {status:'inconclusive'};
+    let opened = 'click';
+    if (touch) {
+      await open.tap({timeout:650});
+      opened = 'tap';
+    } else {
+      for (let i = 0; i < 20 && !(await open.evaluate(e => e === document.activeElement)); i++) await page.keyboard.press('Tab');
+      if (await open.evaluate(e => e === document.activeElement)) {
+        await page.keyboard.press('Enter');
+        opened = 'keyboard';
+      } else await open.click({timeout:650});
+    }
+    const samples = [];
+    for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
+      await page.waitForTimeout(delay);
+      samples.push({phase,...await navigationState(page),screenshot:await screenshot('navigation-'+phase)});
+    }
+    const settled = samples.at(-1);
+    const expanded = page.getByRole('button',{name:/^(menu|menú)$/i}).and(page.locator('[aria-expanded="true"]')).filter({visible:true});
+    const closeCount = await close.count();
+    const closing = closeCount === 1 ? close : expanded;
+    if (url !== page.url() || !comparable(before,settled) || (settled.navigationChoices <= before.navigationChoices &&
+        (before.fullViewportPanel || !settled.fullViewportPanel)) || closeCount > 1 ||
+        await closing.count() !== 1 || await closing.evaluate(e => e.closest('form') !== null || e.disabled)) {
+      return {status:'inconclusive',before,samples};
+    }
+    let closed = 'click';
+    if (opened === 'keyboard') {
+      await page.keyboard.press('Escape');
+      await closing.waitFor({state:'hidden',timeout:900}).catch(() => {});
+      if (await closing.count() === 0 || !await closing.isVisible()) closed = 'escape';
+    }
+    if (closed !== 'escape') {
+      if (touch) {
+        await closing.tap({timeout:650});
+        closed = 'tap';
+      } else await closing.click({timeout:650});
+    }
+    let returned = await navigationState(page);
+    const restored = () => returned.controls===before.controls && returned.navigationChoices===before.navigationChoices &&
+      returned.fullViewportPanel===before.fullViewportPanel && comparable(before,returned);
+    for (let i = 0; i < 8 && !restored(); i++) {
+      await page.waitForTimeout(250);
+      returned = await navigationState(page);
+    }
+    const focusReturned = await open.count() === 1 && await open.evaluate(e => e === document.activeElement && e.matches(':focus-visible'));
+    return {status:url===page.url()&&restored()&&
+        !await closing.isVisible()?'observed-reversible':'inconclusive',
+      before,samples,returned, controls:{open:opened,close:closed,focusReturned}, returnScreenshot:await screenshot('navigation-return')};
+  } catch {
+    return {status:'inconclusive',before};
+  } finally {
+    await context.unroute('**/*',guard);
+  }
+}
+
+export function navigationFact(value) {
+  if (value?.status !== 'observed-reversible') return undefined;
+  const counts = [value.before?.controls,value.samples?.at(-1)?.controls,value.returned?.controls];
+  if (!counts.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=10000)) return undefined;
+  const {open,close,focusReturned} = value.controls ?? {};
+  const controls = ['click','keyboard','tap'].includes(open) && ['click','escape','tap'].includes(close)
+    ? {open,close,focusReturned:focusReturned === true} : undefined;
+  return {status:'observed-reversible',visibleControls:counts,scrollUnchanged:true,
+    ...(controls && {controls}),
+    ...(!value.before?.fullViewportPanel && value.samples?.at(-1)?.fullViewportPanel === true && value.returned?.fullViewportPanel === false && {fullViewportPanel:true})};
+}
+
+export function singleScreenFact(run, profile) {
+  const probe = profile === 'mobile' ? run.touch : run.wheel;
+  const anchors = probe?.samples?.[0]?.anchors;
+  const surface = probe?.samples?.[0]?.surfaceAnchors;
+  const gestureTolerance = Math.max(16,run.viewport?.[1]*.05);
+  return run.height === run.viewport?.[1] && probe?.context?.maxScrollY === 0 &&
+    (probe.context.nestedMaxScrollY ?? 0) === 0 && probe.context.visibleScrollRegion === false && probe.status === 'sampled' &&
+    probe.event?.trusted === true && probe.samples?.length >= 2 &&
+    anchors?.length > 0 && anchors.every(Number.isFinite) && Array.isArray(surface) && surface.every(Number.isFinite) &&
+    probe.samples.every(sample => sample.scrollY === 0 && (sample.nestedY === null || sample.nestedY === 0) &&
+      sample.anchors?.length === anchors.length && anchors.every((y,i) =>
+        Number.isFinite(sample.anchors[i]) && Math.abs(sample.anchors[i] - y) <= 2) &&
+      sample.surfaceAnchors?.length === surface.length && surface.every((y,i) =>
+        Number.isFinite(sample.surfaceAnchors[i]) && Math.abs(sample.surfaceAnchors[i] - y) <= gestureTolerance))
+    ? true : undefined;
+}
+
+export function navigationInstructions(profiles) {
+  const single = Object.entries(profiles).filter(([, row]) => row?.singleScreen).map(([name]) => name);
+  return [
+    ...(single.length ? [
+      `Documento de una sola pantalla en la prueba de desplazamiento en ${single.join(' y ')}. En esos perfiles no agregues secciones debajo ni desplazamiento vertical no observado. Los estados de navegación observados deben abrirse dentro del mismo viewport y sin cambiar de página.`,
+    ] : []),
+    ...(Object.values(profiles).some(row => row?.navigation?.status === 'observed-reversible') ? [
+      'Se observó navegación discreta reversible: conserva apertura, estado asentado y cierre a igual posición de scroll. Respeta la modalidad y la restauración de foco donde las mediciones las verifican. Si fullViewportPanel es true, el estado abierto ocupa todo el viewport. El recuento de controles no exige copiar su número o nombres.',
+    ] : []),
+  ];
+}
