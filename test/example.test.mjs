@@ -10,7 +10,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
-import { fingerprint } from '../src/style.mjs';
+import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
@@ -100,6 +100,22 @@ test('the local example preserves responsive heading sizes without exporting sou
     }
     assert.equal(tealPixels, 350 * 240 - 300 * 40);
     assert.equal(mobile.roles.media.paintedArea, 'unknown');
+  });
+
+  await t.test('a headline background is not a separate overlapping image', () => {
+    const capture = structuredClone(evidence);
+    const run = capture.runs.desktop;
+    run.samples = run.samples.filter(sample => sample.tag !== 'img');
+    run.samples.find(sample => sample.tag === 'h1').paint.backgroundImage = 'linear-gradient(red, blue)';
+    const measured = fingerprint(capture);
+    const adapted = portableBrief(measured);
+    const facts = specialistFacts(capture, measured);
+    for (const text of [promptFor(adapted), specialistPrompt(adapted, { facts, roles: {} })]) {
+      const parsed = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
+      const { layout } = (parsed.profiles ?? parsed.measurements).desktop;
+      assert.equal(layout.roles.media.sharedWith, 'headline');
+      assert.deepEqual(layout.overlaps, []);
+    }
   });
 
   await t.test('visual checks locate mobile defects without access to a prompt', async () => {

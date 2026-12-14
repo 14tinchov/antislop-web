@@ -115,6 +115,7 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
   const { headline, dominant, counts } = compositionSources({ viewport, samples: visible });
   const controls = visible.filter(s => s.kind === 'control').sort((a, b) => area(b.viewportBox) - area(a.viewportBox));
   const sources = { headline, media: dominant?.sample, control: controls[0] };
+  const sharedWith = ['headline', 'control'].find(role => sources[role] === sources.media);
   const [width, height] = viewport;
   const roles = {};
   for (const [name, sample] of Object.entries(sources)) {
@@ -130,6 +131,7 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
       ...(name !== 'media' && ['left', 'right', 'center', 'start', 'end', 'justify'].includes(type?.textAlign)
         && { textAlign: type.textAlign }),
       ...(candidates > 1 && { ambiguous: true, candidates }),
+      ...(name === 'media' && sharedWith && { sharedWith }),
       paintedArea: 'unknown',
     };
   }
