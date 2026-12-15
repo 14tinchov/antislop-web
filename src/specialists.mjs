@@ -5,7 +5,7 @@ import pngjs from 'pngjs';
 import { runVisualAgent } from './agent-runner.mjs';
 import { specialistFacts } from './specialist-facts.mjs';
 import { specialistPlanner } from './specialist-plan.mjs';
-import { mediaTraits } from './portable-spec.mjs';
+import { detailTraits, mediaTraits } from './portable-spec.mjs';
 import { portableTypography } from './typography.mjs';
 import { heroVisualFacts } from './hero-visual.mjs';
 import { openingInstructions, styleInstructions } from './style.mjs';
@@ -308,6 +308,11 @@ function roleInstructions(role, question, facts, ids, host = false) {
       'One profile per finding. Omit unsupported findings instead of using null. An empty array means abstention.',
       `Cite ${heroPhase ? `two to ${maxCitations} distinct ${heroPhase} frames` : `one to ${maxCitations} distinct ${sources}`} for that profile.`,
       `Use plain prose without numbers, commands or links, at most ${detailLimit} characters.`,
+      ...(role === 'details' ? [
+        'For each visible fine detail, prefer one exact label below as detail and cite the initial scene for that profile. Repeat fields as needed. For other visible details, describe the role and location in prose for the direct prompt only. Omit unsupported or ambiguous details.',
+        'Check the role and location at native size. Distinguish a progress indicator from a rule or border. A still does not establish behavior or visibility in another state.',
+        ...Object.entries(detailTraits).map(([kind, { field, labels }]) => `${field} (${kind}): ${labels.join(', ')}`),
+      ] : []),
       ...(role === 'art' ? [
         'For the main painted subject, repeat the media field once per supported trait per profile. Cite the initial scene for that profile. A media box alone cannot establish painted scale or crop.',
         'For media, use exactly one label below as detail. Compare the subject with its background for contrast. Text clearance is the space left for copy. Omit unclear traits and never name the subject.',

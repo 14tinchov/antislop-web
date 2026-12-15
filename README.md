@@ -316,6 +316,14 @@ It converts recognized findings such as "Fine strokes" to fixed labels.
 It omits other prose, custom font names, citations, source copy and assets.
 Use the private audit from `compose` to inspect the original findings.
 
+For fine details, use a label from the `details` host packet. For example,
+use `smallControls` with `thin-progress-indicator-below-header` only when
+the evidence supports that function and location. Cite the opening scene
+for the matching profile. A thin line alone does not prove progress.
+Leave unsupported details unverified. Do not repeat them in other sections,
+states, or profiles. If no label fits, describe the detail in prose for
+`compose` only. Run `prepare` again if the packet lacks the labels.
+
 For the main opening image, submit one `art` finding per visible trait and
 profile. Use `media` as the field and one label from the host packet as
 `detail`. Cite the initial scene for that profile. For example, `contained`
