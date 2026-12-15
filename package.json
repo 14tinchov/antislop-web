@@ -52,6 +52,7 @@
     "src/portable-spec.mjs",
     "src/portable-temporal-details.mjs",
     "src/probe.mjs",
+    "src/repair.mjs",
     "src/scene-input.mjs",
     "src/scroll-checks.mjs",
     "src/scroll-journey.mjs",

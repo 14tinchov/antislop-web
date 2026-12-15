@@ -101,8 +101,8 @@ export function compareEntry(expected, actual, profile) {
   function check(role, property, status, details) {
     checks.push({ phase: 'entry', role, property, status, ...details });
   }
-  function compare(role, property, expected, actual, tolerance, difference) {
-    check(role, property, difference <= tolerance ? 'passed' : 'failed', { expected, actual, tolerance });
+  function compare(role, property, expected, actual, tolerance, difference, target) {
+    check(role, property, difference <= tolerance ? 'passed' : 'failed', { expected, actual, tolerance, target });
   }
   if (!expected?.tracks.length || !expected.targets || !actual?.targets || !Object.hasOwn(tolerances, profile)) {
     check('sequence', 'motion', 'unverified', { reason: 'Missing or incomplete opening evidence' });
@@ -119,11 +119,13 @@ export function compareEntry(expected, actual, profile) {
       check(role, property, 'unverified', { reason: 'Sparse opening samples' });
     } else if (!track || !candidate) {
       check(role, property, 'failed', { target: track?.target ?? target,
+        ...(!track && { window: { onsetMs: candidate.onsetMs, endMs: candidate.endMs } }),
         reason: track ? 'Expected movement was absent' : 'Unexpected movement' });
     } else {
       pairs.push([track, candidate]);
       for (const key of ['onsetMs', 'durationMs']) {
-        compare(role, `${property}.${key}`, track[key], candidate[key], ms, intervalGap(track[key], candidate[key]));
+        compare(role, `${property}.${key}`, track[key], candidate[key], ms,
+          intervalGap(track[key], candidate[key]), track.target);
       }
       const tolerance = property === 'opacity' ? .08 : property.endsWith('%') ? 2 : px;
       const midpoint = ([a, b]) => (a + b) / 2;
@@ -133,8 +135,20 @@ export function compareEntry(expected, actual, profile) {
         ...track.path.map(([t, v]) => sampleError(candidate.path, t + shift, v)),
         ...candidate.path.map(([t, v]) => sampleError(track.path, t - shift, v)),
       ];
-      compare(role, `${property}.trajectory`, track.path, candidate.path, tolerance, Math.max(...errors));
+      compare(role, `${property}.trajectory`, track.path, candidate.path, tolerance, Math.max(...errors), track.target);
     }
+  }
+  for (const channel of expected.presence ?? []) {
+    const { role, property, target } = channel;
+    if (checks.some(row => row.property === property && row.target === target)) continue;
+    const matched = matchingTarget(expected, actual, channel, px);
+    const source = expected.tracks.find(track => track.target === target && track.property === property);
+    const observed = actual.tracks.find(track => track.target === matched && track.property === property);
+    if (matched === undefined || Boolean(source) !== Boolean(observed)) continue;
+    const measurements = checks.filter(row => row.target === target && row.property.startsWith(`${property}.`));
+    if (source && !measurements.length) continue;
+    if (!source && (!channel.windows.length || !channel.windows.every(window => covers(actual.times, window, ms)))) continue;
+    check(role, property, measurements.every(row => row.status === 'passed') ? 'passed' : 'failed', { target });
   }
   for (const [a, x] of pairs) {
     for (const [b, y] of pairs) {
