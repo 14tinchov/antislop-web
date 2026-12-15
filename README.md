@@ -38,19 +38,37 @@ shell that supports symbolic links.
 ```sh
 npm install --ignore-scripts "$TARBALL"
 npx --no-install playwright install chromium
+```
+
+For Claude Code, link the packaged skill and start a session in the project.
+You don't need OpenCode.
+
+```sh
+mkdir -p .claude/skills
+ln -s ../../node_modules/antislop-web/skills/antislop-web .claude/skills/antislop-web
+claude
+```
+
+Sign in if prompted. Type `/antislop-web` without submitting it. A matching
+suggestion confirms skill discovery, but does not test image access.
+
+For OpenCode, use this link instead and reopen the project:
+
+```sh
 mkdir -p .agents/skills
 ln -s ../../node_modules/antislop-web/skills/antislop-web .agents/skills/antislop-web
 ```
 
-For a host that reads `.claude/skills`, use that directory in place of
-`.agents/skills`. Link the directory rather than copying the file so the
-skill and its engine update together. Reopen the project and ask:
+Link the directory rather than copying the file so the skill and its engine
+update together. In OpenCode, replace `/antislop-web` with `Use antislop-web.`
+in both requests below.
 
-> Use antislop-web on the bundled example. Give me only the basic prompt
-> location and coverage. Do not call specialists or build a page.
+> /antislop-web Run the bundled example. Report the basic prompt path and
+> desktop and mobile coverage separately. Do not call specialists or build a page.
 
 To check the same workflow without a host, run these commands from the
-project. The example runs outside the project and prints the prompt path.
+project. For the Claude Code link, replace `.agents` with `.claude`.
+The example runs outside the project and prints the prompt path.
 
 ```sh
 SKILL_DIR="$PWD/.agents/skills/antislop-web"
@@ -61,13 +79,12 @@ node "$ENGINE/examples/extract.mjs" "$PRIVATE/run"
 node "$ENGINE/src/cli.mjs" coverage "$PRIVATE/run"
 ```
 
-## Enrich the example in OpenCode
+## Enrich the example in Claude Code or OpenCode
 
-Open the project that contains `.agents/skills/antislop-web` in OpenCode.
-Use a model that accepts images. Run the basic example above first. In the
-same conversation, ask:
+Select a model that accepts images. In the same conversation
+as the basic example, ask:
 
-> Use antislop-web to enrich the saved example. You may inspect one synthetic
+> /antislop-web Enrich the saved example. You may inspect one synthetic
 > `details` sheet with the current model. Return at most one desktop finding.
 > Report the prompt path and any gaps. Do not build a page or start another
 > model process.
@@ -79,7 +96,8 @@ quota. The optional `analyze` adapter and a second API key are unnecessary.
 Check the private `audit.json` for an accepted `details` citation. Compare
 the cited scene with the observation in the composed `prompt.md`. If the
 model cannot see the sheet, expect an explanation and the original prompt
-path. A basic prompt alone does not confirm visual analysis.
+path. If no finding passes validation, the prompt stays unchanged.
+Without an authenticated image review, visual analysis remains unverified.
 
 ## Check an installation
 
