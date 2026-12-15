@@ -115,9 +115,9 @@ function gridMeasurement({ layout, box }) {
   return [{ box, columns, rows, rowGap: gap(layout.rowGap), columnGap: gap(layout.columnGap) }];
 }
 
-export function openingLayout({ viewport, samples, capped, scrollOffset }) {
+export function openingLayout({ viewport, samples, capped, scrollOffset, hidden }, identify) {
   if (capped || scrollOffset?.length !== 2 || scrollOffset.some(n => n !== 0) ||
-      viewport?.length !== 2 || !viewport.every(n => Number.isFinite(n) && n > 0) || !samples?.length) return null;
+      viewport?.length !== 2 || !viewport.every(n => Number.isFinite(n) && n > 0) || !samples) return null;
   const visible = samples.filter(s => validBox(s.viewportBox) && validBox(s.box));
   const { headline, control, dominant, sharedWith, counts } = compositionSources({ viewport, samples: visible });
   const sources = { headline, media: dominant?.sample, control };
@@ -128,7 +128,11 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
     const { box, viewportBox, type } = sample;
     const [x, y, w, h] = box;
     const candidates = counts[name];
+    const candidate = candidates === 1 && identify?.(sample);
+    const fontPx = name !== 'media' && pixels(type?.fontSize);
     roles[name] = {
+      ...(candidate && { candidate }),
+      ...(fontPx && { fontPx }),
       box, ...(viewportBox.some((n, i) => n !== box[i]) && { clipped: viewportBox }),
       viewportPct: box.map((n, i) => round(100 * n / viewport[i % 2])),
       insets: { top: y, right: round(width - x - w), bottom: round(height - y - h), left: x },
@@ -142,7 +146,7 @@ export function openingLayout({ viewport, samples, capped, scrollOffset }) {
   }
   const names = Object.keys(roles);
   const grids = visible.sort((a, b) => area(b.viewportBox) - area(a.viewportBox)).flatMap(gridMeasurement).slice(0, 3);
-  if (!names.length && !grids.length) return null;
+  if (!names.length && !grids.length && !hidden?.length) return null;
   const order = axis => [...names].sort((a, b) => roles[a].box[axis] - roles[b].box[axis]);
   const overlaps = [];
   for (const [i, a] of names.entries()) {

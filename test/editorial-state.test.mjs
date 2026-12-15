@@ -17,15 +17,171 @@ const { PNG } = pngjs;
 const navigationClaim = 'Reversible discrete navigation was observed';
 
 function prompts(profile, viewport, observations) {
-  const capture = { runs: { [profile]: {
-    status: 'captured', viewport, height: viewport[1], samples: [], checkpoints: [], background: [],
-    failures: [], css: { unreadable: 0 }, hover: { status: 'unavailable' }, ...observations,
-  } } };
+  return capturePrompts({ [profile]: { viewport, ...observations } });
+}
+
+function capturePrompts(runs) {
+  const capture = { runs: Object.fromEntries(Object.entries(runs).map(([name, run]) => [name, {
+    status: 'captured', height: run.viewport[1], samples: [], checkpoints: [], background: [],
+    failures: [], css: { unreadable: 0 }, hover: { status: 'unavailable' }, ...run,
+  }])) };
   const measured = fingerprint(capture);
   const brief = portableBrief(measured);
   const facts = specialistFacts(capture, measured);
   return [promptFor(brief), specialistPrompt(brief, { version: 2, facts, roles: {} })];
 }
+
+test('both prompts distinguish responsive changes from missing or ambiguous opening roles', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<style>
+    body { margin:0; display:flex; align-items:start }
+    h1 { margin:0; width:40vw; font-size:48px }
+    img { width:400px; height:200px }
+    @media (max-width:650px) {
+      body { flex-direction:column-reverse }
+      h1 { font-size:24px }
+      button { display:none }
+    }
+  </style><h1>PrivateTitle</h1><img alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="><button>PrivateAction</button>`);
+  const runs = {};
+  for (const [name, width] of [['desktop', 1200], ['tablet', 900], ['mobile', 360]]) {
+    await page.setViewportSize({ width, height: 800 });
+    runs[name] = await page.evaluate(inspect);
+  }
+  for (const prompt of capturePrompts(runs)) {
+    const instructions = prompt.split('```json')[0];
+    assert.match(instructions, /desktop \(1200px\) to tablet \(900px\).*headline.*480x.*360x/);
+    assert.doesNotMatch(instructions, /desktop \(1200px\) to tablet \(900px\).*(reorder|stack)/i);
+    assert.match(instructions, /tablet \(900px\) to mobile \(360px\).*headline.*48px to 24px/);
+    assert.match(instructions, /reorder.*headline.*media.*stack.*media.*headline/i);
+    assert.match(instructions, /media viewport crop.*right 40px/);
+    assert.match(instructions, /control.*visible to explicitly hidden/);
+    assert.match(instructions, /no exact breakpoint/i);
+    assert.doesNotMatch(prompt, /PrivateTitle|PrivateAction|data:image|650px/);
+  }
+  for (const [css, hidden] of [
+    ['button { display:block; position:absolute; top:1200px }', false],
+    ['button { display:block; visibility:hidden }', true],
+  ]) {
+    await page.addStyleTag({ content: css });
+    const mobile = await page.evaluate(inspect);
+    for (const prompt of capturePrompts({ desktop: runs.desktop, mobile })) {
+      assert.equal(prompt.includes('control visible to explicitly hidden'), hidden);
+    }
+  }
+  await page.addStyleTag({ content: 'body { flex-direction:column }' });
+  const stacked = await page.evaluate(inspect);
+  for (const prompt of capturePrompts({ desktop: runs.desktop, mobile: stacked })) {
+    assert.match(prompt, /reflow from row headline then media to stack headline then media/);
+    assert.doesNotMatch(prompt, /reorder/);
+  }
+  await page.setContent('<h1>AnotherTitle</h1><button>PrivateAction</button><button>Other</button>');
+  const mobile = await page.evaluate(inspect);
+  for (const prompt of capturePrompts({ desktop: runs.desktop, mobile })) {
+    const instructions = prompt.split('```json')[0];
+    assert.match(instructions, /control.*ambiguous/);
+    assert.match(instructions, /headline.*unverified/);
+    assert.match(instructions, /media.*unverified/);
+    assert.doesNotMatch(instructions, /explicitly hidden|reorder|headline box scale/);
+  }
+
+  await page.setContent('<nav><button style="text-transform:uppercase">PrivateAction</button></nav>');
+  const visible = await page.evaluate(inspect);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.locator('nav').evaluate(nav => { nav.hidden = true; });
+  const hidden = await page.evaluate(inspect);
+  for (const prompt of capturePrompts({ desktop: visible, mobile: hidden })) {
+    assert.match(prompt, /control visible to explicitly hidden/);
+    assert.doesNotMatch(prompt, /PrivateAction/i);
+  }
+  await page.setContent('<div style="font-size:48px">PrivateDisplay</div><input id="PrivateInput">');
+  const input = await page.evaluate(inspect);
+  await page.setViewportSize({ width: 300, height: 800 });
+  await page.addStyleTag({ content: 'input, div { display:none }' });
+  const hiddenInput = await page.evaluate(inspect);
+  for (const prompt of capturePrompts({ desktop: input, mobile: hiddenInput })) {
+    assert.match(prompt, /control visible to explicitly hidden/);
+    assert.match(prompt, /headline visible to explicitly hidden/);
+    assert.doesNotMatch(prompt, /PrivateInput|PrivateDisplay/);
+  }
+});
+
+test('only the reversed grid instructs both generators to reorder scaled roles', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<style>
+    body { margin:0; display:grid; grid-template-columns:40vw 40vw }
+    h1, a, input { margin:0; width:40vw; height:16vw; font-size:4vw }
+  </style><h1>Title</h1><a id="private-original" href="/private-link" aria-label="Select">Monthly</a>`);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  const desktop = await page.evaluate(inspect);
+  await page.setViewportSize({ width: 500, height: 400 });
+  for (const reverse of [false, true]) {
+    if (reverse) await page.addStyleTag({ content: 'h1 { order: 2 }' });
+    const mobile = await page.evaluate(inspect);
+    for (const prompt of capturePrompts({ desktop, mobile })) {
+      const instructions = prompt.split('```json')[0];
+      assert.match(instructions, /headline box scale 400x160px to 200x80px/);
+      if (reverse) assert.match(instructions, /reorder from row headline then control to row control then headline/);
+      else assert.doesNotMatch(instructions, /reorder|reflow/);
+    }
+    if (reverse) {
+      for (const sample of mobile.samples) delete sample.match;
+      for (const prompt of capturePrompts({ desktop, mobile })) {
+        assert.match(prompt, /control match unverified/);
+        assert.doesNotMatch(prompt, /reorder/);
+      }
+    }
+  }
+  for (const attr of ['id', 'href', 'content']) {
+    await page.locator('a').evaluate((link, attr) => {
+      link.id = 'private-original';
+      link.setAttribute('href', '/private-link');
+      if (attr === 'content') link.textContent = 'Yearly';
+      else link.setAttribute(attr, 'private-replacement');
+    }, attr);
+    const replacement = await page.evaluate(inspect);
+    for (const prompt of capturePrompts({ desktop, mobile: replacement })) {
+      assert.match(prompt, /control match unverified/);
+      assert.doesNotMatch(prompt, /reorder|private-original|private-replacement|private-link|Monthly|Yearly/);
+    }
+  }
+  await page.locator('a').evaluate(link => {
+    link.outerHTML = '<input type="submit" aria-label="Select" value="Monthly">';
+  });
+  const monthly = await page.evaluate(inspect);
+  await page.setViewportSize({ width: 450, height: 400 });
+  await page.locator('input').evaluate(input => {
+    input.value = 'Yearly';
+    input.style.order = '3';
+  });
+  const yearly = await page.evaluate(inspect);
+  for (const prompt of capturePrompts({ desktop: monthly, mobile: yearly })) {
+    assert.match(prompt, /control match unverified/);
+    assert.doesNotMatch(prompt, /reorder|Monthly|Yearly/);
+  }
+  await page.setContent(`<style>
+    body { display:flex }
+    div { width:120px; height:100px; background:linear-gradient(red, blue) }
+  </style><h1>Title</h1><div id="private-art" aria-label="PrivateArt"></div>`);
+  const art = await page.evaluate(inspect);
+  await page.setViewportSize({ width: 400, height: 400 });
+  for (const change of ['id', 'background']) {
+    await page.locator('div').evaluate((div, change) => {
+      div.id = change === 'id' ? 'private-other' : 'private-art';
+      div.style.order = '-1';
+      if (change === 'background') div.style.background = 'linear-gradient(blue, red)';
+    }, change);
+    const other = await page.evaluate(inspect);
+    for (const prompt of capturePrompts({ desktop: art, mobile: other })) {
+      assert.match(prompt, /media match unverified/);
+      assert.doesNotMatch(prompt, /reorder|private-art|private-other|PrivateArt/);
+    }
+  }
+});
 
 function promptStates(profile, viewport, observations) {
   return prompts(profile, viewport, observations).map(prompt => {

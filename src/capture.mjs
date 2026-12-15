@@ -27,6 +27,17 @@ export function inspect() {
   const read = s => Object.fromEntries(Object.entries(properties).map(([group, keys]) =>
     [group, Object.fromEntries(keys.split(' ').map(k => [k, s[k]]))]));
   const samples = [];
+  const hidden = [];
+  const undisplayed = new WeakSet();
+  const identity = el => ({
+    id: el.id,
+    href: el.closest('a[href]')?.getAttribute('href'),
+    label: el.getAttribute('aria-label')?.trim().slice(0, 500),
+    content: el.localName === 'input' && ['button', 'submit', 'reset'].includes(el.type)
+      ? el.value.slice(0, 500)
+      : el.localName === 'textarea' ? '' : el.textContent.trim().replace(/\s+/g, ' ').slice(0, 500),
+    inputType: el.localName === 'input' ? el.type : undefined,
+  });
   const clipped = box => {
     const x = Math.max(0, box.left), y = Math.max(0, box.top);
     const w = Math.min(innerWidth, box.right) - x, h = Math.min(innerHeight, box.bottom) - y;
@@ -36,18 +47,27 @@ export function inspect() {
   for (const [index, el] of Array.from(elements).entries()) {
     if (!(el instanceof HTMLElement || el instanceof SVGSVGElement)) continue;
     const box = el.getBoundingClientRect();
-    if (box.width < 3 || box.height < 3) continue;
     const css = getComputedStyle(el);
-    if (css.visibility !== 'visible' || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
-    const text = [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
     const tag = el.localName;
-    const role = el.getAttribute('role');
+    if (css.display === 'none' || undisplayed.has(el.parentElement)) undisplayed.add(el);
+    const text = [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
     const size = parseFloat(css.fontSize);
+    const role = el.getAttribute('role');
     const kind = /^(img|picture|video|svg|canvas)$/.test(tag) ? 'media'
       : /^(a|button|input|textarea|select)$/.test(tag) || role === 'button' ? 'control'
       : size >= 90 && (text || /^h[12]$/.test(tag)) ? 'display'
       : /^h[1-6]$/.test(tag) || (text && size >= 26) ? 'heading'
       : text ? 'body' : 'surface';
+    const backgroundImage = css.backgroundImage;
+    const candidate = backgroundImage !== 'none' || (kind !== 'surface' && kind !== 'body');
+    if (undisplayed.has(el) || css.visibility === 'hidden') {
+      if (!candidate || hidden.length >= 1800 || (tag === 'input' && el.type === 'hidden')) continue;
+      const asset = el.currentSrc || (tag === 'img' ? el.src : tag === 'video' ? el.poster : '');
+      hidden.push({ node: index, tag, asset, match: identity(el), paint: { backgroundImage } });
+      continue;
+    }
+    if (box.width < 3 || box.height < 3) continue;
+    if (css.visibility !== 'visible' || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
     const viewportBox = clipped(box);
     let textViewportBox = null;
     if (viewportBox && (kind === 'heading' || kind === 'display')) {
@@ -75,6 +95,7 @@ export function inspect() {
     }));
     samples.push({
       node: index, tag, role, kind, box: [box.x + scrollX, box.y + scrollY, box.width, box.height].map(round),
+      ...(viewportBox && candidate && { match: identity(el) }),
        inViewport: !!viewportBox, viewportBox, textViewportBox,
       text: kind !== 'surface' && kind !== 'media' ? (aria || el.innerText || '').trim().slice(0, 500) : '',
        asset: el.currentSrc || (tag === 'video' ? el.poster : '') || null,
@@ -112,6 +133,7 @@ export function inspect() {
     fonts: [...document.fonts].map(({ family, status, weight, style }) => ({ family, status, weight, style })),
     css: { media: [...declared.media], container: [...declared.container], keyframes: [...declared.keyframes], unreadable: declared.unreadable },
     samples,
+    ...(hidden.length && { hidden }),
     capped: samples.length === 1800,
   };
 }

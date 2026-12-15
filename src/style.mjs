@@ -45,7 +45,7 @@ function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-function profile(run, name) {
+function profile(run, name, identify) {
   if (run?.status !== 'captured') return { status: 'unavailable' };
   const { samples } = run;
   const typography = Object.fromEntries(roles.flatMap(role => {
@@ -79,7 +79,7 @@ function profile(run, name) {
   const videoScenes = videoCheckpoints(run);
   const openingTiming = openingAnimationFacts(run).examples;
   const singleScreen = singleScreenFact(run, name);
-  const layout = openingLayout(run);
+  const layout = openingLayout(run, identify);
   const visual = layout && run.visual?.initial?.composition
     ? { ...run.visual, initial: { ...run.visual.initial, composition: firstViewComposition(run) } }
     : run.visual;
@@ -112,9 +112,31 @@ function profile(run, name) {
 }
 
 export function fingerprint(evidence) {
+  const candidates = new Map();
+  function key({ node, tag, asset, paint, match }) {
+    if (!match || !Number.isInteger(node) || !tag) return;
+    const background = paint?.backgroundImage === 'none' ? undefined : paint?.backgroundImage;
+    const { id, href, label, content, inputType } = match;
+    if (id || asset || label || content || background) {
+      return JSON.stringify([node, tag, inputType, id, href, asset || undefined, label, content, background]);
+    }
+  }
+  function identify(sample) {
+    const id = key(sample);
+    if (!id) return;
+    if (!candidates.has(id)) candidates.set(id, candidates.size + 1);
+    return candidates.get(id);
+  }
+  const profiles = Object.fromEntries(profileNames.map(name => [name, profile(evidence.runs[name], name, identify)]));
+  for (const name of profileNames) {
+    const { layout } = profiles[name];
+    if (!layout) continue;
+    const hidden = (evidence.runs[name].hidden ?? []).map(item => candidates.get(key(item))).filter(Boolean);
+    if (hidden.length) layout.hiddenCandidates = hidden;
+  }
   return {
     version: 1,
-    profiles: Object.fromEntries(profileNames.map(name => [name, profile(evidence.runs[name], name)])),
+    profiles,
     technology: librarySignals(Object.values(evidence.runs).flatMap(run => run.assets || [])
       .filter((asset, i, all) => all.findIndex(other => other.url === asset.url && other.type === asset.type) === i)),
     coverage: Object.fromEntries(Object.entries(evidence.runs).map(([name, run]) => [name,
@@ -153,10 +175,72 @@ export function portableBrief(measured) {
   return { version: 1, profiles: data };
 }
 
+function arrangement(roles, a, b) {
+  const [x, y, w, h] = roles[a].box;
+  const [u, v, s, t] = roles[b].box;
+  const apartX = x + w <= u || u + s <= x;
+  const apartY = y + h <= v || v + t <= y;
+  const sameOrder = (start, end) => (start < 0 && end < 0) || (start > 0 && end > 0);
+  if (!apartY && (apartX || (y === v && sameOrder(x - u, x + w - (u + s))))) {
+    return { axis: 'row', first: x < u ? a : b };
+  }
+  if (!apartX && (apartY || (x === u && sameOrder(y - v, y + h - (v + t))))) {
+    return { axis: 'stack', first: y < v ? a : b };
+  }
+}
+
+function responsiveChanges(profiles) {
+  const names = profileNames.filter(name => profiles[name]?.layout)
+    .sort((a, b) => profiles[b].viewport[0] - profiles[a].viewport[0]);
+  const label = name => `${name} (${profiles[name].viewport[0]}px)`;
+  const size = role => `${role.box[2]}x${role.box[3]}px`;
+  const crop = role => Object.entries(role.insets).filter(([, px]) => px < 0)
+    .map(([side, px]) => `${side} ${-px}px`).join(', ') || 'none';
+  const lines = [];
+  for (let i = 1; i < names.length; i++) {
+    const from = names[i - 1], to = names[i];
+    if (profiles[from].viewport[0] === profiles[to].viewport[0]) continue;
+    const left = profiles[from].layout.roles, right = profiles[to].layout.roles;
+    const changes = [], matched = [];
+    for (const role of ['headline', 'media', 'control']) {
+      const a = left[role], b = right[role];
+      if (!a && !b) continue;
+      if (a?.ambiguous || b?.ambiguous || a?.sharedWith || b?.sharedWith) {
+        changes.push(`${role} match ambiguous`);
+      } else if (!b && profiles[to].layout.hiddenCandidates?.includes(a.candidate)) {
+        changes.push(`${role} visible to explicitly hidden`);
+      } else if (!a && profiles[from].layout.hiddenCandidates?.includes(b.candidate)) {
+        changes.push(`${role} explicitly hidden to visible`);
+      } else if (!a?.candidate || a.candidate !== b?.candidate) {
+        changes.push(`${role} match unverified`);
+      } else {
+        if (size(a) !== size(b)) changes.push(`${role} box scale ${size(a)} to ${size(b)}`);
+        if (a.fontPx && b.fontPx && a.fontPx !== b.fontPx) changes.push(`${role} font ${a.fontPx}px to ${b.fontPx}px`);
+        if (crop(a) !== crop(b)) changes.push(`${role} viewport crop ${crop(a)} to ${crop(b)}`);
+        for (const other of matched) {
+          const before = arrangement(left, other, role), after = arrangement(right, other, role);
+          if (!before || !after || (before.axis === after.axis && before.first === after.first)) continue;
+          const describe = ({ axis, first }) => `${axis} ${first} then ${first === role ? other : role}`;
+          const action = before.first === after.first ? 'reflow' : 'reorder';
+          changes.push(`${action} from ${describe(before)} to ${describe(after)}`);
+        }
+        matched.push(role);
+      }
+    }
+    if (changes.length) lines.push(`${label(from)} to ${label(to)}: ${changes.join('; ')}.`);
+  }
+  return lines;
+}
+
 export function openingInstructions(profiles) {
   const instructions = [];
   if (Object.values(profiles).some(run => run.layout)) instructions.push(
     'For each profile, preserve the opening layout proportions, alignment axes, margins, grid and overlaps. The box and clipped fields give [x, y, width, height] in CSS px relative to the viewport before and after clipping to the screen, respectively. viewportPct expresses the full box as percentages of the viewport. Negative insets indicate overflow. The order field ranks leading edges along each axis and allows ties. The overlaps field measures on-screen intersections, not occlusion or layer order. sharedWith means the media forms the background of another role rather than a separate element. Boxes do not measure painted area. Rendered pixels describe the whole view, not an individual role. If ambiguous is true, do not assume the same candidate appears in another profile.',
+  );
+  const changes = responsiveChanges(profiles);
+  if (changes.length) instructions.push(
+    'Preserve these responsive changes by role at the observed widths. Rows read left to right and stacks top to bottom. Viewport crop measures box overflow, not image content. The samples establish no exact breakpoint. A missing role does not prove hiding. Candidate numbers link matching samples, not proven element identities. Keep ambiguous or unverified roles independent across profiles.',
+    ...changes,
   );
   if (Object.values(profiles).some(run => run.openingSequence?.tracks?.length)) instructions.push(
     'openingSequence records DOM changes before scrolling. Preserve the order and trajectories of each role for each profile. Each sample is [ms since navigation, value]. The intervals for start time, duration and offset are estimates. The curve is approximate. Do not infer the order of overlapping starts or fill in missing times from CSS declarations. These samples do not establish whether the changes were visible on screen or whether the opening ended.',
