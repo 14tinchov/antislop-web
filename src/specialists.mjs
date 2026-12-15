@@ -218,13 +218,14 @@ export function parseSpecialist(text, fields, sceneIds, minCitations = 1) {
 
 export async function prepareSpecialists({ capture, measured, directory, out, skills = seedSkills(), policy }) {
   validateSkills(skills);
-  const { plan, consider } = specialistPlanner(capture, skills, policy);
+  const desktop = capture.runs.desktop;
+  const hero = desktop?.status === 'captured' ? heroVisualFacts(desktop, 'desktop') : undefined;
+  const { plan, consider } = specialistPlanner(capture, skills, policy, hero);
   const facts = specialistFacts(capture, measured);
   facts.typography = { profiles: Object.fromEntries(views.map(name =>
     [name, portableTypography(capture.runs[name])])) };
   const available = capturedScreens(capture);
-  const desktop = capture.runs.desktop;
-  const frames = desktop?.status === 'captured' ? heroVisualFacts(desktop, 'desktop')?.frames ?? [] : [];
+  const frames = hero?.frames ?? [];
   const packets = { version: specialistVersion, roles: {}, plan };
   for (const { id: role, instructions: question } of skills) {
     const { image, fields, compose = gridSheet, sceneOnly, heroPhase } = roles[role];

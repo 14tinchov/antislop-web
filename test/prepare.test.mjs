@@ -136,6 +136,10 @@ test('specialists use changes from the attached profile and phase, not timing or
   desktop.heroVisual.status = 'sampled';
   await analyze({ roles: ['openingScroll'] });
   assert.deepEqual(calls, [['openingScroll.png', 1]]);
+  desktop.heroVisual.frames.push({ ...desktop.heroVisual.frames[1], screenshot: null });
+  const invalid = (await analyze({ roles: ['openingScroll'] })).plan.roles.openingScroll;
+  assert.equal(invalid.reason, 'incomplete-capture');
+  assert.deepEqual(calls, []);
 });
 
 test('analyze persists the plan before execution and prevents unplanned calls under constraints', async t => {

@@ -79,7 +79,7 @@ function observedMotion(run, facts, coverage, images, profile) {
   }
 }
 
-export function specialistPlanner(capture, skills, policy = {}) {
+export function specialistPlanner(capture, skills, policy = {}, hero) {
   validatePolicy(policy, skills);
   const { profiles } = assessCoverage(capture);
   const maxCalls = policy.noModel ? 0 : policy.maxCalls ?? skills.length;
@@ -89,7 +89,7 @@ export function specialistPlanner(capture, skills, policy = {}) {
     const gaps = packet.omissions.map(({ id, reason }) => `${id}: ${reason}`);
     const signals = [];
     const phase = packet.limits.phase;
-    const partialHero = phase && capture.runs.desktop?.heroVisual?.status === 'partial';
+    const partialHero = phase && hero?.status === 'partial';
     if (partialHero) gaps.push(`desktop.${phase}: incomplete hero capture`);
     const inputs = phases[role] ?? ['opening'];
     for (const [profile, coverage] of Object.entries(profiles)) {
@@ -105,7 +105,7 @@ export function specialistPlanner(capture, skills, policy = {}) {
       }
       if (!packet.scenes.some(scene => scene.profile === profile)) continue;
       if (phase) {
-        if (coverage.viewport.status === 'measured' && run.heroVisual.status === 'sampled' &&
+        if (coverage.viewport.status === 'measured' && hero?.status === 'sampled' &&
             (phase !== 'entry' || coverage.heroMotion.status === 'measured') && heroChange(packet, images))
           signals.push(`${profile}.${phase}-paint-change`);
       } else if (role === 'motion') {
