@@ -115,7 +115,7 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
   await page.setContent(`<style>
     body { margin:0; display:grid; grid-template-columns:40vw 40vw }
     h1, a { margin:0; width:40vw; height:16vw; font-size:4vw }
-  </style><h1>Title</h1><a id="private-original" href="/private-link">Action</a>`);
+  </style><h1>Title</h1><a id="private-original" href="/private-link" aria-label="Select">Monthly</a>`);
   await page.setViewportSize({ width: 1000, height: 800 });
   const desktop = await page.evaluate(inspect);
   await page.setViewportSize({ width: 500, height: 400 });
@@ -129,15 +129,17 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
       else assert.doesNotMatch(instructions, /reorder|reflow/);
     }
   }
-  for (const attr of ['id', 'href']) {
+  for (const attr of ['id', 'href', 'content']) {
     await page.locator('a').evaluate((link, attr) => {
       link.id = 'private-original';
-      link.setAttribute(attr, 'private-replacement');
+      link.setAttribute('href', '/private-link');
+      if (attr === 'content') link.textContent = 'Yearly';
+      else link.setAttribute(attr, 'private-replacement');
     }, attr);
     const replacement = await page.evaluate(inspect);
     for (const prompt of capturePrompts({ desktop, mobile: replacement })) {
       assert.match(prompt, /control match unverified/);
-      assert.doesNotMatch(prompt, /reorder|private-original|private-replacement|private-link/);
+      assert.doesNotMatch(prompt, /reorder|private-original|private-replacement|private-link|Monthly|Yearly/);
     }
   }
   await page.setContent(`<style>

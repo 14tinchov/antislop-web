@@ -32,7 +32,8 @@ export function inspect() {
   const identity = el => ({
     id: el.id,
     href: el.closest('a[href]')?.getAttribute('href'),
-    label: (el.getAttribute('aria-label') || (el.localName === 'textarea' ? '' : el.textContent) || '').trim().slice(0, 500),
+    label: el.getAttribute('aria-label')?.trim().slice(0, 500),
+    content: el.localName === 'textarea' ? '' : el.textContent.trim().replace(/\s+/g, ' ').slice(0, 500),
   });
   const clipped = box => {
     const x = Math.max(0, box.left), y = Math.max(0, box.top);
