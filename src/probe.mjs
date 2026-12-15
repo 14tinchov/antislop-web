@@ -324,7 +324,7 @@ async function controlTrace(page, el, box, viewport, kind, screenshot, frame) {
     if (hover) await page.mouse.move(...outside);
     else await el.evaluate(node => node.blur());
   }
-  await page.waitForTimeout(280);
+  await page.waitForTimeout(checkReturn ? menuObservationMs : 280);
   const returned = await sample('returned', outside);
   const after = samples.at(-1);
   return { status: 'sampled', method: hover ? 'hover' : 'locator-focus',

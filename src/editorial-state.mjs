@@ -185,6 +185,17 @@ async function visibleTriggerState(page, locator) {
   return triggerProbe && await hasPaint(page, [triggerProbe]) ? state : null;
 }
 
+async function unchangedBeforeActivation(page, trigger, controlled, state) {
+  for (const [, delay] of menuPhases) {
+    await page.waitForTimeout(delay);
+    const current = await navigationState(page, {controlled});
+    if (!comparable(state, current) || current.controls !== state.controls ||
+        current.navigationChoices !== state.navigationChoices || current.fullViewportPanel !== state.fullViewportPanel ||
+        await trigger.count() !== 1 || !await trigger.evaluate(safeMenuButton)) return false;
+  }
+  return true;
+}
+
 export async function observeNamedNavigation(page, screenshot, touch = false) {
   const open = page.getByRole('button', { name: openMenu }).filter({ visible: true });
   const close = page.getByRole('button',{name:closeMenu}).filter({visible:true});
@@ -222,23 +233,16 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       for (let i = 0; i < 20 && !(await open.evaluate(e => e === document.activeElement)); i++) await page.keyboard.press('Tab');
       if (await open.count() !== 1 || !await open.evaluate(safeMenuButton) ||
           await open.getAttribute('aria-expanded') === 'true' || await close.count()) return {status:'inconclusive'};
-      if (await open.evaluate(e => e === document.activeElement)) {
+      const keyboard = await open.evaluate(e => e === document.activeElement);
+      if (!keyboard) await open.hover({timeout:650});
+      if (!await unchangedBeforeActivation(page, open, controlled, before) ||
+          await close.count() || await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
+      if (keyboard) {
         focusedBaseline = PNG.sync.read(await page.screenshot({ scale: 'css', timeout: 1000 }));
         if (!await open.evaluate(e => e === document.activeElement)) return {status:'inconclusive'};
         await page.keyboard.press('Enter');
         opened = 'keyboard';
-      } else {
-        await open.hover({timeout:650});
-        for (const [, delay] of menuPhases) {
-          await page.waitForTimeout(delay);
-          const hovered = await navigationState(page, {controlled});
-          if (!comparable(before, hovered) || hovered.controls !== before.controls ||
-              hovered.navigationChoices !== before.navigationChoices || hovered.fullViewportPanel !== before.fullViewportPanel ||
-              await close.count() || await open.count() !== 1 || !await open.evaluate(safeMenuButton) ||
-              await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
-        }
-        await open.click({timeout:650});
-      }
+      } else await open.click({timeout:650});
     }
     const samples = [];
     const frames = [];
@@ -280,7 +284,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
         closed = 'tap';
       } else {
         await closing.hover({timeout:650});
-        if (await closing.count() !== 1 || !await closing.evaluate(safeMenuButton)) return {status:'inconclusive', before, samples};
+        if (!await unchangedBeforeActivation(page, closing, controlled, settled)) return {status:'inconclusive', before, samples};
         await closing.click({timeout:650});
       }
     }

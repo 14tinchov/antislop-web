@@ -344,7 +344,7 @@ test('pointer entry and exit do not prove click opening or closure', async t => 
   await page.mouse.move(0, 0);
   assert.equal(await page.locator('nav').isVisible(), false);
   await page.goto('about:blank');
-  await page.setContent(`<header style="padding:40px" onmouseenter="window.timer=setTimeout(()=>panel.hidden=false,500)" onmouseleave="clearTimeout(window.timer);panel.hidden=true">
+  await page.setContent(`<header style="padding:40px" onmouseenter="window.timer=setTimeout(()=>panel.hidden=false,500)" onmouseleave="clearTimeout(window.timer);setTimeout(()=>panel.hidden=true,500)">
     <button aria-controls="panel" aria-expanded="false" tabindex="-1" onclick="window.clicked=true">Menu</button>
     <nav id="panel" hidden><a href="#item">Item</a>
       <button onclick="panel.hidden=true">Close menu</button>
@@ -354,6 +354,7 @@ test('pointer entry and exit do not prove click opening or closure', async t => 
   assert.equal(await page.evaluate(() => !!window.clicked), false);
   assert.equal(await page.locator('nav').isVisible(), true);
   await page.mouse.move(0, 0);
+  await page.locator('nav').waitFor({state:'hidden'});
   const { interactions } = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
   for (const { instructions, state } of promptStates('desktop', [1280, 720], { interactions })) {
     assert.match(instructions, /reveal the menu on pointer entry/i);
@@ -367,6 +368,18 @@ test('pointer entry and exit do not prove click opening or closure', async t => 
   assert.equal(invisible.interactions.hover.after.controlledVisible, true);
   for (const { state } of promptStates('desktop', [1280, 720], invisible)) {
     assert.equal(state.controlResponses?.disclosure, undefined);
+  }
+  for (const onFocus of [true, false]) {
+    await page.goto('about:blank');
+    await page.setContent(`<button ${onFocus ? 'onfocus="setTimeout(()=>panel.hidden=false,650)"' :
+      'tabindex="-1" onclick="panel.hidden=false"'}>Menu</button>
+      <nav id="panel" hidden><a href="#item">Item</a>
+        <button onmouseenter="setTimeout(()=>panel.hidden=true,500)">Close menu</button>
+      </nav><script>window.clicks=0; document.onclick=()=>window.clicks++</script>`);
+    const timed = await observeNamedNavigation(page, async () => null);
+    assert.equal(await page.evaluate(() => window.clicks), onFocus ? 0 : 1);
+    assert.equal(await page.locator('nav').isVisible(), onFocus);
+    for (const prompt of prompts('desktop', [1280, 720], { navigation: timed })) assert.ok(!prompt.includes(navigationClaim));
   }
 });
 
