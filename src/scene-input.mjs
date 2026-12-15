@@ -3,22 +3,24 @@ export const stalledInput = 'Native input could not advance the scroll surface. 
 export async function sceneTarget(page, x, y) {
   const root = await page.evaluateHandle(({ x, y }) => {
     const doc = document.scrollingElement ?? document.documentElement;
-    const main = document.querySelector('main,[role=main]');
-    layers: for (const hit of document.elementsFromPoint(x, y)) {
-      let nested;
+    let fixedRoot;
+    for (const hit of document.elementsFromPoint(x, y)) {
+      if (hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) continue;
+      let nested, fixed = false;
       for (let el = hit; el && el !== doc; el = el.parentElement) {
         const style = getComputedStyle(el);
         if (!nested && /^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25)
           nested = el;
-        if (style.position !== 'fixed') continue;
-        if (!nested || doc.scrollHeight > doc.clientHeight + 2) continue layers;
-        const box = nested.getBoundingClientRect();
-        const fullPage = box.left <= 0 && box.top <= 0 && box.right >= doc.clientWidth && box.bottom >= doc.clientHeight;
-        if (!fullPage && !nested.contains(main)) continue layers;
+        if (style.position === 'fixed') { fixed = true; break; }
       }
-      return nested ?? doc;
+      if (fixed) {
+        if (nested) fixedRoot = nested;
+        continue;
+      }
+      if (nested) return nested;
+      if (doc.scrollHeight > doc.clientHeight + 2) return doc;
     }
-    return doc;
+    return fixedRoot ?? doc;
   }, { x, y });
 
   let index = 0;

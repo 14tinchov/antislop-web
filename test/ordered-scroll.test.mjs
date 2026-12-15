@@ -52,6 +52,10 @@ test('native journeys around a fixed panel', async t => {
     ['nested', content + panel, scroller],
     ['scrollable panel', content + panel, 'aside div::after {content:"";display:block;height:200vh}'],
     ['fixed app', `<div id="app">${sections}</div>`, '#app {position:fixed;inset:0;overflow:auto}'],
+    ['app below header', `<header>Title</header><div id="app">${sections}</div>`,
+      '#app {position:fixed;inset:48px 0 0;overflow:auto}'],
+    ['dialog', `<main>${sections}<section>Footer</section></main><div role="dialog">${sections}</div>`,
+      `${scroller} [role=dialog] {position:fixed;inset:0;overflow:auto}`],
     ['wrapped panel', `<main>${sections}<div id="layer">${panel}</div></main>`, `${scroller}
       #layer {position:fixed;inset:0;pointer-events:none}
       aside {position:absolute;pointer-events:auto}
@@ -95,10 +99,12 @@ test('native journeys around a fixed panel', async t => {
       const last = samples.at(-1);
       assert.deepEqual(errors, []);
       assert.ok(last, result.reason);
-      assert.equal(last.max, 400);
-      if (['nested', 'fixed app', 'wrapped panel'].includes(name)) assert.ok(samples.every(s => s.root === 'nested' && s.documentY === 0));
+      const ranges = { 'app below header': 448, dialog: 800 };
+      assert.equal(last.max, ranges[name] ?? 400);
+      if (['nested', 'fixed app', 'wrapped panel', 'dialog', 'app below header'].includes(name))
+        assert.ok(samples.every(s => s.root === 'nested' && s.documentY === 0));
       else assert.ok(samples.every(s => s.root === 'document'));
-      if (name === 'blocked') {
+      if (name === 'blocked' || name === 'dialog') {
         assert.equal(result.status, 'partial');
         assert.equal(result.termination, 'stalled');
         assert.equal(last.y, 0);
