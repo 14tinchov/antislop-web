@@ -14,7 +14,7 @@ const supportedChecks = {
   wheel: 'document-delta-after-input', touch: 'document-delta-after-input', focus: 'focus-visible-pseudo-class',
 };
 const signature = Buffer.from('89504e470d0a1a0a', 'hex');
-const scope = 'First useful opening only. A still image cannot verify behavior.';
+const scope = 'First useful opening only. A still image cannot verify behavior. Write descriptions and reasons in English.';
 const maxImageBytes = 8 * 1024 * 1024;
 const maxDescription = 240;
 const validationModel = 'openai/gpt-6.2-astra-ultrafast';

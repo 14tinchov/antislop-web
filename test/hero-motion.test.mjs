@@ -62,7 +62,7 @@ test('the portable opening follows painted stagger and keeps incomplete timing u
   assert.ok(late.durationMs[0] <= 400 && late.durationMs[1] >= 400);
   assert.equal(brief.profiles.mobile.openingSequence, undefined);
   const facts = { profiles: { desktop: { status: 'captured' } }, libraries: { entries: [] } };
-  for (const prompt of [promptFor(brief), specialistPrompt(brief, { roles: {}, facts })]) {
+  for (const prompt of [promptFor(brief), specialistPrompt(brief, { version: 2, roles: {}, facts })]) {
     assert.match(prompt, /openingSequence records DOM changes before scrolling/);
     assert.match(prompt, /start time, duration and offset are estimates/);
     const data = JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]);

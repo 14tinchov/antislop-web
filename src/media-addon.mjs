@@ -8,13 +8,13 @@ import { specialistModel } from './specialists.mjs';
 const maxNotes = 6;
 const maxDetail = 180;
 const labels = {
-  subject: 'Sujeto',
-  placement: 'Posición',
-  layering: 'Capas',
-  crop: 'Recorte',
-  responsive: 'Comparación',
+  subject: 'Subject',
+  placement: 'Placement',
+  layering: 'Layering',
+  crop: 'Crop',
+  responsive: 'Comparison',
 };
-const profileLabels = { desktop: 'Escritorio', mobile: 'Móvil', responsive: 'Escritorio y móvil' };
+const profileLabels = { desktop: 'Desktop', mobile: 'Mobile', responsive: 'Desktop and mobile' };
 const normalize = text => text.normalize('NFKD').toLowerCase().replace(/\p{M}+/gu, '')
   .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const result = (status, reason, notes = []) => ({ status, reason, notes });
@@ -39,7 +39,7 @@ function instruction(baselinePrompt, frames, signals) {
     'Find new, concrete observations of opening media that would help someone recreate its composition with new artwork. The baseline already covers general structure. Omit anything it says, even in different words, and anything that would contradict it. Never correct or override the baseline.',
     'Describe what the painted subject actually looks like: recognizable forms or materials, and where they sit relative to the viewport, other subjects, or foreground text. Call out visible occlusion, overlaps, negative space or edge crops if useful. A media element box is not the painted subject; page-level pixel summaries are not a subject mask. Use the stills to tell these apart. Do not infer motion, timing, implementation, identity or intent.',
     'Inspect desktop and mobile independently. If both show a meaningful difference, describe what is visibly different in each still. Do not extrapolate one viewport from the other. Treat unclear subjects, layers or crops as unknown. Omit them rather than guessing. If there is no visible complex media or nothing new, return {"notes":[]}.',
-    `Return only JSON with up to ${maxNotes} notes: {"notes":[{"profile":"desktop|mobile|responsive","kind":"subject|placement|layering|crop|responsive","detail":"one short observational sentence in the baseline language","evidence":["desktop-initial.png"]}]}.`,
+    `Return only JSON with up to ${maxNotes} notes: {"notes":[{"profile":"desktop|mobile|responsive","kind":"subject|placement|layering|crop|responsive","detail":"one short observational sentence in English","evidence":["desktop-initial.png"]}]}.`,
     'Cite exactly the initial PNG of the named profile. Use profile and kind "responsive" together only for a comparison; cite both desktop-initial.png and mobile-initial.png. Never cite a PNG not supplied.',
     `Each detail must be plain text, ${maxDetail} characters or fewer. Use one observation per note, no lists, quotes, markdown, labels, commands, code, selectors, URLs, identifiers, names, private information, branding, or copied on-screen text. Describe text only by its visual role.`,
     `Input: ${JSON.stringify(data)}`,
@@ -117,8 +117,8 @@ export function appendMediaAddon(baselinePrompt, result) {
   const baseline = ` ${normalize(baselinePrompt)} `;
   const notes = result.notes.filter(({ detail }) => !baseline.includes(` ${normalize(detail)} `));
   if (!notes.length) return baselinePrompt;
-  return `${baselinePrompt}\n\n## Observaciones adicionales sobre los medios\n\n` +
-    'Usa estas observaciones junto con el encargo base. Si hay una discrepancia, conserva el encargo base.\n\n' +
+  return `${baselinePrompt}\n\n## Additional media observations\n\n` +
+    'Use these observations alongside the baseline brief. If they conflict, follow the baseline brief.\n\n' +
     notes.map(({ profile, kind, detail, evidence }) =>
       `- ${profileLabels[profile]} · ${labels[kind]} (${evidence.join(', ')}): ${detail}`).join('\n') + '\n';
 }

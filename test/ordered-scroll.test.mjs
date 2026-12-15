@@ -32,7 +32,7 @@ test('real Chromium ordered capture tracks nested root and reaches bottom with r
 test('ordered analyst uses saved images and only cited portable findings; prompt integrates them',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'ordered-analysis-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));const png=new PNG({width:10,height:10});png.data.fill(255);const f=frame(0,0,'opening',[]);f.image='desktop-ordered-scroll-000.png';f.surfacePalette=[{rgb:[255,255,255],share:1}];await writeFile(join(dir,f.image),PNG.sync.write(png));
  let called=0;const a=await analyzeOrderedScroll({capture:{runs:{desktop:{orderedScroll:trace([f])}}},directory:dir,model:'offline/test',run:async ({prompt})=>{called++;assert.match(prompt,/different original design/i);assert.match(prompt,/traversal order.*relative durations.*repeated frames/);return JSON.stringify({sections:[{detail:'A sparse editorial introduction',frames:[0]},{detail:'Invalid citation',frames:[99]}],palette:[],motion:[{detail:'Unverified movement',frames:[0]}],limitations:[]});}});
- assert.equal(called,1);assert.equal(a.profiles.desktop.groups[0].findings.sections.length,1);assert.deepEqual(a.profiles.desktop.groups[0].findings.motion,[]);assert.match(appendOrderedScroll('base',a),/pintura de letras/);assert.match(appendOrderedScroll('base',a),/A sparse editorial/);assert.match(appendOrderedScroll('base',a),/familias de matiz, luminosidad y saturación.*familia diferente/);assert.match(appendOrderedScroll('base',a),/inventario ordenado de capítulos.*no inventes capítulos fuera de ella/);assert.match(appendOrderedScroll('base',a),/dirección firmada.*signo de cada trayectoria/);assert.doesNotMatch(appendOrderedScroll('base',a),/Invalid citation/);
+ assert.equal(called,1);assert.equal(a.profiles.desktop.groups[0].findings.sections.length,1);assert.deepEqual(a.profiles.desktop.groups[0].findings.motion,[]);assert.match(appendOrderedScroll('base',a),/letter painting/);assert.match(appendOrderedScroll('base',a),/A sparse editorial/);assert.match(appendOrderedScroll('base',a),/hue, lightness and saturation families.*different family/);assert.match(appendOrderedScroll('base',a),/ordered chapter inventory.*do not invent chapters beyond the observed range/);assert.match(appendOrderedScroll('base',a),/signed direction.*sign of each trajectory/s);assert.doesNotMatch(appendOrderedScroll('base',a),/Invalid citation/);
 });
 
 test('new evidence invokes conditional architecture specialist and includes only cited observations',async t=>{
@@ -99,5 +99,5 @@ test('central paint samples preserve comparable positions and reject drift',()=>
  assert.deepEqual(summary.centralPaintSequence.map(f=>[f.at,f.palette[0].share]),[[0,.2],[1,.4]]);
  const prompt=appendOrderedScroll('base',{profiles:{desktop:{status:'observed',measurements:summary,groups:[]}}});
  assert.match(prompt,/multi-viewport/);
- assert.match(prompt,/liberar opacity y transform/);
+ assert.match(prompt,/release opacity and transform/);
 });

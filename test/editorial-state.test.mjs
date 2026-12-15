@@ -23,7 +23,7 @@ function prompts(profile, viewport, observations) {
   const measured = fingerprint(capture);
   const brief = portableBrief(measured);
   const facts = specialistFacts(capture, measured);
-  return [promptFor(brief), specialistPrompt(brief, { facts, roles: {} })];
+  return [promptFor(brief), specialistPrompt(brief, { version: 2, facts, roles: {} })];
 }
 
 async function pixel(page, y) {

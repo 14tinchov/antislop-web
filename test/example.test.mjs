@@ -70,7 +70,7 @@ test('the local example preserves responsive heading sizes without exporting sou
   assert.match(evidence.target, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   assert.deepEqual(JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]), brief);
   const facts = specialistFacts(evidence, fingerprint(evidence));
-  const specialist = specialistPrompt(brief, { facts, roles: {} });
+  const specialist = specialistPrompt(brief, { version: 2, facts, roles: {} });
   for (const text of [prompt, specialist]) {
     assert.doesNotMatch(text, /SentinelFND01|127\.0\.0\.1|private-line|data:image|gridTemplateColumns/);
     assert.doesNotMatch(text, /valores propios cercanos|no copies colores exactos/i);
@@ -148,7 +148,7 @@ test('the local example preserves responsive heading sizes without exporting sou
       const measured = fingerprint(capture);
       const adapted = portableBrief(measured);
       const facts = specialistFacts(capture, measured);
-      return [promptFor(adapted), specialistPrompt(adapted, { facts, roles: {} })].map(text => {
+      return [promptFor(adapted), specialistPrompt(adapted, { version: 2, facts, roles: {} })].map(text => {
         const parsed = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
         const profile = (parsed.profiles ?? parsed.measurements).desktop;
         const { dominantMediaBox } = (profile.visual ?? profile.tone).initial.composition;
@@ -196,7 +196,7 @@ test('the local example preserves responsive heading sizes without exporting sou
     desktop.samples = [...common, ...common, { ...body, type: { ...body.type, fontSize: '24px' } }];
     const measured = fingerprint({ runs: { desktop } });
     const variants = portableBrief(measured);
-    for (const text of [promptFor(variants), specialistPrompt(variants, { facts, roles: {} })]) {
+    for (const text of [promptFor(variants), specialistPrompt(variants, { version: 2, facts, roles: {} })]) {
       const data = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
       const rows = (data.profiles ?? data.measurements).desktop.typography.body;
       assert.deepEqual(rows.map(({ size, color }) => [size, color]), [
@@ -212,7 +212,7 @@ test('the local example preserves responsive heading sizes without exporting sou
     delete desktop.typography;
     desktop.samples.find(sample => sample.tag === 'h1').type.fontFamily = '"file:///private/font.woff2"';
     const sparse = portableBrief(fingerprint({ runs: { desktop } }));
-    for (const text of [promptFor(sparse), specialistPrompt(sparse, { facts, roles: {} })]) {
+    for (const text of [promptFor(sparse), specialistPrompt(sparse, { version: 2, facts, roles: {} })]) {
       assert.doesNotMatch(text, /font\.woff2|Missing VIS01/);
       const data = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
       const profiles = data.profiles ?? data.measurements;
