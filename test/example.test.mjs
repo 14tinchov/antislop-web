@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
+import { legacyLanguage } from '../scripts/audit-language.mjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
@@ -65,15 +66,16 @@ test('the local example preserves responsive heading sizes without exporting sou
   const brief = JSON.parse(await readFile(join(output, 'brief.json'), 'utf8'));
   const prompt = await readFile(join(output, 'prompt.md'), 'utf8');
   assert.match(prompt, /exact CSS colors/i);
-  assert.doesNotMatch(prompt.split('```json')[0], /Crea un HTML|Conserva la jerarquía|Adapta el layout/);
   assert.equal(evidence.version, 1);
   assert.match(evidence.target, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   assert.deepEqual(JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]), brief);
   const facts = specialistFacts(evidence, fingerprint(evidence));
   const specialist = specialistPrompt(brief, { version: 2, facts, roles: {} });
+  assert.match(prompt, /Create an HTML page for the new subject/);
+  assert.match(specialist, /Build the requested landing page/);
   for (const text of [prompt, specialist]) {
     assert.doesNotMatch(text, /SentinelFND01|127\.0\.0\.1|private-line|data:image|gridTemplateColumns/);
-    assert.doesNotMatch(text, /valores propios cercanos|no copies colores exactos/i);
+    assert.doesNotMatch(text, legacyLanguage);
   }
   const { measurements } = JSON.parse(specialist.match(/```json([\s\S]*?)```/)[1]);
 

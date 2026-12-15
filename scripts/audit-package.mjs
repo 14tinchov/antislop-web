@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { ImportType, init, parse } from 'es-module-lexer';
 import { marked } from 'marked';
+import { legacyLanguage } from './audit-language.mjs';
 
 const checkout = fileURLToPath(new URL('../', import.meta.url));
 const fixture = 'examples/synthetic.html';
@@ -136,6 +137,7 @@ function inspect(file, bytes, installed, dependencies) {
   const text = bytes.toString('utf8');
   if (credentials.some(pattern => pattern.test(text))) report(file, 'credential');
   if (machinePath.test(text)) report(file, 'machine-path');
+  if (legacyLanguage.test(text)) report(file, 'legacy-language');
   if (file === fixture && createHash('sha256').update(bytes).digest('hex') !== fixtureDigest) {
     report(file, 'unapproved-asset');
   }

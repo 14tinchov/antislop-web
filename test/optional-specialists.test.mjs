@@ -108,7 +108,12 @@ test('English validation checks retain profile IDs and exclude consent dialogs',
   const plan = await planValidation({ capture: { version: 1, runs: { desktop } }, directory,
     run: async ({ prompt }) => {
       assert.match(prompt, /in English/);
-      return JSON.stringify({ opening: 'useful', visualChecks: [check, { location: 'Cookie banner', trait: 'Blue border' }], suggestedActions: [] });
+      const dialogs = ['Cookie banner', 'Consentimiento', 'Témoins'];
+      return JSON.stringify({
+        opening: 'useful',
+        visualChecks: [check, ...dialogs.map(location => ({ location, trait: 'Blue border' }))],
+        suggestedActions: [],
+      });
     },
   });
   assert.deepEqual(plan.profiles.desktop.visualChecks, [{ id: 'desktop-1', ...check }]);
