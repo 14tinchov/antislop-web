@@ -14,6 +14,7 @@ export async function sceneTarget(page, x, y) {
         if (style.position === 'fixed') { fixed = true; break; }
       }
       if (fixed) {
+        if (nested?.matches('main,[role=main]')) return nested;
         if (nested) fixedRoot = nested;
         continue;
       }
@@ -37,7 +38,8 @@ export async function sceneTarget(page, x, y) {
         let el = document.elementFromPoint(x, y), fixed = false;
         while (el && el !== root) {
           const style = getComputedStyle(el);
-          if (/^(auto|scroll)$/.test(style.overflowY) &&
+          const viewportBody = el === document.body && getComputedStyle(document.documentElement).overflow === 'visible';
+          if (!viewportBody && /^(auto|scroll)$/.test(style.overflowY) &&
             (style.overscrollBehaviorY !== 'auto' || el.scrollHeight > el.clientHeight)) break;
           if (style.position === 'fixed') fixed = true;
           el = el.parentElement;
