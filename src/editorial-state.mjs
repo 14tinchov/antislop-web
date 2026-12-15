@@ -6,7 +6,7 @@ const openMenu = /^(open menu|menu|open navigation|menú|abrir menú|打开目�
 const closeMenu = /^(close menu|close navigation|cerrar menú|关闭目录)$/i;
 const menuPhases = [['early',80],['intermediate',250],['settled',1550]];
 export const menuObservationMs = menuPhases.reduce((total, [, delay]) => total + delay, 0);
-const safeMenuButton = el => !el.closest('form, [form], [formaction], [href], a, input, select, textarea, [contenteditable], [inert], [aria-disabled="true"], :disabled, [type="submit"], [type="reset"]')
+const safeMenuButton = el => !el.closest('form, label, [form], [formaction], [href], a, input, select, textarea, [contenteditable], [inert], [aria-disabled="true"], :disabled, [type="submit"], [type="reset"]')
   && !el.querySelector('form, button, a, input, select, textarea, [contenteditable], [role="button"], [role="link"]');
 
 async function state(page) {
@@ -181,7 +181,9 @@ function changedInk(normal, hidden, clip, baseline) {
 
 async function hasPaint(page, probes, baseline, activationBaseline = baseline) {
   for (const {selector,clip} of probes) {
-    const shot = async () => PNG.sync.read(await page.screenshot({clip,scale:'css',timeout:800}));
+    const shot = async () => PNG.sync.read(await page.screenshot({
+      clip, scale:'css', timeout:800, style:`${selector},${selector} :focus {outline:none!important}`,
+    }));
     const normal = await shot();
     const hidden = await withoutPaint(page, selector, clip);
     if (!changedInk(normal, hidden, clip, baseline)) continue;

@@ -359,7 +359,7 @@ export async function interactionProbes(page, profile, viewport, screenshot, fra
   const buttons = page.getByRole('button');
   const links = page.getByRole('link');
   const popup = page.locator('[aria-haspopup="true"], [aria-haspopup="menu"], [aria-controls][aria-expanded]');
-  const forms = page.locator('form *, [form], input, textarea, select, [contenteditable], [contenteditable] *, [inert], [inert] *, [aria-disabled="true"], [aria-disabled="true"] *, :disabled, :has(form, input, textarea, select, button, a)');
+  const forms = page.locator('form *, label, label *, [form], input, textarea, select, [contenteditable], [contenteditable] *, [inert], [inert] *, [aria-disabled="true"], [aria-disabled="true"] *, :disabled, :has(form, input, textarea, select, button, a)');
   const popupButtons = buttons.or(page.locator('button')).and(popup).and(page.locator(':not(a):not([href])')).filter({ visible: true });
   const safeControls = buttons.or(links).filter({ visible: true });
   for (const kind of profile === 'mobile' ? ['focus'] : ['focus', 'hover']) {

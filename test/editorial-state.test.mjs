@@ -424,6 +424,13 @@ test('a panel can open on focus or replace another choice on hover before activa
   const hiddenOnHover = await observeNamedNavigation(page, async () => null);
   assert.equal(await page.locator('button').getAttribute('aria-expanded'), 'true');
   for (const prompt of prompts('desktop', [1280, 720], { navigation: hiddenOnHover })) assert.ok(!prompt.includes(navigationClaim));
+  await page.goto('about:blank');
+  await page.setContent(`<style>a { color:transparent } a:focus { outline:4px solid blue; outline-offset:-4px }</style>
+    <button id="toggle" aria-expanded="false" onclick="this.ariaExpanded='true';item.focus()">Menu</button>
+    <nav><a id="item" href="#item" onkeydown="if(event.key==='Escape'){toggle.ariaExpanded='false';toggle.focus()}">Item</a></nav>`);
+  const outlineOnly = await observeNamedNavigation(page, async () => null);
+  assert.equal(outlineOnly.controls.open, 'keyboard');
+  for (const prompt of prompts('desktop', [1280, 720], { navigation: outlineOnly })) assert.ok(!prompt.includes(navigationClaim));
 });
 
 test('a focusable pointer-only navigation toggle gets a mouse replay after an inert Enter', async t => {
@@ -519,6 +526,7 @@ test('control replay never activates unsafe disclosures or form-associated contr
   for (const markup of [
     '<form><button>Menu</button></form>',
     '<div role="button" aria-label="Menu"><form><button>Submit</button></form></div>',
+    '<label role="button" for="send">Menu</label><form><button id="send">Submit</button></form>',
     '<form id="form"></form><button form="form">Menu</button>',
     '<a role="button" href="#delete">Menu</a>',
     '<button type="button" aria-controls="links" aria-expanded="false">Delete account</button><nav id="links" hidden></nav>',
