@@ -23,10 +23,12 @@ export async function sceneTarget(page, x, y) {
       if (!fixedRoot) return doc;
     }
     if (!fixedRoot) return doc;
+    const surface = fixedRoot.getBoundingClientRect();
     for (let branch = layer; branch && branch !== document.body; branch = branch.parentElement) {
       for (const sibling of branch.parentElement.children) {
-        if (sibling !== branch && getComputedStyle(sibling).position !== 'fixed' &&
-            sibling.getBoundingClientRect().bottom > innerHeight) return doc;
+        if (sibling === branch || getComputedStyle(sibling).position === 'fixed') continue;
+        const box = sibling.getBoundingClientRect();
+        if (box.right > surface.left && box.left < surface.right && box.bottom > innerHeight) return doc;
       }
     }
     return fixedRoot;
