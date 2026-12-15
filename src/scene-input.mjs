@@ -1,13 +1,63 @@
+export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
+
+export async function sceneTarget(page, x, y) {
+  const root = await page.evaluateHandle(({ x, y }) => {
+    const doc = document.scrollingElement ?? document.documentElement;
+    const main = document.querySelector('main,[role=main]');
+    layers: for (const hit of document.elementsFromPoint(x, y)) {
+      let nested;
+      for (let el = hit; el && el !== doc; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        if (!nested && /^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25)
+          nested = el;
+        if (style.position !== 'fixed') continue;
+        if (!nested || doc.scrollHeight > doc.clientHeight + 2) continue layers;
+        const box = el.getBoundingClientRect();
+        const fullPage = box.width >= doc.clientWidth && box.height >= doc.clientHeight;
+        if (!nested.contains(main) && !(fullPage && main?.contains(nested))) continue layers;
+      }
+      return nested ?? doc;
+    }
+    return doc;
+  }, { x, y });
+
+  let index = 0;
+  async function point(distance = 0, retry = false) {
+    const candidate = await root.evaluate((root, { x, y, distance, start }) => {
+      const points = [[x, y]];
+      for (const row of [.75, .25, .5]) for (const column of [.9, .1, .5])
+        points.push([Math.round(column * innerWidth), Math.round(row * innerHeight)]);
+      let fallback = null;
+      for (let i = 0; i < points.length; i++) {
+        const index = (start + i) % points.length;
+        const [x, center] = points[index], y = center + distance / 2;
+        if (y <= 0 || y >= innerHeight || y - distance <= 0 || y - distance >= innerHeight) continue;
+        let el = document.elementFromPoint(x, y), fixed = false;
+        while (el && el !== root) {
+          const style = getComputedStyle(el);
+          if (/^(auto|scroll)$/.test(style.overflowY) &&
+            (style.overscrollBehaviorY !== 'auto' || el.scrollHeight > el.clientHeight)) break;
+          if (style.position === 'fixed') fixed = true;
+          el = el.parentElement;
+        }
+        if (el !== root) continue;
+        if (!fixed) return { x, y, index };
+        fallback ??= { x, y, index };
+      }
+      return fallback;
+    }, { x, y, distance, start: index + Number(retry) });
+    if (candidate) index = candidate.index;
+    return candidate;
+  }
+  return { root, point };
+}
+
 export async function wheelScene(page, delta, settleMs) {
   await page.mouse.wheel(0, delta);
   await page.waitForTimeout(settleMs);
 }
 
-export async function swipeScene(page, cdp, delta) {
-  const { width, height } = page.viewportSize();
-  const distance = Math.sign(delta) * Math.min(Math.abs(delta), height * .7);
-  const x = Math.round(width / 2);
-  const y = height * .5 + distance / 2;
+export async function swipeScene(page, cdp, distance, { x, y }) {
   const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
   await send('touchStart', [{ x, y }]);
   for (let step = 1; step <= 8; step++) {

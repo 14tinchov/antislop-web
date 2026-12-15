@@ -6,6 +6,7 @@ import { gzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
 import { openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
+import { stalledInput } from './scene-input.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
@@ -97,7 +98,7 @@ function profileSettings(name, options) {
 }
 
 function scrollGap(label, reason = 'unavailable') {
-  return `${label} ${reason}${reason === 'stalled' ? '. Check for an overlay blocking native scroll input.' : ''}`;
+  return `${label} ${reason}${reason === 'stalled' ? `. ${stalledInput}` : ''}`;
 }
 
 export function captureGaps(name, run, options, { checkOpening = true } = {}) {
