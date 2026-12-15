@@ -3,27 +3,33 @@ export const stalledInput = 'Native input could not advance the scroll surface. 
 export async function sceneTarget(page, x, y) {
   const root = await page.evaluateHandle(({ x, y }) => {
     const doc = document.scrollingElement ?? document.documentElement;
-    let fixedRoot;
+    const viewportBody = getComputedStyle(document.documentElement).overflow === 'visible';
+    let fixedRoot, layer;
     for (const hit of document.elementsFromPoint(x, y)) {
       if (hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) continue;
-      let nested, fixed = false;
+      let nested, fixed;
       for (let el = hit; el && el !== doc; el = el.parentElement) {
+        if (viewportBody && el === document.body) break;
         const style = getComputedStyle(el);
         if (!nested && /^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25)
           nested = el;
-        if (style.position === 'fixed') { fixed = true; break; }
+        if (style.position === 'fixed') { fixed = el; break; }
       }
       if (fixed) {
-        if (nested) fixedRoot = nested;
+        if (nested) { fixedRoot = nested; layer = fixed; }
         continue;
       }
       if (nested) return nested;
       if (!fixedRoot) return doc;
     }
     if (!fixedRoot) return doc;
-    const body = getComputedStyle(document.body);
-    const contentHeight = document.body.scrollHeight - parseFloat(body.paddingTop) - parseFloat(body.paddingBottom);
-    return contentHeight <= doc.clientHeight ? fixedRoot : doc;
+    for (let branch = layer; branch && branch !== document.body; branch = branch.parentElement) {
+      for (const sibling of branch.parentElement.children) {
+        if (sibling !== branch && getComputedStyle(sibling).position !== 'fixed' &&
+            sibling.getBoundingClientRect().bottom > innerHeight) return doc;
+      }
+    }
+    return fixedRoot;
   }, { x, y });
 
   let index = 0;

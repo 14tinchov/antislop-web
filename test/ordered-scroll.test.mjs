@@ -50,12 +50,15 @@ test('native journeys around a fixed panel', async t => {
     ['blocked', content + panel + panel],
     ['wheel retry', content],
     ['viewport overflow', content, 'body {overflow-x:hidden;overscroll-behavior:contain}'],
+    ['viewport height', content, 'body {height:100vh;overflow:auto}'],
     ['native chaining', content, 'section:first-child {overflow:auto} h1 {height:401px}'],
     ['fixed main', content, 'body {margin:8px;height:100vh} main {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['nested', content + panel, scroller, 'nested'],
     ['scrollable panel', content + panel, 'aside div::after {content:"";display:block;height:200vh}'],
     ['locked panel', content + panel + '<nav>Toolbar</nav>',
       'body {overflow:hidden} nav {position:fixed;inset:45% 0} aside div::after {content:"";display:block;height:200vh}'],
+    ['padded page', content + panel + '<nav>Toolbar</nav>',
+      'body {padding-top:90px;overflow:hidden} section {height:200px} nav {position:fixed;inset:45% 0} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
     ['short page', content + panel,
       'section:last-child {height:90px} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
     ['fixed app', `<div id="app">${sections}</div>`, '#app {position:fixed;inset:0;overflow:auto}', 'nested'],
@@ -115,7 +118,7 @@ test('native journeys around a fixed panel', async t => {
       assert.equal(last.max, max);
       assert.ok(samples.every(s => s.root === root));
       if (name === 'nested' || name === 'wrapped panel') assert.ok(samples.every(s => s.documentY === 0));
-      if (['blocked', 'dialog', 'locked panel'].includes(name)) {
+      if (['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
         assert.equal(result.status, 'partial');
         assert.equal(result.termination, 'stalled');
         assert.equal(last.y, 0);
