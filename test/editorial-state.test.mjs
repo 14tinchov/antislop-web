@@ -482,6 +482,18 @@ test('first-view control feedback uses painted changes and separate cursor evide
     const cursor = state.controlResponses.cursor;
     assert.deepEqual([cursor.before, cursor.samples[1].cursor, cursor.returned], ['grab', 'default', 'grab']);
   }
+  const clipped = await replay('div { width:90px; overflow:hidden } button { cursor:pointer } main { cursor:help }',
+    '<main><div><button>Clipped</button></div></main>');
+  for (const { state } of promptStates('desktop', viewport, { interactions: clipped })) {
+    assert.equal(state.controlResponses.cursor.samples[1].cursor, 'pointer');
+  }
+  const delayed = await replay(`nav { opacity:0; color:transparent; transition:color 1s 60s }
+    button:focus + nav { opacity:1; color:red }`,
+    '<button aria-controls="choices">Menu</button><nav id="choices">Delayed</nav>');
+  assert.equal(delayed.focus.after.controlledVisible, true);
+  for (const { state } of promptStates('desktop', viewport, { interactions: delayed })) {
+    assert.equal(state.controlResponses?.focusDisclosure, undefined);
+  }
   const covered = await replay(`
     button:focus, button:hover { background: red; cursor:url("data:,private-cursor"),pointer }
     aside { position:fixed; inset:0; background:white; pointer-events:none }

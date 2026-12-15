@@ -171,7 +171,7 @@ async function hasPaint(page, probes, baseline, activationBaseline = baseline) {
   for (const {selector,clip} of probes) {
     const shot = async (hide = false) => PNG.sync.read(await page.screenshot({
       clip,scale:'css',timeout:800,
-      style:`${selector}{outline:none!important;transition:none!important;${hide ? 'opacity:0!important' : ''}}`,
+      ...(hide && {style:`${selector}{transition:none!important;opacity:0!important}`}),
     }));
     const normal = await shot();
     const hidden = await shot(true);

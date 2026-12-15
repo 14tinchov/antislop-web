@@ -271,7 +271,7 @@ function controlState(el, { keys, point, cursors }) {
   const hit = point && document.elementFromPoint(...point);
   const styles = Object.fromEntries(keys.map(key => [key, css[key]]));
   if (!cursors.includes(styles.cursor)) delete styles.cursor;
-  const cursor = hit && getComputedStyle(hit).cursor;
+  const cursor = hit && (!el.matches(':hover') || el.contains(hit)) && getComputedStyle(hit).cursor;
   return {
     styles, ...(cursors.includes(cursor) && { cursor }),
     position: [innerWidth, innerHeight, scrollX, scrollY],
@@ -288,7 +288,6 @@ function controlState(el, { keys, point, cursors }) {
 async function controlTrace(page, el, box, viewport, kind, screenshot, frame) {
   const hover = kind === 'hover';
   const outside = [box.x > 0 ? 0 : viewport[0] - 1, box.y > 0 ? 0 : viewport[1] - 1];
-  const center = [box.x + box.width / 2, box.y + box.height / 2];
   const x = Math.max(0, Math.floor(box.x) - 8), y = Math.max(0, Math.floor(box.y) - 8);
   const clip = { x, y, width: Math.min(viewport[0], Math.ceil(box.x + box.width) + 8) - x,
     height: Math.min(viewport[1], Math.ceil(box.y + box.height) + 8) - y };
@@ -308,19 +307,30 @@ async function controlTrace(page, el, box, viewport, kind, screenshot, frame) {
   };
   const panelBaseline = !before.controlledVisible && await el.getAttribute('aria-controls')
     ? await page.screenshot({ scale: 'css', timeout: 1000 }) : null;
-  let early, shot, checkReturn;
+  let early, shot, checkReturn, pointer;
   const samples = [];
   try {
-    if (hover) await el.hover({ timeout: 650 });
-    else await el.focus({ timeout: 500 });
+    if (hover) {
+      pointer = await el.evaluateHandle(node => {
+        const listener = event => { listener.point = [event.clientX, event.clientY]; };
+        node.addEventListener('pointermove', listener, true);
+        return listener;
+      });
+      await el.hover({ timeout: 650 });
+    } else await el.focus({ timeout: 500 });
     if (hover && frame) early = await frame();
-    samples.push(await sample('early', center));
+    const point = await pointer?.evaluate(listener => listener.point);
+    samples.push(await sample('early', point));
     await page.waitForTimeout(panelBaseline ? menuObservationMs : 280);
-    samples.push(await sample('held', center));
+    samples.push(await sample('held', point));
     if (!samples.every(s => hover ? s.hovered : s.focused)) return;
     if (panelBaseline && samples.at(-1).controlledVisible) checkReturn = await paintedDisclosure(page, el, panelBaseline);
     shot = await screenshot(kind);
   } finally {
+    if (pointer) {
+      await el.evaluate((node, listener) => node.removeEventListener('pointermove', listener, true), pointer)
+        .finally(() => pointer.dispose());
+    }
     if (hover) await page.mouse.move(...outside);
     else await el.evaluate(node => node.blur());
   }
