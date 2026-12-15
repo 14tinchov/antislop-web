@@ -89,6 +89,8 @@ export function specialistPlanner(capture, skills, policy = {}) {
     const gaps = packet.omissions.map(({ id, reason }) => `${id}: ${reason}`);
     const signals = [];
     const phase = packet.limits.phase;
+    const partialHero = phase && capture.runs.desktop?.heroVisual?.status === 'partial';
+    if (partialHero) gaps.push(`desktop.${phase}: incomplete hero capture`);
     const inputs = phases[role] ?? ['opening'];
     for (const [profile, coverage] of Object.entries(profiles)) {
       if (phase && profile !== 'desktop') continue;
@@ -115,6 +117,7 @@ export function specialistPlanner(capture, skills, policy = {}) {
     let reason;
     if (policy.noModel) reason = 'no-model';
     else if (policy.roles && !policy.roles.includes(role)) reason = 'outside-scope';
+    else if (partialHero) reason = 'incomplete-capture';
     else if (packet.status !== 'ready') reason = packet.reason;
     else if (!signals.length) reason = 'no-supported-change';
     else if (plan.plannedCalls >= maxCalls) reason = 'call-limit';

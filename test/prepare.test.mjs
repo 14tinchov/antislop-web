@@ -122,6 +122,20 @@ test('specialists use changes from the attached profile and phase, not timing or
   const noImages = (await analyze(scope)).plan.roles.behavior;
   assert.equal(noImages.reason, 'no-usable-images');
   for (const id of ['initial', 'focus', 'menu']) assert.ok(noImages.gaps.includes(`desktop-${id}: missing`));
+
+  desktop.heroVisual = { status: 'partial', frames: [0, 1].map(i => ({
+    phase: 'scroll', screenshot: `desktop-hero-scroll-${i}.png`,
+    before: { ms: i * 100, y: i * 40 }, after: { ms: i * 100 + 1, y: i * 40 },
+  })) };
+  await writeFile(join(directory, 'desktop-hero-scroll-0.png'), png);
+  await writeFile(join(directory, 'desktop-hero-scroll-1.png'), changed);
+  const scroll = (await analyze({ roles: ['openingScroll'] })).plan.roles.openingScroll;
+  assert.equal(scroll.reason, 'incomplete-capture');
+  assert.ok(scroll.gaps.includes('desktop.scroll: incomplete hero capture'));
+  assert.deepEqual(calls, []);
+  desktop.heroVisual.status = 'sampled';
+  await analyze({ roles: ['openingScroll'] });
+  assert.deepEqual(calls, [['openingScroll.png', 1]]);
 });
 
 test('analyze persists the plan before execution and prevents unplanned calls under constraints', async t => {
