@@ -132,6 +132,26 @@ second command. Repeat the original capture flags, such as `--full-scroll`,
 to keep the same scope. Start a separate authorized extraction to add a
 capture mode or to refresh a page that changed at the same URL.
 
+If a loader or a large paint transition hides the opening, allow another
+observation on the same page:
+
+```sh
+npm run style -- extract "$URL" --resume runs/original --opening-attempts 2 --out runs/recovered
+```
+
+`--opening-attempts` accepts 1 to 3 attempts per profile, including the first.
+The default is 1. The first observation samples for up to 18 seconds.
+Each extra attempt adds a 6-second sampling window without a reload.
+The CLI stops when the content is ready or the page, viewport, or scroll
+position changes. An explicit limit skips the tablet rotation probe.
+If you omit the limit on resume, the CLI allows one attempt and keeps
+any previous restriction on tablet rotation.
+Changing this limit alone does not invalidate reusable profiles.
+
+If the loader persists, `extract` exits with code 2 and saves partial results.
+Check `entryAvailability.recovery` in the affected run in `evidence.json.gz`
+for the attempt history and stop reason. Run `coverage` to check the opening.
+
 ## Check coverage before analysis
 
 Read an existing extraction without opening a browser or calling a model.
