@@ -136,6 +136,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     await t.test('an existing link becomes painted when its panel opens', async () => {
       await page.setContent(`${meta}<style>
         body{margin:0}nav{position:fixed;top:0;left:0}nav a{color:transparent}
+        nav a, button {transition:opacity .4s}
         nav:has([aria-expanded=true]){inset:0;background:red}
         nav:has([aria-expanded=true]) a{color:black}
       </style><nav><button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true')">Menu</button>
@@ -516,6 +517,7 @@ test('control replay never activates unsafe disclosures or form-associated contr
   const page = await browser.newPage();
   for (const markup of [
     '<form><button>Menu</button></form>',
+    '<div role="button" aria-label="Menu"><form><button>Submit</button></form></div>',
     '<form id="form"></form><button form="form">Menu</button>',
     '<a role="button" href="#delete">Menu</a>',
     '<button type="button" aria-controls="links" aria-expanded="false">Delete account</button><nav id="links" hidden></nav>',

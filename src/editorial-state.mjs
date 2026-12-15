@@ -6,7 +6,8 @@ const openMenu = /^(open menu|menu|open navigation|menú|abrir menú|打开目�
 const closeMenu = /^(close menu|close navigation|cerrar menú|关闭目录)$/i;
 const menuPhases = [['early',80],['intermediate',250],['settled',1550]];
 export const menuObservationMs = menuPhases.reduce((total, [, delay]) => total + delay, 0);
-const safeMenuButton = el => !el.closest('form, [form], [formaction], [href], a, input, select, textarea, [contenteditable], [inert], [aria-disabled="true"], :disabled, [type="submit"], [type="reset"]');
+const safeMenuButton = el => !el.closest('form, [form], [formaction], [href], a, input, select, textarea, [contenteditable], [inert], [aria-disabled="true"], :disabled, [type="submit"], [type="reset"]')
+  && !el.querySelector('form, button, a, input, select, textarea, [contenteditable], [role="button"], [role="link"]');
 
 async function state(page) {
   return page.evaluate(() => ({
@@ -131,13 +132,21 @@ async function navigationState(page, options = {}) {
   }, {open:openMenu.source,close:closeMenu.source,...options});
 }
 
+async function withoutPaint(page, selector, clip) {
+  const masks = await page.evaluateHandle(css => [...document.querySelectorAll(css)].map(element =>
+    element.animate([{opacity:0}, {opacity:0}], {duration:1, fill:'both'})), selector);
+  try {
+    return PNG.sync.read(await page.screenshot({clip, scale:'css', timeout:1000}));
+  } finally {
+    await masks.evaluate(animations => animations.forEach(animation => animation.cancel())).finally(() => masks.dispose());
+  }
+}
+
 async function paintedBefore(page, choices, baseline) {
   const painted = new Set();
   if (!choices.length) return painted;
   const selectors = choices.map(choice => choice.selector).join(',');
-  const hidden = PNG.sync.read(await page.screenshot({
-    scale:'css', timeout:1000, style:`${selectors}{transition:none!important;opacity:0!important}`,
-  }));
+  const hidden = await withoutPaint(page, selectors);
   if (hidden.width !== baseline.width || hidden.height !== baseline.height) throw new Error('Viewport changed');
   for (const {keys:[key],clip:{x,y,width,height}} of choices) {
     for (let row = y; row < y + height; row++) {
@@ -169,15 +178,18 @@ function changedInk(normal, hidden, clip, baseline) {
 
 async function hasPaint(page, probes, baseline, activationBaseline = baseline) {
   for (const {selector,clip} of probes) {
-    const shot = async (hide = false) => PNG.sync.read(await page.screenshot({
-      clip,scale:'css',timeout:800,
-      ...(hide && {style:`${selector}{transition:none!important;opacity:0!important}`}),
-    }));
+    const shot = async () => PNG.sync.read(await page.screenshot({clip,scale:'css',timeout:800}));
     const normal = await shot();
-    const hidden = await shot(true);
+    const hidden = await withoutPaint(page, selector, clip);
     if (!changedInk(normal, hidden, clip, baseline)) continue;
     if (activationBaseline !== baseline && !changedInk(normal, hidden, clip, activationBaseline)) continue;
-    if (normal.data.equals((await shot()).data)) return { selector, clip, pixels: normal.data };
+    const restored = await shot();
+    if (!baseline) {
+      for (let i = 0; i < normal.data.length; i += 4) {
+        const pixel = normal.data.readUInt32LE(i);
+        if (pixel !== hidden.data.readUInt32LE(i) && pixel === restored.data.readUInt32LE(i)) return true;
+      }
+    } else if (normal.data.equals(restored.data)) return { selector, clip, pixels: normal.data };
   }
   return false;
 }
