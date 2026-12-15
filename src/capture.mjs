@@ -46,28 +46,24 @@ export function inspect() {
     const css = getComputedStyle(el);
     const tag = el.localName;
     if (css.display === 'none' || undisplayed.has(el.parentElement)) undisplayed.add(el);
-    if (undisplayed.has(el) || css.visibility === 'hidden') {
-      if (hidden.length < 1800 && (css.backgroundImage !== 'none' ||
-          el.matches('h1,h2,h3,h4,h5,h6,img,video,svg,canvas,a,button,input:not([type=hidden]),textarea,select,[role="button"]'))) {
-        const asset = el.currentSrc || (tag === 'img' ? el.src : tag === 'video' ? el.poster : '');
-        const match = identity(el);
-        const backgroundImage = css.backgroundImage;
-        if (asset || match.label || backgroundImage !== 'none') {
-          hidden.push({ node: index, tag, asset, match, paint: { backgroundImage } });
-        }
-      }
-      continue;
-    }
-    if (box.width < 3 || box.height < 3) continue;
-    if (css.visibility !== 'visible' || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
     const text = [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
-    const role = el.getAttribute('role');
     const size = parseFloat(css.fontSize);
+    const role = el.getAttribute('role');
     const kind = /^(img|picture|video|svg|canvas)$/.test(tag) ? 'media'
       : /^(a|button|input|textarea|select)$/.test(tag) || role === 'button' ? 'control'
       : size >= 90 && (text || /^h[12]$/.test(tag)) ? 'display'
       : /^h[1-6]$/.test(tag) || (text && size >= 26) ? 'heading'
       : text ? 'body' : 'surface';
+    const backgroundImage = css.backgroundImage;
+    const candidate = backgroundImage !== 'none' || (kind !== 'surface' && kind !== 'body');
+    if (undisplayed.has(el) || css.visibility === 'hidden') {
+      if (!candidate || hidden.length >= 1800 || (tag === 'input' && el.type === 'hidden')) continue;
+      const asset = el.currentSrc || (tag === 'img' ? el.src : tag === 'video' ? el.poster : '');
+      hidden.push({ node: index, tag, asset, match: identity(el), paint: { backgroundImage } });
+      continue;
+    }
+    if (box.width < 3 || box.height < 3) continue;
+    if (css.visibility !== 'visible' || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
     const viewportBox = clipped(box);
     let textViewportBox = null;
     if (viewportBox && (kind === 'heading' || kind === 'display')) {
@@ -95,8 +91,7 @@ export function inspect() {
     }));
     samples.push({
       node: index, tag, role, kind, box: [box.x + scrollX, box.y + scrollY, box.width, box.height].map(round),
-      ...(viewportBox && (css.backgroundImage !== 'none' || (kind !== 'surface' && kind !== 'body')) &&
-        { match: identity(el) }),
+      ...(viewportBox && candidate && { match: identity(el) }),
        inViewport: !!viewportBox, viewportBox, textViewportBox,
       text: kind !== 'surface' && kind !== 'media' ? (aria || el.innerText || '').trim().slice(0, 500) : '',
        asset: el.currentSrc || (tag === 'video' ? el.poster : '') || null,

@@ -114,8 +114,10 @@ function profile(run, name, identify) {
 export function fingerprint(evidence) {
   const candidates = new Map();
   function key({ node, tag, asset, text, paint, match }) {
-    const value = asset || (match?.label ?? text) || (paint?.backgroundImage !== 'none' && paint?.backgroundImage);
-    if (Number.isInteger(node) && tag && value) return JSON.stringify([node, tag, match?.id, match?.href, value]);
+    const background = paint?.backgroundImage === 'none' ? undefined : paint?.backgroundImage;
+    const label = match?.label ?? text;
+    if (!Number.isInteger(node) || !tag || !(match?.id || asset || label || background)) return;
+    return JSON.stringify([node, tag, match?.id, match?.href, asset || undefined, label, background]);
   }
   function identify(sample) {
     const id = key(sample);

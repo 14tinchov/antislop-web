@@ -96,14 +96,15 @@ test('both prompts distinguish responsive changes from missing or ambiguous open
     assert.match(prompt, /control visible to explicitly hidden/);
     assert.doesNotMatch(prompt, /PrivateAction/i);
   }
-  await page.setContent('<input aria-label="PrivateInput">');
+  await page.setContent('<div style="font-size:48px">PrivateDisplay</div><input id="PrivateInput">');
   const input = await page.evaluate(inspect);
   await page.setViewportSize({ width: 300, height: 800 });
-  await page.addStyleTag({ content: 'input { display:none }' });
+  await page.addStyleTag({ content: 'input, div { display:none }' });
   const hiddenInput = await page.evaluate(inspect);
   for (const prompt of capturePrompts({ desktop: input, mobile: hiddenInput })) {
     assert.match(prompt, /control visible to explicitly hidden/);
-    assert.doesNotMatch(prompt, /PrivateInput/);
+    assert.match(prompt, /headline visible to explicitly hidden/);
+    assert.doesNotMatch(prompt, /PrivateInput|PrivateDisplay/);
   }
 });
 
@@ -142,17 +143,20 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
   await page.setContent(`<style>
     body { display:flex }
     div { width:120px; height:100px; background:linear-gradient(red, blue) }
-  </style><h1>Title</h1><div id="private-art"></div>`);
+  </style><h1>Title</h1><div id="private-art" aria-label="PrivateArt"></div>`);
   const art = await page.evaluate(inspect);
   await page.setViewportSize({ width: 400, height: 400 });
-  await page.locator('div').evaluate(div => {
-    div.id = 'private-other';
-    div.style.order = '-1';
-  });
-  const other = await page.evaluate(inspect);
-  for (const prompt of capturePrompts({ desktop: art, mobile: other })) {
-    assert.match(prompt, /media match unverified/);
-    assert.doesNotMatch(prompt, /reorder|private-art|private-other/);
+  for (const change of ['id', 'background']) {
+    await page.locator('div').evaluate((div, change) => {
+      div.id = change === 'id' ? 'private-other' : 'private-art';
+      div.style.order = '-1';
+      if (change === 'background') div.style.background = 'linear-gradient(blue, red)';
+    }, change);
+    const other = await page.evaluate(inspect);
+    for (const prompt of capturePrompts({ desktop: art, mobile: other })) {
+      assert.match(prompt, /media match unverified/);
+      assert.doesNotMatch(prompt, /reorder|private-art|private-other|PrivateArt/);
+    }
   }
 });
 
