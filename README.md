@@ -16,9 +16,11 @@ are missing.
 npm ci
 npx --no-install playwright install chromium
 npm run doctor
+npm run --silent style -- --help
 npm run example -- runs/first
 ```
 
+The help screen starts with `Usage:` and lists the available commands.
 The example serves `examples/synthetic.html` on a temporary loopback port.
 It requires no model, API key, or other repository. Use a new output directory
 for each run. Open `runs/first/prompt.md` for the generated instructions or
@@ -214,7 +216,6 @@ ordered desktop and mobile captures.
 
 ```sh
 npm run style -- extract URL --out runs/reference --full-scroll
-npm run style -- --help
 npm test
 ```
 
@@ -222,9 +223,12 @@ npm test
 `--screenshot-timeout-ms`, `--gesture-frames`, `--full-scroll`, and
 `--motion-video` (which enables full scroll). Exit code 2 means incomplete
 capture coverage. Check the reported profiles before using the results.
-The optional `analyze`,
-`plan`, and `review` commands use an external OpenCode installation and can
-send evidence to a model provider. They are outside the local example.
+
+The CLI, comparison reports, specialist instructions, response fields,
+and standalone and enriched prompts use English.
+The optional `analyze`, `plan`, and `review` commands use an external OpenCode
+installation and can send evidence to a model provider. The local example
+does not run these commands.
 
 ## Check visual fidelity offline
 

@@ -21,7 +21,7 @@ export function profilesFor(saved = defaultProfiles, override) {
   if (override === undefined) return profiles;
   const [, name, width, height] = /^(desktop|tablet|mobile)=(\d+)x(\d+)$/.exec(override) ?? [];
   const size = [Number(width), Number(height)];
-  if (!validViewport(size)) throw new Error('--viewport requiere perfil=ANCHOxALTO con dimensiones de 1 a 4096.');
+  if (!validViewport(size)) throw new Error('--viewport requires profile=WIDTHxHEIGHT with dimensions between 1 and 4096.');
   return { ...profiles, [name]: size };
 }
 
@@ -30,7 +30,7 @@ async function checkDestination(source, out) {
   while (true) {
     try {
       const path = relative(source, await realpath(parent));
-      if (path !== '..' && !path.startsWith(`..${sep}`)) throw new Error('--out no puede estar dentro de --resume.');
+      if (path !== '..' && !path.startsWith(`..${sep}`)) throw new Error('--out must be outside the --resume directory.');
       return;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -42,7 +42,7 @@ async function checkDestination(source, out) {
 async function readRegular(directory, filename) {
   const handle = await open(join(directory, filename), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    if (!(await handle.stat()).isFile()) throw new Error(`Archivo de extracción no válido: ${filename}`);
+    if (!(await handle.stat()).isFile()) throw new Error(`Invalid extraction file: ${filename}`);
     return await handle.readFile();
   } finally {
     await handle.close();
@@ -74,18 +74,18 @@ function validate(manifest, target, requested) {
       !Number.isInteger(options.screenshotTimeoutMs) || options.screenshotTimeoutMs < 8000 || options.screenshotTimeoutMs > 120000 ||
       !names.every(name => validViewport(options.profiles?.[name])) ||
       !modes.every(key => typeof options[key] === 'boolean') || (options.motionVideo && !options.fullScroll)) {
-    throw new Error('manifest.json no válido o incompatible.');
+    throw new Error('Invalid or incompatible manifest.json.');
   }
   for (const [name, row] of Object.entries(manifest.profiles)) {
     if (!names.includes(name) || !['failed', 'captured'].includes(row?.status) || typeof row.eligible !== 'boolean' ||
         !['captured', 'reused'].includes(row.provenance) || typeof row.browser !== 'string' || !row.browser ||
         !isDeepStrictEqual(row.viewport, options.profiles[name]) || !record(row.artifacts) ||
         !Object.entries(row.artifacts).every(([file, value]) => profileFile(name, file) && digest(value))) {
-      throw new Error('Perfil de manifest.json no válido.');
+      throw new Error('Invalid profile in manifest.json.');
     }
   }
-  if (manifest.target !== target) throw new Error('--resume requiere la misma URL.');
-  if (modes.some(key => requested[key] && !options[key])) throw new Error('--resume no permite ampliar los permisos de captura.');
+  if (manifest.target !== target) throw new Error('--resume requires the same URL.');
+  if (modes.some(key => requested[key] && !options[key])) throw new Error('--resume cannot expand capture permissions.');
 }
 
 function profileSettings(name, options) {
@@ -100,13 +100,13 @@ export function captureGaps(name, run, options) {
   const gesture = name === 'mobile' ? run.touch : run.wheel;
   if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) gaps.push('Missing gesture frames');
   if (options.fullScroll && run.orderedScroll?.status !== 'captured') {
-    gaps.push(`recorrido completo ${run.orderedScroll?.termination ?? 'no disponible'}`);
+    gaps.push(`full scroll ${run.orderedScroll?.termination ?? 'unavailable'}`);
   }
   if (options.motionVideo && run.orderedScroll?.motionVideo?.status !== 'captured') {
-    gaps.push(`video temporal ${run.orderedScroll?.motionVideo?.status ?? 'no disponible'}`);
+    gaps.push(`motion video ${run.orderedScroll?.motionVideo?.status ?? 'unavailable'}`);
   }
   if (options.motionVideo && name === 'desktop' && run.narrativeVideo?.status !== 'captured') {
-    gaps.push(`video narrativo ${run.narrativeVideo?.termination ?? 'no disponible'}`);
+    gaps.push(`narrative video ${run.narrativeVideo?.termination ?? 'unavailable'}`);
   }
   return gaps;
 }
@@ -175,7 +175,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
         !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
     const copies = new Map([[runFile, bytes]]);
     for (const file of files) {
-      if (!profileFile(name, file)) throw new Error('Archivo de perfil no válido.');
+      if (!profileFile(name, file)) throw new Error('Invalid profile file.');
       const data = await verified(source, file, row.artifacts[file]);
       if (!data) return null;
       copies.set(file, data);
