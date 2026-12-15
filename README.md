@@ -397,7 +397,33 @@ and media placement. Repeated roles are ambiguous. After one screen of
 scroll, only the rendered tone distribution is checked at matching stable
 offsets. The default tolerance is one CSS pixel for lengths and one percentage
 point for proportions. Colors and categorical values must match exactly.
-These checks do not verify motion or confirm that the whole page matches.
+Static checks alone cannot establish motion or a whole-page match.
+
+### Check motion and interactions
+
+Before generation, capture the same authorized URL again with `compare`.
+Reserve this second run for verification. Keep it and the plan out of the
+generator's inputs. Use `--full-scroll` on both replays for desktop and mobile
+scroll evidence and mobile entry samples.
+
+```sh
+npm run style -- compare "$REFERENCE_URL" --reference runs/first --full-scroll --out runs/reserved
+npm run --silent style -- visual-plan runs/first --holdout runs/reserved > runs/journeys.json
+```
+
+After generation, capture the candidate with the same settings:
+
+```sh
+npm run style -- compare candidate.html --reference runs/first --full-scroll --out runs/candidate
+npm run --silent style -- visual-check runs/candidate --plan runs/journeys.json > runs/report.json
+```
+
+Inspect `journeys` separately from `checks`. Each result names a profile and
+phase. Check the entry order and timing, scroll reversal and return, focus,
+and controls. A functional pass does not establish a visual match. A missing
+sample or incompatible capture leaves the affected check `unverified`.
+Tablet has no full scroll or entry recording. Without `--holdout`, the plan
+and report cover static checks only.
 
 ## Audit the installed package
 
