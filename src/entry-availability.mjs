@@ -62,10 +62,15 @@ function visualDelta(a,b) {
 
 export const covered = frame => frame.cover > 0 || frame.paintedCover > 0;
 
+export const openingClock = {
+  now: () => performance.now(),
+  wait: (page, ms) => page.waitForTimeout(ms),
+};
+
 export async function observeEntry(page, {save=async()=>{}, maxMs=18000, intervalMs=300, samples=[], compatible=()=>true}={}) {
-  const start=performance.now();
+  const start=openingClock.now();
   let previous, stable=0, sawCover=false;
-  while(performance.now()-start<maxMs){
+  while(openingClock.now()-start<maxMs){
     const before=await page.evaluate(entryGeometry);
     if (!compatible(before)) return {status:'incompatible',sawCover,samples,selected:null};
     const png=await page.screenshot({timeout:2500});
@@ -83,7 +88,7 @@ export async function observeEntry(page, {save=async()=>{}, maxMs=18000, interva
     await save(sample,png);
     if(stable>=2)return {status:'available-candidate',sawCover,samples,selected:sample.id};
     previous=pixel;
-    await page.waitForTimeout(intervalMs);
+    await openingClock.wait(page, intervalMs);
   }
   return {status:'unresolved',sawCover,samples,selected:null};
 }

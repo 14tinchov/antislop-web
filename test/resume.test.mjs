@@ -15,6 +15,7 @@ import { capture } from '../src/capture.mjs';
 import { observeProfileOpening } from '../src/entry-availability.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+const retryClock = new URL('../scripts/retry-clock.mjs', import.meta.url).href;
 const run = promisify(execFile);
 const interrupt = `data:text/javascript,${encodeURIComponent(`
   import fs from 'node:fs/promises';
@@ -118,8 +119,11 @@ test('extract resumes interrupted captures into a new directory', async t => {
           cover.style.pointerEvents = 'none';
           const fading = ${loader === 'fading'};
           if (!fading) cover.style.zIndex = 'auto';
-          cover.animate([{ opacity: 1 }, { opacity: fading ? 0 : 0.85 }], 26000);
-          setTimeout(() => cover.remove(), fading ? 26000 : 20700);
+          const animation = cover.animate([{ opacity: 1 }, { opacity: fading ? 0 : 0.85 }], 26000);
+          window.advanceOpening = time => {
+            animation.currentTime = time;
+            if (time >= (fading ? 26000 : 20700)) cover.remove();
+          };
         }
       }
     </script></html>`));
@@ -142,7 +146,8 @@ test('extract resumes interrupted captures into a new directory', async t => {
   async function resume(out, { from = source, target = url, args = [], browser = true } = {}) {
     visits.clear();
     mobileVisits = 0;
-    await run(process.execPath, [cli, 'extract', target, '--resume', from, '--out', out, ...args],
+    const preload = loader === 'none' || !browser ? [] : ['--import', retryClock];
+    await run(process.execPath, [...preload, cli, 'extract', target, '--resume', from, '--out', out, ...args],
       { env: browser ? env : offline });
   }
 
@@ -267,6 +272,7 @@ test('extract resumes interrupted captures into a new directory', async t => {
     const exhausted = await recovery(blocked);
     assert.equal(exhausted.termination, 'exhausted');
     assert.equal(exhausted.maxAttempts, 2);
+    assert.deepEqual(exhausted.attempts.map(a => a.maxMs), [18000, 6000]);
     assert.deepEqual(exhausted.attempts.map(a => a.status), ['unresolved', 'unresolved']);
     assert.equal((await manifest(blocked)).state, 'partial');
     assert.equal((await opening(blocked)).status, 'unverified');
