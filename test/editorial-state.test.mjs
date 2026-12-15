@@ -87,13 +87,14 @@ test('both prompts distinguish responsive changes from missing or ambiguous open
     assert.doesNotMatch(instructions, /explicitly hidden|reorder|headline box scale/);
   }
 
-  await page.setContent('<button>PrivateAction</button>');
+  await page.setContent('<nav><button style="text-transform:uppercase">PrivateAction</button></nav>');
   const visible = await page.evaluate(inspect);
   await page.setViewportSize({ width: 320, height: 800 });
-  await page.locator('button').evaluate(button => { button.hidden = true; });
+  await page.locator('nav').evaluate(nav => { nav.hidden = true; });
   const hidden = await page.evaluate(inspect);
   for (const prompt of capturePrompts({ desktop: visible, mobile: hidden })) {
     assert.match(prompt, /control visible to explicitly hidden/);
+    assert.doesNotMatch(prompt, /PrivateAction/i);
   }
 });
 
@@ -103,8 +104,8 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
   const page = await browser.newPage();
   await page.setContent(`<style>
     body { margin:0; display:grid; grid-template-columns:40vw 40vw }
-    h1, button { margin:0; width:40vw; height:16vw; font-size:4vw }
-  </style><h1>Title</h1><button>Action</button>`);
+    h1, a { margin:0; width:40vw; height:16vw; font-size:4vw }
+  </style><h1>Title</h1><a id="private-original" href="/private-link">Action</a>`);
   await page.setViewportSize({ width: 1000, height: 800 });
   const desktop = await page.evaluate(inspect);
   await page.setViewportSize({ width: 500, height: 400 });
@@ -116,6 +117,17 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
       assert.match(instructions, /headline box scale 400x160px to 200x80px/);
       if (reverse) assert.match(instructions, /reorder from row headline then control to row control then headline/);
       else assert.doesNotMatch(instructions, /reorder|reflow/);
+    }
+  }
+  for (const attr of ['id', 'href']) {
+    await page.locator('a').evaluate((link, attr) => {
+      link.id = 'private-original';
+      link.setAttribute(attr, 'private-replacement');
+    }, attr);
+    const replacement = await page.evaluate(inspect);
+    for (const prompt of capturePrompts({ desktop, mobile: replacement })) {
+      assert.match(prompt, /control match unverified/);
+      assert.doesNotMatch(prompt, /reorder|private-original|private-replacement|private-link/);
     }
   }
 });

@@ -113,9 +113,9 @@ function profile(run, name, identify) {
 
 export function fingerprint(evidence) {
   const candidates = new Map();
-  function key({ node, tag, asset, text, paint }) {
-    const value = asset || text || (paint?.backgroundImage !== 'none' && paint?.backgroundImage);
-    if (Number.isInteger(node) && tag && value) return JSON.stringify([node, tag, value]);
+  function key({ node, tag, asset, text, paint, match }) {
+    const value = asset || (match?.label ?? text) || (paint?.backgroundImage !== 'none' && paint?.backgroundImage);
+    if (Number.isInteger(node) && tag && value) return JSON.stringify([node, tag, match?.id, match?.href, value]);
   }
   function identify(sample) {
     const id = key(sample);

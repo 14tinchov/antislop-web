@@ -28,6 +28,12 @@ export function inspect() {
     [group, Object.fromEntries(keys.split(' ').map(k => [k, s[k]]))]));
   const samples = [];
   const hidden = [];
+  const undisplayed = new WeakSet();
+  const identity = el => ({
+    id: el.id,
+    href: el.closest('a[href]')?.getAttribute('href'),
+    label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 500),
+  });
   const clipped = box => {
     const x = Math.max(0, box.left), y = Math.max(0, box.top);
     const w = Math.min(innerWidth, box.right) - x, h = Math.min(innerHeight, box.bottom) - y;
@@ -39,11 +45,12 @@ export function inspect() {
     const box = el.getBoundingClientRect();
     const css = getComputedStyle(el);
     const tag = el.localName;
-    if (css.display === 'none' || css.visibility === 'hidden') {
+    if (css.display === 'none' || undisplayed.has(el.parentElement)) undisplayed.add(el);
+    if (undisplayed.has(el) || css.visibility === 'hidden') {
       if (hidden.length < 1800 && el.matches('h1,h2,h3,h4,h5,h6,img,video,a,button,[role="button"]')) {
-        const asset = el.currentSrc || (tag === 'img' ? el.src : '');
-        const text = (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 500);
-        if (asset || text) hidden.push({ node: index, tag, asset, text });
+        const asset = el.currentSrc || (tag === 'img' ? el.src : tag === 'video' ? el.poster : '');
+        const match = identity(el);
+        if (asset || match.label) hidden.push({ node: index, tag, asset, match });
       }
       continue;
     }
@@ -84,6 +91,7 @@ export function inspect() {
     }));
     samples.push({
       node: index, tag, role, kind, box: [box.x + scrollX, box.y + scrollY, box.width, box.height].map(round),
+      ...(viewportBox && kind !== 'surface' && kind !== 'body' && { match: identity(el) }),
        inViewport: !!viewportBox, viewportBox, textViewportBox,
       text: kind !== 'surface' && kind !== 'media' ? (aria || el.innerText || '').trim().slice(0, 500) : '',
        asset: el.currentSrc || (tag === 'video' ? el.poster : '') || null,
