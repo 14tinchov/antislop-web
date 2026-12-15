@@ -137,6 +137,17 @@ export function compareEntry(expected, actual, profile) {
       compare(role, `${property}.trajectory`, track.path, candidate.path, tolerance, Math.max(...errors), track.target);
     }
   }
+  for (const channel of expected.presence ?? []) {
+    const { role, property, target } = channel;
+    if (checks.some(row => row.property === property && row.target === target)) continue;
+    const matched = matchingTarget(expected, actual, channel, px);
+    const source = expected.tracks.find(track => track.target === target && track.property === property);
+    const observed = actual.tracks.find(track => track.target === matched && track.property === property);
+    if (matched === undefined || Boolean(source) !== Boolean(observed)) continue;
+    const measurements = checks.filter(row => row.target === target && row.property.startsWith(`${property}.`));
+    if (source && !measurements.length) continue;
+    check(role, property, measurements.every(row => row.status === 'passed') ? 'passed' : 'failed', { target });
+  }
   for (const [a, x] of pairs) {
     for (const [b, y] of pairs) {
       if (a.onsetMs[1] > b.onsetMs[0]) continue;

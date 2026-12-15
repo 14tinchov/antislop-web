@@ -147,6 +147,38 @@ test('correct a late CSS entrance while protecting the original title width', as
     observe: async ({ artifact }) => withFocus(await capture(page, artifact), '0px'),
   });
   assert.equal(restored.status, 'needs-human-review');
+  const stationary = structuredClone(baseline.evidence);
+  for (const frame of stationary.runs.desktop.heroVisual.dom.opening) frame.targets[0].opacity = 1;
+  const fade = await run('fade', 200, {
+    anchors: [anchors[0], { ...anchors[1], property: 'opacity' }],
+    baseline: { ...baseline, evidence: stationary },
+  });
+  assert.equal(fade.status, 'needs-human-review');
+
+  function withScroll(evidence, excursion) {
+    const copy = structuredClone(evidence);
+    const run = copy.runs.desktop;
+    const frames = [
+      ['opening', 0, 0], ['forward', 240, 240], ['settled', 240, 0], ['hold', 240, 0],
+      ['reverse', 80, -160], ['return', 240, 160], ['forward', 480, 240], ['end', 480, 0],
+    ].map(([phase, y, input], id) => ({
+      id, phase, input, y, max: 480, root: 'document', viewport: run.viewport,
+      rows: [
+        { id: 1, parent: 0, kind: 'media', box: [y / 2, 400 - y, 100, 80], opacity: 1 },
+        { id: 2, parent: 0, kind: 'text', box: [phase === 'reverse' ? excursion : 0, 300 - y, 90, 40], opacity: 1 },
+      ],
+    }));
+    run.orderedScroll = { status: 'captured', termination: 'bottom', inputMethod: 'wheel',
+      consent: { status: 'not-observed' }, frames };
+    return copy;
+  }
+  const scroll = await run('scroll', 200, {
+    plan: visualPlan(reference, withScroll(reserved, 0)),
+    anchors: [...anchors, { profile: 'desktop', phase: 'scroll', role: 'text', property: 'cycle1.reverse.dx' }],
+    baseline: { ...baseline, evidence: withScroll(baseline.evidence, 80) },
+    observe: async ({ artifact }) => withScroll(await capture(page, artifact), 0),
+  });
+  assert.equal(scroll.status, 'needs-human-review');
   const unknown = await run('unknown', 200, {
     baseline: { ...baseline, trace: { ...trace, measurement: null } },
   });

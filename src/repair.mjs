@@ -30,11 +30,28 @@ function scopedResults(report, anchors, targets) {
   return types.size === 2 && results.size === anchors.length ? [...results] : null;
 }
 
-function retainControlChecks(plan, report) {
+function retainJourneyChecks(plan, report) {
   for (const row of report.journeys ?? []) {
-    if (row.dimension !== 'visual' || !['focus', 'controls'].includes(row.phase)) continue;
+    if (row.dimension !== 'visual' || row.status === 'unverified') continue;
+    const expected = plan.journeys.profiles[row.profile];
+    if (row.phase === 'scroll') {
+      const prefix = row.property.split('.')[0];
+      const segment = expected.scroll.segments.find(item => item.prefix === prefix);
+      if (!segment.movingRoles.includes(row.role)) segment.movingRoles.push(row.role);
+      continue;
+    }
+    if (row.phase === 'entry') {
+      if (row.status === 'failed' && row.target != null && !row.property.includes('.')) {
+        const { role, target, property } = row;
+        const presence = expected.entry.presence ??= [];
+        if (!presence.some(item => item.target === target && item.property === property)) {
+          presence.push({ role, target, property });
+        }
+      }
+      continue;
+    }
     const [kind, phase, property] = row.property.split('.');
-    const control = plan.journeys.profiles[row.profile].controls?.[kind];
+    const control = expected.controls?.[kind];
     if (Object.hasOwn(control?.unchanged ?? {}, property)) {
       control.visual[`${phase}.${property}`] = control.unchanged[property];
     }
@@ -90,7 +107,7 @@ export async function repair({ plan, baseline, budget, out, anchors, stages, obs
       }
       const evidence = attempts ? await observe(structuredClone(candidate)) : snapshot.baseline?.evidence;
       report = compareVisual(snapshot.plan, evidence);
-      retainControlChecks(snapshot.plan, report);
+      retainJourneyChecks(snapshot.plan, report);
       for (const profile of Object.keys(snapshot.plan.contexts)) {
         const id = evidence.runs[profile]?.captureId;
         if (!nonblank(id) || seen.has(id)) {
