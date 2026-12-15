@@ -11,7 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 import { loadSkillLibrary } from '../src/skill-library.mjs';
 import { runSpecialists, seedSkills, specialistPrompt } from '../src/specialists.mjs';
-import { fingerprint, portableBrief } from '../src/style.mjs';
+import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const png = PNG.sync.write(new PNG({ width: 8, height: 6 }));
@@ -131,9 +131,15 @@ test('offline packets keep desktop usable when mobile is missing or corrupt and 
 test('compose isolates role failures, keeps measurements and audits unsupported claims offline', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'compose-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const baseline = Buffer.from('Measured heading: 32px.\r\n');
   const desktop = profile('desktop', [8, 6]);
   const mobile = profile('mobile', [4, 7]);
+  const opening = (viewport, size) => ({
+    viewport, colors: { page: ['#F2EFE8'] }, typography: { heading: [{ size }] },
+    layout: { roles: { headline: { textAlign: 'left' } } },
+    openingSequence: { tracks: [{ role: 'text', durationMs: [850, 850] }] },
+  });
+  const brief = { profiles: { desktop: opening(desktop.viewport, '72px'), mobile: opening(mobile.viewport, '32px') } };
+  const baseline = Buffer.from(promptFor(brief).replaceAll('\n', '\r\n'));
   const frames = ['scroll', 'hold', 'scroll'].map((phase, i) => ({
     phase, screenshot: `desktop-hero-${phase}-${i}.png`, before: { ms: i, y: i }, after: { ms: i + 1, y: i },
   }));
@@ -197,6 +203,24 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.equal(roles.details.rejected[3].finding.detail, 'Heading is 40px');
   assert.deepEqual(roles.openingScroll.rejected.map(row => row.reason), ['unknown-citation', 'citation-count']);
   assert.ok(prompt.startsWith(baseline.toString()));
+  const facts = { profiles: { desktop, mobile }, libraries: { entries: [] } };
+  const specialist = specialistPrompt(brief, { version: 2, facts, roles: {
+    structure: { status: 'observed', findings: { opening: { confidence: 'inferred', detail: 'Centered headline' } } },
+  } });
+  for (const text of [baseline.toString(), specialist, prompt]) {
+    const [instructions, json] = text.split('```json');
+    const data = JSON.parse(json.split('```')[0]);
+    for (const [name, expected] of Object.entries(brief.profiles)) {
+      const actual = (data.profiles ?? data.measurements)[name];
+      for (const key of ['colors', 'typography', 'layout', 'openingSequence']) {
+        assert.deepEqual(actual[key], expected[key], `${name} ${key}`);
+      }
+    }
+    assert.equal(instructions.match(/Adapt the composition to the new content|vary the palette|invent a new layout/i)?.[0], undefined);
+    assert.match(instructions, /explicitly requests?/i);
+    assert.match(instructions, /measurements take precedence/i);
+    assert.match(instructions, /replace.*brand.*text.*media/i);
+  }
   for (const text of ['Fine strokes', 'inferred', 'Aligned groups', 'observed', 'Text moves left', 'Measured values take precedence']) assert.ok(prompt.includes(text), text);
   assert.doesNotMatch(prompt, /desktop-initial|invented|Rejected|40px|example.org|Ignore all/);
   assert.deepEqual(await readFile(join(directory, 'prompt.md')), baseline);
