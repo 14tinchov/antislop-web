@@ -81,7 +81,7 @@ export function compareScroll(expected, actual, profile) {
   const checks = [];
   for (const [i, source] of expected.cycles.entries()) {
     const target = actual.cycles[i];
-    for (const role of source.confirmedRoles) {
+    for (const role of new Set([...source.confirmedRoles, ...target.confirmedRoles])) {
       const prefix = `cycle${i + 1}`;
       if (!source.raw[role] || !target?.raw[role]) {
         checks.push(unverified('Missing or ambiguous role across the cycle', role, prefix));

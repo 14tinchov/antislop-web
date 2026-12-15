@@ -52,8 +52,7 @@ function provenance(run) {
 }
 
 function reserveJourneys(reference, holdout, contexts) {
-  if (!reference.target || reference.target !== holdout.target ||
-      !reference.capturedAt || !holdout.capturedAt || reference.capturedAt === holdout.capturedAt) {
+  if (!reference.target || reference.target !== holdout.target || isDeepStrictEqual(reference.runs, holdout.runs)) {
     throw new Error('Use a separate capture of the same reference for --holdout');
   }
   const profiles = {};
@@ -63,7 +62,7 @@ function reserveJourneys(reference, holdout, contexts) {
     const sources = [provenance(reference.runs[profile]), provenance(run)];
     if (sources[0] !== sources[1]) profiles[profile] = { sources, ...journey(run, profile) };
   }
-  return { referenceTimes: [reference.capturedAt, holdout.capturedAt], profiles };
+  return { profiles };
 }
 
 function compareJourneys(plan, evidence, contexts) {
@@ -72,7 +71,6 @@ function compareJourneys(plan, evidence, contexts) {
     const expected = plan.journeys.profiles[profile];
     let reason;
     if (!expected) reason = 'Missing, reused or incompatible holdout';
-    else if (!evidence.capturedAt || plan.journeys.referenceTimes.includes(evidence.capturedAt)) reason = 'No independent candidate capture';
     else if (!context || !isDeepStrictEqual(context, contexts[profile])) reason = 'Capture conditions differ';
     else if (expected.sources.includes(provenance(evidence.runs[profile]))) reason = 'Reused reference profile';
     if (reason) {

@@ -326,6 +326,7 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.ok(resumed.some(row => row.profile === 'mobile' && row.phase === 'entry' && row.status === 'passed'));
     assert.ok(resumed.filter(row => row.profile === 'desktop').every(row => row.status === 'unverified'));
     replay.runs.desktop.captureId = randomUUID();
+    replay.capturedAt = reserved.capturedAt;
     const frames = replay.runs.mobile.heroVisual.dom.opening;
     for (const { targets: [a, b] } of frames) [a.opacity, b.opacity] = [b.opacity, a.opacity];
     assert.deepEqual(frames.at(-1), reserved.runs.mobile.heroVisual.dom.opening.at(-1));

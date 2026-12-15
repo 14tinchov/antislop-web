@@ -23,6 +23,19 @@ function compare(candidate, profile = 'desktop', reference = capture()) {
   return checks;
 }
 
+function twoTexts(first, second, slide = false) {
+  const run = capture({ text: first, visual: second });
+  const fade = capture({ text: second });
+  for (const [i, { targets }] of run.heroVisual.dom.opening.entries()) {
+    targets[1].role = 'text';
+    if (!slide) {
+      targets[1].box = [10, 120, 100, 20];
+      targets[1].opacity = fade.heroVisual.dom.opening[i].targets[0].opacity;
+    }
+  }
+  return run;
+}
+
 test('matching entry survives renumbered targets and carries only measured data', () => {
   const run = capture({ id: 731 });
   for (const frame of run.heroVisual.dom.opening) {
@@ -39,6 +52,59 @@ test('reversing entry order fails even though the final frame is identical', () 
   assert.ok(compare(reversed).some(check => check.property === 'order' && check.status === 'failed'));
 });
 
+test('moving a fade to a static text with the same role fails on both targets', () => {
+  const reference = twoTexts(100, null);
+  const moved = twoTexts(null, 100);
+  assert.deepEqual(moved.heroVisual.dom.opening.at(-1), reference.heroVisual.dom.opening.at(-1));
+  const checks = compare(moved, 'mobile', reference);
+  assert.equal(checks.filter(check => check.property === 'opacity' && check.status === 'failed').length, 2);
+});
+
+test('mobile order distinguishes two text entrances within the timing tolerance', () => {
+  for (const slide of [true, false]) {
+    const reference = twoTexts(100, 200, slide);
+    const reversed = twoTexts(200, 100, slide);
+    assert.deepEqual(reversed.heroVisual.dom.opening.at(-1), reference.heroVisual.dom.opening.at(-1));
+    const checks = compare(reversed, 'mobile', reference);
+    assert.deepEqual(checks.filter(check => check.status !== 'passed').map(check => [check.property, check.status]),
+      [['order', 'failed']]);
+  }
+});
+
+test('same-role fades match by final geometry despite renumbering, reordering and pixel drift', () => {
+  const run = twoTexts(100, 200);
+  for (const { targets } of run.heroVisual.dom.opening) {
+    targets.reverse();
+    targets[0].id = 731;
+    targets[1].id = 732;
+    targets[0].box[1] += 2;
+  }
+  assert.doesNotMatch(JSON.stringify(entryPlan(run, 'mobile')), /"id"|731|732/);
+  const checks = compare(run, 'mobile', twoTexts(100, 200));
+  assert.ok(checks.every(check => check.status === 'passed'));
+  assert.ok(checks.some(check => check.property === 'staggerMs'));
+});
+
+test('a nearby static text makes correspondence ambiguous in either direction', () => {
+  const single = capture({ visual: null });
+  const ambiguous = structuredClone(single);
+  for (const { targets } of ambiguous.heroVisual.dom.opening) {
+    targets.push({ ...targets[0], id: 3, opacity: 1, box: [10, 42, 100, 20] });
+  }
+  for (const [a, b] of [[single, ambiguous], [ambiguous, single]]) {
+    assert.ok(compare(a, 'mobile', b).every(check => check.status === 'unverified'));
+  }
+});
+
+test('an SVG and its equal-sized child remain distinct when only the graphic moves', () => {
+  const reference = capture();
+  for (const { targets } of reference.heroVisual.dom.opening) {
+    targets[1].graphic = true;
+    targets.push({ ...targets[1], graphic: false, id: 3, box: [100, 120, 200, 100] });
+  }
+  assert.ok(compare(reference, 'desktop', reference).every(row => row.status === 'passed'));
+});
+
 test('late entry uses the slower recording cadence but a lost intermediate sample is unverified', () => {
   const run = capture();
   for (const frame of run.heroVisual.dom.opening) frame.ms = 1300 + frame.ms * 4;
@@ -46,6 +112,18 @@ test('late entry uses the slower recording cadence but a lost intermediate sampl
   const sparse = structuredClone(run);
   sparse.heroVisual.dom.opening.splice(4, 1);
   assert.ok(compare(sparse, 'desktop', run).some(check => check.role === 'text' && check.status === 'unverified'));
+});
+
+test('sampling the same fade on different frame boundaries preserves its trajectory', () => {
+  const fade = offset => {
+    const run = capture({ visual: null });
+    for (const frame of run.heroVisual.dom.opening) {
+      frame.ms = 1300 + frame.ms * 4 + offset;
+      frame.targets[0].opacity = Math.min(1, Math.max(0, (frame.ms - 2200) / 900));
+    }
+    return run;
+  };
+  assert.ok(compare(fade(90), 'desktop', fade(0)).every(row => row.status === 'passed'));
 });
 
 test('delays, duration, travel direction and intermediate motion fail independently', () => {

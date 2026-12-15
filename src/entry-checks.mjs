@@ -14,7 +14,7 @@ function observation({ role, property, onsetMs, durationMs, samples }) {
   while (samples[end - 1][1] === final) end--;
   const endMs = samples[end][0];
   const path = samples.slice(0, end + 1).filter(([ms]) => ms >= start)
-    .map(([ms, value]) => [(ms - start) / (endMs - start), value - final]);
+    .map(([ms, value]) => [ms, value - final]);
   return { role, property, onsetMs, durationMs, endMs, path };
 }
 
@@ -25,15 +25,47 @@ export function entryPlan(run, profile) {
   const times = frames.map(frame => frame.ms);
   if (times.length < 5) return null;
   const [w, h] = run.viewport;
-  const roles = new Set();
+  const observed = new Set();
   for (const { targets } of frames) {
-    for (const { visible, role, opacity, box } of targets) {
+    for (const { visible, id, opacity, box } of targets) {
       if (!visible || !opacity) continue;
       const [x, y, width, height] = box;
-      if (width > 0 && height > 0 && x < w && y < h && x + width > 0 && y + height > 0) roles.add(role);
+      if (width > 0 && height > 0 && x < w && y < h && x + width > 0 && y + height > 0) observed.add(id);
     }
   }
-  return { times, roles: [...roles], tracks: sequence.tracks.map(observation) };
+  const final = frames.at(-1).targets.filter(t => t.visible && observed.has(t.id));
+  const targets = final.map(({ role, box, graphic }) => ({
+    role, box: [...box], graphic: typeof graphic === 'boolean' ? graphic : null,
+  }));
+  const tracks = sequence.tracks.map(track => ({
+    ...observation(track), target: final.findIndex(t => t.id === track.id),
+  }));
+  return { times, targets, tracks };
+}
+
+function matchingTarget(from, to, { role, target }, px) {
+  const sources = from.targets.filter(t => t.role === role);
+  const candidates = to.targets.filter(t => t.role === role);
+  if (sources.length === 1 && candidates.length === 1) return to.targets.indexOf(candidates[0]);
+  const near = a => b => (a.graphic == null || b.graphic == null || a.graphic === b.graphic) &&
+    a.box.every((value, i) => Math.abs(value - b.box[i]) <= px);
+  const matches = candidates.filter(near(from.targets[target]));
+  if (matches.length === 1 && sources.filter(near(matches[0])).length === 1) {
+    return to.targets.indexOf(matches[0]);
+  }
+}
+
+function* channels(expected, actual, px) {
+  const remaining = new Set(actual.tracks);
+  for (const track of expected.tracks) {
+    const target = matchingTarget(expected, actual, track, px);
+    const candidate = actual.tracks.find(t => t.target === target && t.property === track.property);
+    remaining.delete(candidate);
+    yield { track, candidate, target };
+  }
+  for (const candidate of remaining) {
+    yield { candidate, target: matchingTarget(actual, expected, candidate, px) };
+  }
 }
 
 function covers(times, track, jitter) {
@@ -47,8 +79,9 @@ function covers(times, track, jitter) {
 }
 
 function valueAt(path, t) {
-  if (!t) return path[0][1];
-  const i = path.findIndex(([progress]) => progress >= t);
+  if (t <= path[0][0]) return path[0][1];
+  if (t >= path.at(-1)[0]) return path.at(-1)[1];
+  const i = path.findIndex(([ms]) => ms >= t);
   const [start, a] = path[i - 1];
   const [end, b] = path[i];
   return a + (b - a) * (t - start) / (end - start);
@@ -70,42 +103,42 @@ export function compareEntry(expected, actual, profile) {
   function compare(role, property, expected, actual, tolerance, difference) {
     check(role, property, difference <= tolerance ? 'passed' : 'failed', { expected, actual, tolerance });
   }
-  if (!expected?.tracks.length || !actual || !Object.hasOwn(tolerances, profile)) {
+  if (!expected?.tracks.length || !expected.targets || !actual?.targets || !Object.hasOwn(tolerances, profile)) {
     check('sequence', 'motion', 'unverified', { reason: 'Missing or incomplete opening evidence' });
     return checks;
   }
   const { ms, px } = tolerances[profile];
   const pairs = [];
-  const channels = new Map([...expected.tracks, ...actual.tracks].map(t => [`${t.role}.${t.property}`, t]));
-  for (const { role, property } of channels.values()) {
-    const matches = other => other.role === role && other.property === property;
-    const references = expected.tracks.filter(matches);
-    const candidates = actual.tracks.filter(matches);
-    const track = references[0];
-    const candidate = candidates[0];
-    if (references.length > 1 || candidates.length > 1) {
-      check(role, property, 'unverified', { reason: 'Ambiguous opening tracks' });
-    } else if (!expected.roles.includes(role) || !actual.roles.includes(role) ||
-      !covers(expected.times, track ?? candidate, ms) ||
+  for (const { track, candidate, target } of channels(expected, actual, px)) {
+    const { role, property } = track ?? candidate;
+    if (target === undefined) {
+      check(role, property, 'unverified', { reason: 'Missing or ambiguous opening target' });
+    } else if (!covers(expected.times, track ?? candidate, ms) ||
       !covers(actual.times, candidate ?? track, ms)) {
-      check(role, property, 'unverified', { reason: 'Missing role or sparse opening samples' });
+      check(role, property, 'unverified', { reason: 'Sparse opening samples' });
     } else if (!track || !candidate) {
-      check(role, property, 'failed', { reason: track ? 'Expected movement was absent' : 'Unexpected movement' });
+      check(role, property, 'failed', { target: track?.target ?? target,
+        reason: track ? 'Expected movement was absent' : 'Unexpected movement' });
     } else {
       pairs.push([track, candidate]);
       for (const key of ['onsetMs', 'durationMs']) {
         compare(role, `${property}.${key}`, track[key], candidate[key], ms, intervalGap(track[key], candidate[key]));
       }
       const tolerance = property === 'opacity' ? .08 : property.endsWith('%') ? 2 : px;
-      const errors = [...track.path, ...candidate.path].map(([t]) =>
-        Math.abs(valueAt(track.path, t) - valueAt(candidate.path, t)));
+      const midpoint = ([a, b]) => (a + b) / 2;
+      const shift = intervalGap(track.onsetMs, candidate.onsetMs) > 0
+        ? midpoint(candidate.onsetMs) - midpoint(track.onsetMs) : 0;
+      const errors = [
+        ...track.path.map(([t, v]) => Math.abs(valueAt(candidate.path, t + shift) - v)),
+        ...candidate.path.map(([t, v]) => Math.abs(valueAt(track.path, t - shift) - v)),
+      ];
       compare(role, `${property}.trajectory`, track.path, candidate.path, tolerance, Math.max(...errors));
     }
   }
   for (const [a, x] of pairs) {
     for (const [b, y] of pairs) {
-      if (a.role === b.role || a.onsetMs[1] > b.onsetMs[0]) continue;
-      const role = `${a.role}.${a.property}/${b.role}.${b.property}`;
+      if (a.target === b.target || a.onsetMs[1] > b.onsetMs[0]) continue;
+      const role = `${a.role}[${a.target}].${a.property}/${b.role}[${b.target}].${b.property}`;
       if (a.onsetMs[1] === b.onsetMs[0]) {
         check(role, 'order', 'unverified', { reason: 'Reference onset intervals touch' });
       } else if (x.onsetMs[1] < y.onsetMs[0]) {

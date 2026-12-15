@@ -412,7 +412,7 @@ export function navigationFact(value) {
 
 export const cursorKeywords = 'auto default pointer crosshair help text move grab grabbing zoom-in zoom-out wait progress not-allowed copy alias cell context-menu'.split(' ');
 const color = /^rgba?\([\d., ]{5,48}\)$/;
-const controlStyles = {
+export const controlStyles = {
   color, backgroundColor: color, outlineColor: color, borderTopColor: color,
   outlineWidth: /^\d{1,3}(?:\.\d{1,4})?px$/,
   outlineStyle: /^(none|auto|solid|dotted|dashed|double)$/,

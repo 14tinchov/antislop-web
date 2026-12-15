@@ -55,7 +55,7 @@ export async function installHeroMotion(page) {
         if (counts[role] >= limits[role]) continue;
         const id = nextId++;
         ids.set(element, id);
-        targets.set(id, { element, role });
+        targets.set(id, { element, role, graphic });
         counts[role]++;
       }
     }
@@ -63,12 +63,12 @@ export async function installHeroMotion(page) {
     function snapshot() {
       discover();
       const measured = [];
-      for (const [id, { element, role }] of targets) {
+      for (const [id, { element, role, graphic }] of targets) {
         if (!element.isConnected) continue;
         const style = getComputedStyle(element);
         const rect = element.getBoundingClientRect();
         measured.push({
-          id, role, box: boxOf(rect),
+          id, role, graphic, box: boxOf(rect),
           opacity: round(Number(style.opacity)),
           visible: style.visibility === 'visible' && style.display !== 'none',
           clip: clipOf(style),

@@ -1,4 +1,5 @@
-import { controlResponses, cursorKeywords } from './editorial-state.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { controlStyles, cursorKeywords } from './editorial-state.mjs';
 
 const boolean = value => typeof value === 'boolean' ? value : null;
 const keyword = (value, allowed) => allowed.includes(value) ? value : null;
@@ -9,7 +10,34 @@ function ordered(samples, phases) {
     phases.every((phase, index) => samples[index]?.phase === phase);
 }
 
-function interaction(row, kind, profile) {
+function stablePosition(before, samples) {
+  if (!Array.isArray(before) || before.length !== 4 || !before.every(Number.isFinite) ||
+      before[0] <= 0 || before[1] <= 0 || !samples.every(point => isDeepStrictEqual(point, before))) return null;
+  return [...before];
+}
+
+function measuredStyles(states) {
+  const visual = {}, unchanged = {};
+  for (const [key, pattern] of Object.entries(controlStyles)) {
+    const values = {};
+    for (const [phase, state] of Object.entries(states)) {
+      const value = state?.styles?.[key];
+      const safe = typeof value === 'string' && pattern.test(value);
+      values[phase] = safe ? value : null;
+      if (safe && key === 'outlineWidth') values[phase] = parseFloat(value);
+    }
+    if (Object.values(values).every(value => value === values.before)) {
+      if (values.before != null) unchanged[key] = values.before;
+      continue;
+    }
+    for (const [phase, value] of Object.entries(values)) {
+      visual[`${phase}.${key}`] = values.before == null ? null : value;
+    }
+  }
+  return { visual, unchanged };
+}
+
+function interaction(row, kind) {
   const hover = kind === 'hover';
   const flag = hover ? 'hovered' : 'focused';
   if (row?.status !== 'sampled' || !['button', 'link'].includes(row.role) ||
@@ -20,8 +48,8 @@ function interaction(row, kind, profile) {
     trigger: keyword(row.trigger, ['pointer-enter', 'programmatic-focus']),
     release: keyword(row.release, ['pointer-leave', 'blur']),
   };
-  const visual = {};
   const states = { early: row.samples[0], held: row.samples[1], returned: row.returned };
+  const { visual, unchanged } = measuredStyles({ before: row.before, ...states });
   for (const [phase, state] of Object.entries(states)) {
     functional[`${phase}.${flag}`] = boolean(state?.[flag]);
     if (!hover && typeof row.before.focusVisible === 'boolean') {
@@ -38,15 +66,8 @@ function interaction(row, kind, profile) {
   }
   if (typeof row.disclosureRestored === 'boolean') visual['returned.disclosure'] = row.disclosureRestored;
 
-  const response = controlResponses({ [kind]: row }, profile)?.[kind];
-  if (response) {
-    for (const [phase, state] of [['early', response.samples[0]], ['held', response.samples[1]], ['returned', response.returned]]) {
-      for (const [key, value] of Object.entries(state.styles ?? {})) {
-        visual[`${phase}.${key}`] = key === 'outlineWidth' ? parseFloat(value) : value;
-      }
-    }
-  }
-  return { role: row.role, functional, visual };
+  const position = stablePosition(row.before.position, Object.values(states).map(state => state?.position));
+  return { role: row.role, position, functional, visual, unchanged };
 }
 
 function navigation(row) {
@@ -71,22 +92,37 @@ function navigation(row) {
     if (!count(before[key])) continue;
     functional[`returned.${key}Restored`] = count(returned?.[key]) ? returned[key] === before[key] : null;
   }
-  const position = point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite);
-  if (position(before.scroll)) {
-    functional['returned.scrollPx'] = position(returned?.scroll)
+  const pair = point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite);
+  const point = state => pair(state?.viewport) && pair(state.scroll) ? [...state.viewport, ...state.scroll] : null;
+  const position = isDeepStrictEqual(before.viewport, returned?.viewport) && pair(returned?.scroll)
+    ? stablePosition(point(before), samples.map(point)) : null;
+  if (pair(before.scroll)) {
+    functional['returned.scrollPx'] = pair(returned?.scroll)
       ? Math.max(...before.scroll.map((n, i) => Math.abs(n - returned.scroll[i]))) : null;
   }
   if (typeof before.fullViewportPanel === 'boolean') visual['returned.fullViewportPanel'] = boolean(returned?.fullViewportPanel);
   const observedOpenAndReturn = samples[2].choiceRegion === 'open' && returned;
   visual['returned.paintRestored'] = observedOpenAndReturn ? boolean(row.paintRestored) : null;
-  return { role: 'navigation', functional, visual, reversible: row.status === 'observed-reversible' };
+  return { role: 'navigation', position, functional, visual, reversible: row.status === 'observed-reversible' };
 }
 
 export function controlPlan(run, profile) {
-  const focus = interaction(run?.interactions?.focus, 'focus', profile);
-  const hover = profile === 'mobile' ? null : interaction(run?.interactions?.hover, 'hover', profile);
+  const focus = interaction(run?.interactions?.focus, 'focus');
+  const hover = profile === 'mobile' ? null : interaction(run?.interactions?.hover, 'hover');
   const menu = navigation(run?.navigation);
   return focus || hover || menu ? { focus, hover, navigation: menu } : null;
+}
+
+function visualValues(row, other) {
+  if (!row) return;
+  const values = { ...row.visual };
+  for (const key of Object.keys(other?.visual ?? {})) {
+    const property = key.split('.')[1];
+    if (Object.hasOwn(controlStyles, property) && !Object.hasOwn(values, key)) {
+      values[key] = row.unchanged?.[property] ?? null;
+    }
+  }
+  return values;
 }
 
 export function compareControls(expected, actual, profile) {
@@ -99,12 +135,16 @@ export function compareControls(expected, actual, profile) {
     const phase = kind === 'focus' ? 'focus' : 'controls';
     const source = expected?.[kind], candidate = actual?.[kind];
     const role = source?.role ?? kind;
-    const comparable = source && source.reversible !== false && candidate?.role === role;
+    const comparable = source?.position && source.reversible !== false && candidate?.role === role &&
+      isDeepStrictEqual(source.position, candidate.position);
     const sameInput = comparable && ['trigger', 'release'].every(key =>
       source.functional[key] && source.functional[key] === candidate.functional[key]);
-    for (const dimension of ['functional', 'visual']) {
-      for (const [key, value] of Object.entries(source?.[dimension] ?? { journey: null })) {
-        const observed = comparable ? candidate[dimension][key] ?? null : null;
+    for (const [dimension, left, right] of [
+      ['functional', source?.functional, candidate?.functional],
+      ['visual', visualValues(source, candidate), visualValues(candidate, source)],
+    ]) {
+      for (const [key, value] of Object.entries(left ?? { journey: null })) {
+        const observed = comparable ? right[key] ?? null : null;
         const tolerance = tolerances[key.split('.').at(-1)] ?? 0;
         const check = { phase, dimension, property: `${kind}.${key}`, role, expected: value, actual: observed, tolerance };
         const input = key === 'trigger' || key === 'release';

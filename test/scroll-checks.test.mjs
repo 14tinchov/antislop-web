@@ -68,6 +68,18 @@ test('ordinary document displacement cannot stand in for a measured effect', () 
   assert.equal(compareScroll(plan(candidate), plan(candidate), 'desktop')[0].status, 'unverified');
 });
 
+test('matching media cannot hide an added text excursion on reversal', () => {
+  const reference = run();
+  for (const frame of reference.orderedScroll.frames) {
+    frame.rows.push({ id: 2, parent: 0, kind: 'text', box: [50, 300 - frame.y, 90, 40], opacity: 1 });
+  }
+  const candidate = structuredClone(reference);
+  candidate.orderedScroll.frames[4].rows[1].box[0] += 80;
+  const checks = compareScroll(plan(reference), plan(candidate), 'desktop');
+  assert.ok(checks.some(c => c.role === 'text' && c.property.endsWith('reverse.dx') && c.status === 'failed'));
+  assert.ok(checks.filter(c => c.role === 'media').every(c => c.status === 'passed'));
+});
+
 test('wheel and touch comparisons apply their own pixel tolerance', () => {
   for (const [input, profile, status] of [['wheel', 'desktop', 'failed'], ['touch', 'mobile', 'passed']]) {
     const candidate = run(input);

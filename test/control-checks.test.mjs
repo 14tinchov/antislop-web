@@ -2,29 +2,33 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareControls, controlPlan } from '../src/control-checks.mjs';
 
-function fixture() {
-  const idle = { focused: false, paint: 'baseline', styles: { outlineWidth: '0px' } };
-  const active = { focused: true, paint: 'changed', styles: { outlineWidth: '3px' } };
+function fixture(viewport = [1280, 720]) {
+  const position = [...viewport, 0, 0];
+  const focusState = focused => ({
+    position, focused, paint: focused ? 'changed' : 'baseline',
+    styles: { outlineWidth: focused ? '3px' : '0px', transform: 'none' },
+  });
   const focus = {
     status: 'sampled', method: 'locator-focus', role: 'button', trigger: 'programmatic-focus', release: 'blur',
-    before: idle, samples: [{ phase: 'early', ...active }, { phase: 'held', ...active }], returned: { ...idle },
+    before: focusState(false), samples: [{ phase: 'early', ...focusState(true) }, { phase: 'held', ...focusState(true) }],
+    returned: focusState(false),
   };
   const hover = {
     status: 'sampled', method: 'hover', role: 'link', trigger: 'pointer-enter', release: 'pointer-leave',
-    before: { hovered: false, paint: 'baseline', cursor: 'auto' },
+    before: { position, hovered: false, paint: 'baseline', cursor: 'auto' },
     samples: [
-      { phase: 'early', hovered: true, paint: 'baseline', cursor: 'pointer' },
-      { phase: 'held', hovered: true, paint: 'changed', cursor: 'pointer' },
+      { position, phase: 'early', hovered: true, paint: 'baseline', cursor: 'pointer' },
+      { position, phase: 'held', hovered: true, paint: 'changed', cursor: 'pointer' },
     ],
-    returned: { hovered: false, paint: 'baseline', cursor: 'auto' },
+    returned: { position, hovered: false, paint: 'baseline', cursor: 'auto' },
   };
   const navigation = {
     status: 'observed-reversible', controls: { open: 'keyboard', close: 'escape', focusReturned: true },
-    before: { controls: 1, scroll: [0, 0] }, returned: { controls: 1, scroll: [0, 0] }, paintRestored: true,
+    before: { viewport, controls: 1, scroll: [0, 0] }, returned: { viewport, controls: 1, scroll: [0, 0] }, paintRestored: true,
     samples: [
-      { phase: 'early', controls: 1, choiceRegion: 'closed' },
-      { phase: 'intermediate', controls: 3, choiceRegion: 'distinct' },
-      { phase: 'settled', controls: 3, choiceRegion: 'open' },
+      { viewport, scroll: [0, 0], phase: 'early', controls: 1, choiceRegion: 'closed' },
+      { viewport, scroll: [0, 0], phase: 'intermediate', controls: 3, choiceRegion: 'distinct' },
+      { viewport, scroll: [0, 0], phase: 'settled', controls: 3, choiceRegion: 'open' },
     ],
   };
   return { interactions: { focus, hover }, navigation };
@@ -47,6 +51,50 @@ test('equivalent journeys pass both dimensions without carrying source labels, s
     'focus.functional', 'focus.visual', 'controls.functional', 'controls.visual',
   ]));
   assert.ok(checks.every(c => c.status === 'passed'));
+});
+
+test('focus, hover and menu comparisons require matching measured viewports and scroll positions', () => {
+  const run = fixture();
+  const { focus, hover } = run.interactions;
+  for (const state of [focus.before, ...focus.samples, focus.returned]) state.position = [1280, 720, 0, 500];
+  for (const state of [hover.before, ...hover.samples, hover.returned]) state.position = [900, 720, 0, 0];
+  for (const state of [run.navigation.before, ...run.navigation.samples, run.navigation.returned]) state.scroll = [20, 0];
+  assert.deepEqual([...new Set(compare(run).map(c => c.status))], ['unverified']);
+});
+
+test('missing or inconsistent conditions cannot verify a control journey', () => {
+  const run = fixture();
+  delete run.interactions.focus.samples[0].position;
+  run.interactions.hover.returned.position = [1280, 720, 15, 0];
+  delete run.navigation.before.viewport;
+  assert.deepEqual([...new Set(compare(run).map(c => c.status))], ['unverified']);
+  assert.deepEqual([...new Set(compare(run, run).map(c => c.status))], ['unverified']);
+});
+
+test('an extra focus zoom fails even with matching paint, outline and return', () => {
+  const run = fixture();
+  run.interactions.focus.samples[1].styles.transform = 'matrix(2, 0, 0, 2, 0, 0)';
+  for (const checks of [compare(run), compare(fixture(), run)]) {
+    assert.deepEqual(checks.filter(c => c.status !== 'passed').map(c => [c.property, c.status]), [
+      ['focus.held.transform', 'failed'],
+    ]);
+  }
+});
+
+test('missing or unsafe style measurements are not evidence of an unchanged treatment', () => {
+  const run = fixture();
+  run.interactions.focus.samples[1].styles.transform = 'matrix(2, 0, 0, 2, 0, 0)';
+  const reference = fixture();
+  reference.interactions.focus.samples[1].styles.transform = 'url(private.png)';
+  delete run.interactions.focus.before.styles.outlineWidth;
+  const checks = compare(run, reference);
+  assert.doesNotMatch(JSON.stringify(checks), /private/);
+  for (const property of ['focus.held.transform', 'focus.held.outlineWidth']) {
+    assert.equal(checks.find(c => c.property === property)?.status, 'unverified');
+  }
+  const focus = reference.interactions.focus;
+  for (const state of [focus.before, ...focus.samples, focus.returned]) delete state.styles.transform;
+  assert.equal(compare(run, reference).find(c => c.property === 'focus.held.transform')?.status, 'unverified');
 });
 
 test('focus can work without its painted treatment even when the released frame matches', () => {
@@ -94,7 +142,7 @@ test('missing evidence, ambiguous phases and unstable paint stay unverified', ()
 });
 
 test('mobile uses tap, skips hover and permits one CSS pixel of focus outline drift', () => {
-  const reference = fixture();
+  const reference = fixture([390, 844]);
   reference.navigation.controls = { open: 'tap', close: 'tap', focusReturned: false };
   const run = structuredClone(reference);
   run.interactions.focus.samples[1].styles.outlineWidth = '4px';
