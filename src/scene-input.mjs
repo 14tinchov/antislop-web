@@ -14,14 +14,14 @@ export async function sceneTarget(page, x, y) {
         if (style.position === 'fixed') { fixed = true; break; }
       }
       if (fixed) {
-        if (nested?.matches('main,[role=main]')) return nested;
         if (nested) fixedRoot = nested;
         continue;
       }
       if (nested) return nested;
-      if (doc.scrollHeight > doc.clientHeight + 2) return doc;
+      if (!fixedRoot && doc.scrollHeight > doc.clientHeight + 2) return doc;
     }
-    return fixedRoot ?? doc;
+    if (fixedRoot && document.body.scrollHeight <= doc.clientHeight) return fixedRoot;
+    return doc;
   }, { x, y });
 
   let index = 0;
