@@ -420,7 +420,9 @@ npm run --silent style -- visual-check runs/candidate --plan runs/journeys.json 
 
 Inspect `journeys` separately from `checks`. Each result names a profile and
 phase. Check the entry order and timing, scroll reversal and return, focus,
-and controls. A functional pass does not establish a visual match. A missing
+and controls. Between entry samples, the check uses the range of the two
+neighboring values. It cannot distinguish curves within that range.
+A functional pass does not establish a visual match. A missing
 sample or incompatible capture leaves the affected check `unverified`.
 If you resume an extraction, only newly captured profiles can serve as
 independent evidence. A new run timestamp does not make reused samples new.

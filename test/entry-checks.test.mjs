@@ -136,17 +136,32 @@ test('sampling the same fade on different frame boundaries preserves its traject
     return run;
   };
   assert.ok(compare(fade(90), 'desktop', fade(0)).every(row => row.status === 'passed'));
-  const fast = offset => {
+  const fast = (offset, curve) => {
     const run = capture();
     for (const [i, frame] of run.heroVisual.dom.opening.entries()) {
       frame.ms = offset + i * 67;
-      const progress = Math.min(1, Math.max(0, (frame.ms - 200) / 200));
+      const progress = curve(Math.min(1, Math.max(0, (frame.ms - 200) / 200)));
       frame.targets[0].opacity = progress;
       frame.targets[1].box[0] = 200 - 100 * progress;
     }
     return run;
   };
-  assert.ok(compare(fast(33), 'desktop', fast(0)).every(row => row.status === 'passed'));
+  const ease = t => {
+    const bezier = (s, a, b) => 3 * (1 - s) ** 2 * s * a + 3 * (1 - s) * s ** 2 * b + s ** 3;
+    if (t === 0 || t === 1) return t;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (bezier(mid, .25, .25) < t) lo = mid;
+      else hi = mid;
+    }
+    return bezier(hi, .1, 1);
+  };
+  for (const curve of [t => t, ease]) {
+    assert.ok(compare(fast(33, curve), 'desktop', fast(0, curve)).every(row => row.status === 'passed'));
+  }
+  assert.ok(compare(fast(33, ease), 'desktop', fast(0, t => t)).some(row =>
+    row.property === 'x.trajectory' && row.status === 'failed'));
 });
 
 test('delays, duration, travel direction and intermediate motion fail independently', () => {

@@ -82,13 +82,10 @@ function sampleError(path, t, value) {
   if (t <= path[0][0]) return Math.abs(path[0][1] - value);
   if (t >= path.at(-1)[0]) return Math.abs(path.at(-1)[1] - value);
   const i = path.findIndex(([ms]) => ms >= t);
-  const [start, a] = path[i - 1];
+  const a = path[i - 1][1];
   const [end, b] = path[i];
   if (t === end) return Math.abs(b - value);
-  if (i === 1 || i === path.length - 1) {
-    return Math.max(0, Math.min(a, b) - value, value - Math.max(a, b));
-  }
-  return Math.abs(a + (b - a) * (t - start) / (end - start) - value);
+  return Math.max(0, Math.min(a, b) - value, value - Math.max(a, b));
 }
 
 function intervalGap([a, b], [c, d]) {
