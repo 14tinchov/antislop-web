@@ -11,7 +11,7 @@ function validCandidate(candidate) {
     Object.keys(trace).length === pipeline.length + 1 && pipeline.every(stage => Number.isFinite(trace[stage]));
 }
 
-function scopedResults(report, anchors) {
+function scopedResults(report, anchors, targets) {
   if (!Array.isArray(anchors) || !report?.journeys) return null;
   const results = new Set();
   const types = new Set();
@@ -20,12 +20,25 @@ function scopedResults(report, anchors) {
     const keys = ['profile', 'role', 'property', type];
     if (!anchor || Object.keys(anchor).length !== keys.length || !keys.every(key => nonblank(anchor[key]))) return null;
     const rows = type === 'state' ? report.checks : report.journeys;
-    const matches = rows.filter(row => keys.every(key => row[key] === anchor[key]));
+    const matches = rows.filter(row => keys.every(key => row[key] === anchor[key]) &&
+      (!targets.has(anchor) || targets.get(anchor) === row.target));
     if (matches.length !== 1 || !['passed', 'failed'].includes(matches[0].status)) return null;
+    targets.set(anchor, matches[0].target);
     types.add(type);
     results.add(matches[0]);
   }
   return types.size === 2 && results.size === anchors.length ? [...results] : null;
+}
+
+function retainControlChecks(plan, report) {
+  for (const row of report.journeys ?? []) {
+    if (row.dimension !== 'visual' || !['focus', 'controls'].includes(row.phase)) continue;
+    const [kind, phase, property] = row.property.split('.');
+    const control = plan.journeys.profiles[row.profile].controls?.[kind];
+    if (Object.hasOwn(control?.unchanged ?? {}, property)) {
+      control.visual[`${phase}.${property}`] = control.unchanged[property];
+    }
+  }
 }
 
 function passedAnchors(report) {
@@ -56,6 +69,7 @@ export async function repair({ plan, baseline, budget, out, anchors, stages, obs
   const reference = snapshot.baseline?.trace?.reference;
   let candidate = { artifact: snapshot.baseline?.artifact ?? null, trace: snapshot.baseline?.trace ?? null };
   const seen = new Set();
+  const targets = new Map();
   let previous = new Map();
   let pending = [];
   for (let attempts = 0; ; attempts++) {
@@ -76,6 +90,7 @@ export async function repair({ plan, baseline, budget, out, anchors, stages, obs
       }
       const evidence = attempts ? await observe(structuredClone(candidate)) : snapshot.baseline?.evidence;
       report = compareVisual(snapshot.plan, evidence);
+      retainControlChecks(snapshot.plan, report);
       for (const profile of Object.keys(snapshot.plan.contexts)) {
         const id = evidence.runs[profile]?.captureId;
         if (!nonblank(id) || seen.has(id)) {
@@ -94,7 +109,7 @@ export async function repair({ plan, baseline, budget, out, anchors, stages, obs
       attempt: attempts, kind, stages: attempted, ...candidate, report, diagnosis, failure,
     });
 
-    const results = scopedResults(report, snapshot.anchors);
+    const results = scopedResults(report, snapshot.anchors, targets);
     let status;
     const passed = results && passedAnchors(report);
     if (failure || !valid || !passed) status = 'insufficient-evidence';

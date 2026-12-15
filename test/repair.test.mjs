@@ -119,6 +119,34 @@ test('correct a late CSS entrance while protecting the original title width', as
     assert.equal(swapped.status, 'regression');
     assert.equal(swapped.attempts, 1);
   }
+  const switched = await run('switched', 200, {
+    anchors: [anchors[0], { ...anchors[1], role: 'visual' }],
+    plan: visualPlan(reference, withPair(reserved, [100, 100])),
+    baseline: { ...baseline, evidence: withPair(baseline.evidence, [400, null]) },
+    observe: async ({ artifact }) => withPair(await capture(page, artifact), [null, 100]),
+  });
+  assert.equal(switched.status, 'insufficient-evidence');
+
+  function withFocus(evidence, outline) {
+    const copy = structuredClone(evidence);
+    const state = (focused, phase) => ({
+      focused, phase, position: [...copy.runs.desktop.viewport, 0, 0], paint: 'baseline',
+      styles: { outlineWidth: focused ? outline : '0px' },
+    });
+    copy.runs.desktop.interactions = { focus: {
+      status: 'sampled', method: 'locator-focus', role: 'button', trigger: 'programmatic-focus', release: 'blur',
+      box: { x: 50, y: 10, width: 80, height: 40 }, before: state(false), returned: state(false),
+      samples: [state(true, 'early'), state(true, 'held')],
+    } };
+    return copy;
+  }
+  const restored = await run('outline', 200, {
+    plan: visualPlan(reference, withFocus(reserved, '0px')),
+    anchors: [...anchors, { profile: 'desktop', phase: 'focus', role: 'button', property: 'focus.held.outlineWidth' }],
+    baseline: { ...baseline, evidence: withFocus(baseline.evidence, '3px') },
+    observe: async ({ artifact }) => withFocus(await capture(page, artifact), '0px'),
+  });
+  assert.equal(restored.status, 'needs-human-review');
   const unknown = await run('unknown', 200, {
     baseline: { ...baseline, trace: { ...trace, measurement: null } },
   });
