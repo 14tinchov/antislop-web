@@ -5,6 +5,7 @@ import pngjs from 'pngjs';
 import { runVisualAgent } from './agent-runner.mjs';
 import { specialistFacts } from './specialist-facts.mjs';
 import { specialistPlanner } from './specialist-plan.mjs';
+import { mediaTraits } from './portable-spec.mjs';
 import { portableTypography } from './typography.mjs';
 import { heroVisualFacts } from './hero-visual.mjs';
 import { openingInstructions, styleInstructions } from './style.mjs';
@@ -307,6 +308,11 @@ function roleInstructions(role, question, facts, ids, host = false) {
       'One profile per finding. Omit unsupported findings instead of using null. An empty array means abstention.',
       `Cite ${heroPhase ? `two to ${maxCitations} distinct ${heroPhase} frames` : `one to ${maxCitations} distinct ${sources}`} for that profile.`,
       `Use plain prose without numbers, commands or links, at most ${detailLimit} characters.`,
+      ...(role === 'art' ? [
+        'For the main painted subject, repeat the media field once per supported trait per profile. Cite the initial scene for that profile. A media box alone cannot establish painted scale or crop.',
+        'For media, use exactly one label below as detail. Compare the subject with its background for contrast. Text clearance is the space left for copy. Omit unclear traits and never name the subject.',
+        ...Object.entries(mediaTraits).map(([trait, labels]) => `${trait}: ${labels.join(', ')}`),
+      ] : []),
     ].join('\n') :
     `Return only a JSON object keyed by the listed fields. Use null for unsupported fields. Otherwise use {"confidence":"observed","detail":"One or two specific observations","evidence":["scene-id"]}. Replace example values with your findings. Limit detail to ${detailLimit} characters and aim for 450. Prioritize distinctive traits. Cite only ${sources} (at most ${maxCitations} distinct IDs).`,
     `Fields: ${fields.join(', ')}. Sheet order from left to right, ${layout}: ${ids.join(', ')}.`,

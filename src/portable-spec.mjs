@@ -58,15 +58,28 @@ for (const side of ['top', 'right', 'bottom', 'left']) {
   for (const unit of ['px', '%']) motion[`inset-${side}-${unit}`] = [unit, finite];
 }
 
+export const mediaTraits = {
+  framing: ['wide-shot', 'medium-shot', 'close-up', 'extreme-close-up'],
+  crop: ['contained', 'edge-bleed', 'masked', 'crop-left', 'crop-right', 'crop-both-sides', 'crop-top', 'crop-bottom'],
+  perspective: ['front-view', 'side-view', 'three-quarter-view', 'low-angle', 'high-angle', 'overhead'],
+  lighting: ['soft-light', 'hard-light', 'side-light', 'light-from-left', 'light-from-right', 'front-light', 'backlight', 'rim-light'],
+  'painted scale': ['small', 'partial', 'dominant'],
+  contrast: ['low-contrast', 'medium-contrast', 'high-contrast'],
+  'text clearance': ['clear-left', 'clear-right', 'clear-above', 'clear-below', 'clear-center', 'text-overlay'],
+};
+
 const observations = {
   structure: { opening: ['one-column', 'two-column', 'centered', 'asymmetric', 'centered-headline', 'aligned-groups'] },
-  art: { typography: ['serif', 'sans-serif', 'monospace'], media: ['small', 'partial', 'dominant'] },
+  art: { typography: ['serif', 'sans-serif', 'monospace'], media: Object.values(mediaTraits).flat() },
   typography: { classification: ['serif', 'sans-serif', 'monospace'] },
   details: { fineTypography: ['fine-strokes', 'thin-strokes'], rulesAndBorders: ['hairline', 'hairline-rule', 'rounded', 'square'] },
   openingReveal: { visualReveal: ['fade-in', 'scale-up', 'scale-down'] },
   openingScroll: { typographicExit: ['text-moves-left', 'text-moves-right', 'text-moves-up', 'text-moves-down'] },
 };
 const phaseFor = role => role === 'openingReveal' ? 'entry' : role === 'openingScroll' ? 'scroll' : undefined;
+
+const label = detail => detail.trim().toLowerCase().replace(/\.$/, '').replaceAll(' ', '-');
+export const isMediaDetail = detail => observations.art.media.includes(label(detail));
 
 function validObservation(item, measured) {
   if (!record(item)) return false;
@@ -144,7 +157,7 @@ export function buildSpec(brief, interpretations = []) {
     [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture?.scrollJourney)]));
   const readings = interpretations.flatMap(({ role, field, profile, phase, confidence, detail }) => {
     if (typeof detail !== 'string') return [];
-    const value = detail.trim().toLowerCase().replace(/\.$/, '').replaceAll(' ', '-');
+    const value = label(detail);
     const item = { role, field, profile, confidence, value, ...(phase !== undefined && { phase }) };
     return validObservation(item, measured) ? [item] : [];
   });
