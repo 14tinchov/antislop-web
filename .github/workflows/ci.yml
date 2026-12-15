@@ -40,7 +40,8 @@ jobs:
           package="$project/node_modules/antislop-web"
           node scripts/audit-controls.mjs "$package"
           node "$package/src/doctor.mjs"
-          mkdir -p "$package/test"
+          mkdir -p "$package/test" "$package/scripts"
+          cp scripts/audit-language.mjs "$package/scripts/"
           cp test/example.test.mjs "$package/test/"
           cd "$package"
           node --test test/example.test.mjs

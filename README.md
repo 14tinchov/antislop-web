@@ -424,6 +424,32 @@ controls on separate copies with synthetic defects before the example.
 and contents before updating its digest. The package is private. Passing the
 audit does not grant a license to redistribute it.
 
+### Review the language before release
+
+Run `git ls-files` and `npm pack --dry-run` to compare the checkout with the
+package. The controls above check tracked files and the installation for known
+legacy phrases. They also verify that a copy with an injected instruction fails.
+Run the installed example tests after the audit to check CLI messages and both
+standalone and specialist prompts:
+
+```sh
+node "$package/src/doctor.mjs"
+mkdir -p "$package/test" "$package/scripts"
+cp scripts/audit-language.mjs "$package/scripts/"
+cp test/example.test.mjs "$package/test/"
+(cd "$package" && node --test test/example.test.mjs)
+```
+
+Review new prose by hand. Check the PR title, description, comments, identifiers,
+tests, examples, docs, skills, workflow messages, and package metadata for English
+and obsolete product names. The phrase check cannot detect every language.
+
+Keep proper names, required legal text, and Unicode typography intact. Menu and
+consent matchers recognize other languages on input pages. Instruction filters
+also need multilingual patterns. Tests use foreign input and obsolete field names
+to check compatibility and rejection. Never translate user evidence. Record the
+purpose of new exceptions in the PR without quoting private input.
+
 ## Status
 
 The [v0.0.1 milestone](https://github.com/14tinchov/antislop-web/milestone/1)
