@@ -4,20 +4,28 @@ const progress = frame => Number((frame.y / frame.max).toFixed(5));
 const byNode = (a, b) => new Map(differentialPair(a, b).tracks.map(track => [track.node, track]));
 const reverses = (a, b, threshold) => Math.abs(a) > threshold && Math.abs(b) > threshold && a * b < 0;
 
-function interruption(trace, frames, viewportDrift) {
-  if (!frames.length) return 'missing';
+export function traversalGap(trace, frames = trace?.frames, viewportDrift = trace?.viewportDrift) {
+  if (!Array.isArray(frames) || !frames.length) return 'missing';
   if (viewportDrift) return 'viewport-drift';
   if (trace.termination !== 'bottom') {
     return ['limit', 'stalled', 'root-changed'].includes(trace.termination) ? trace.termination : 'error';
   }
   const first = frames[0], last = frames.at(-1);
   if (trace.frames.length !== frames.length || trace.truncated) return 'truncated';
-  if (trace.status !== 'captured' ||
-      first.phase !== 'opening' || last.phase !== 'end' || last.max <= 0 || Math.abs(last.y - last.max) > 4) return 'incomplete';
+  if (trace.status !== 'captured' || first?.phase !== 'opening' || Math.abs(first.y) > 4 ||
+      last?.phase !== 'end' || !(last.max > 0) || Math.abs(last.y - last.max) > 4) return 'incomplete';
   for (const [i, frame] of frames.entries()) {
+    if (!Number.isFinite(frame?.y) || !Array.isArray(frame.viewport)) return 'incomplete';
     if (frame.root !== first.root) return 'root-changed';
     if (frame.horizontalOverflow > 1 || frame.viewport.some((v, axis) => Math.abs(v - first.viewport[axis]) > 1)) return 'viewport-drift';
     if (frame.id !== i || (i && Math.abs(frame.y - frames[i - 1].y) > first.viewport[1])) return 'discontinuity';
+  }
+}
+
+function interruption(trace, frames, viewportDrift) {
+  const gap = traversalGap(trace, frames, viewportDrift);
+  if (gap) return gap;
+  for (const frame of frames) {
     if (frame.supplementalMotion?.capped || frame.truncated) return 'truncated';
     if (Math.abs(frame.afterY - frame.y) > 2 || frame.stability === false) return 'unstable';
   }

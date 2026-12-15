@@ -5,6 +5,8 @@ import { sampleChoreography } from '../src/ordered-scroll.mjs';
 import { appendOrderedScroll, summarizeOrderedScroll } from '../src/ordered-scroll-analysis.mjs';
 import { promptFor } from '../src/style.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
+import { captureGaps } from '../src/attempt.mjs';
+import { assessCoverage } from '../src/coverage.mjs';
 
 function capture(rate = 1) {
   const samples = [['opening',0], ['forward',200], ['settled',200], ['hold',200], ['reverse',0], ['return',200], ['forward',400], ['end',400]];
@@ -122,10 +124,17 @@ test('missing, interrupted or unproven cycles do not earn scroll guidance', () =
   const interrupted = summarizeOrderedScroll({...capture(.75), termination:'limit'}).architecture.scrollJourney;
   assert.equal(interrupted.interruption, 'limit');
   assert.equal(interrupted.inputMethod, 'wheel');
-  for (const change of [{ id: 9 }, { root: 'nested' }, { y: 900 }]) {
+  for (const change of [null, { id: 9 }, { root: 'nested' }, { y: 900 }]) {
     const trace = capture();
     Object.assign(trace.frames[4], change);
-    assert.equal(summarizeOrderedScroll(trace).coverage, 'partial');
+    const viewport = trace.frames[0].viewport;
+    trace.expectedViewport = viewport;
+    const desktop = { status: 'captured', viewport, orderedScroll: trace, samples: [{ inViewport: true }] };
+    const settings = { fullScroll: true, profiles: { desktop: viewport } };
+    const coverage = assessCoverage({ runs: { desktop }, settings });
+    assert.equal(summarizeOrderedScroll(trace).coverage, change ? 'partial' : 'complete-sampled');
+    assert.equal(coverage.profiles.desktop.orderedScroll.status, change ? 'unverified' : 'measured');
+    assert.equal(captureGaps('desktop', desktop, settings, { checkOpening: false }).length, change ? 1 : 0);
   }
   for (const mutate of [
     t => t.truncated = true,

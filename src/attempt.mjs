@@ -5,6 +5,7 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
 import { openingGap } from './coverage.mjs';
+import { traversalGap } from './scroll-journey.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
@@ -95,6 +96,10 @@ function profileSettings(name, options) {
   return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
 }
 
+function scrollGap(label, reason = 'unavailable') {
+  return `${label} ${reason}${reason === 'stalled' ? '. Check for an overlay blocking native scroll input.' : ''}`;
+}
+
 export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   if (run.status !== 'captured') {
     const recovery = run.entryAvailability?.recovery;
@@ -107,14 +112,15 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   if (name === 'tablet') return gaps;
   const gesture = name === 'mobile' ? run.touch : run.wheel;
   if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) gaps.push('Missing gesture frames');
-  if (options.fullScroll && run.orderedScroll?.status !== 'captured') {
-    gaps.push(`full scroll ${run.orderedScroll?.termination ?? 'unavailable'}`);
+  if (options.fullScroll) {
+    const gap = traversalGap(run.orderedScroll);
+    if (gap) gaps.push(scrollGap('full scroll', gap));
   }
   if (options.motionVideo && run.orderedScroll?.motionVideo?.status !== 'captured') {
     gaps.push(`motion video ${run.orderedScroll?.motionVideo?.status ?? 'unavailable'}`);
   }
   if (options.motionVideo && name === 'desktop' && run.narrativeVideo?.status !== 'captured') {
-    gaps.push(`narrative video ${run.narrativeVideo?.termination ?? 'unavailable'}`);
+    gaps.push(scrollGap('narrative video', run.narrativeVideo?.termination));
   }
   return gaps;
 }
