@@ -344,8 +344,8 @@ test('pointer entry and exit do not prove click opening or closure', async t => 
   await page.mouse.move(0, 0);
   assert.equal(await page.locator('nav').isVisible(), false);
   await page.goto('about:blank');
-  await page.setContent(`<header style="padding:40px" onmouseenter="panel.hidden=false" onmouseleave="panel.hidden=true">
-    <button tabindex="-1" onclick="window.clicked=true">Menu</button>
+  await page.setContent(`<header style="padding:40px" onmouseenter="window.timer=setTimeout(()=>panel.hidden=false,500)" onmouseleave="clearTimeout(window.timer);panel.hidden=true">
+    <button aria-controls="panel" aria-expanded="false" tabindex="-1" onclick="window.clicked=true">Menu</button>
     <nav id="panel" hidden><a href="#item">Item</a>
       <button onclick="panel.hidden=true">Close menu</button>
     </nav></header>`);
@@ -353,6 +353,21 @@ test('pointer entry and exit do not prove click opening or closure', async t => 
   for (const prompt of prompts('desktop', [1280, 720], { navigation: hoverMenu })) assert.ok(!prompt.includes(navigationClaim));
   assert.equal(await page.evaluate(() => !!window.clicked), false);
   assert.equal(await page.locator('nav').isVisible(), true);
+  await page.mouse.move(0, 0);
+  const { interactions } = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
+  for (const { instructions, state } of promptStates('desktop', [1280, 720], { interactions })) {
+    assert.match(instructions, /reveal the menu on pointer entry/i);
+    assert.deepEqual(state.controlResponses.disclosure, {
+      role: 'button', trigger: 'pointer-enter', release: 'pointer-leave',
+      before: 'closed', held: 'open', returned: 'closed',
+    });
+  }
+  await page.addStyleTag({content:'body::after { content:""; position:fixed; inset:0; background:white; pointer-events:none }'});
+  const invisible = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
+  assert.equal(invisible.interactions.hover.after.controlledVisible, true);
+  for (const { state } of promptStates('desktop', [1280, 720], invisible)) {
+    assert.equal(state.controlResponses?.disclosure, undefined);
+  }
 });
 
 test('first-view control feedback uses painted changes and separate cursor evidence in both prompts', async t => {

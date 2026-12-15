@@ -1,5 +1,5 @@
 import { PNG } from 'pngjs';
-import { cursorKeywords } from './editorial-state.mjs';
+import { cursorKeywords, menuObservationMs, paintedDisclosure } from './editorial-state.mjs';
 
 export function sceneGeometry() {
   const viewport = [innerWidth, innerHeight];
@@ -306,16 +306,19 @@ async function controlTrace(page, el, box, viewport, kind, screenshot, frame) {
     const pixels = await paint();
     return { phase, ...state, paint: baseline.equals(pixels) ? 'baseline' : 'changed' };
   };
-  let early, shot;
+  const panelBaseline = hover && !before.controlledVisible && await el.getAttribute('aria-controls')
+    ? await page.screenshot({ scale: 'css', timeout: 1000 }) : null;
+  let early, shot, checkReturn;
   const samples = [];
   try {
     if (hover) await el.hover({ timeout: 650 });
     else await el.focus({ timeout: 500 });
     if (hover && frame) early = await frame();
     samples.push(await sample('early', center));
-    await page.waitForTimeout(280);
+    await page.waitForTimeout(panelBaseline ? menuObservationMs : 280);
     samples.push(await sample('held', center));
     if (!samples.every(s => hover ? s.hovered : s.focused)) return;
+    if (panelBaseline && samples.at(-1).controlledVisible) checkReturn = await paintedDisclosure(page, el, panelBaseline);
     shot = await screenshot(kind);
   } finally {
     if (hover) await page.mouse.move(...outside);
@@ -327,6 +330,7 @@ async function controlTrace(page, el, box, viewport, kind, screenshot, frame) {
   return { status: 'sampled', method: hover ? 'hover' : 'locator-focus',
     trigger: hover ? 'pointer-enter' : 'programmatic-focus', release: hover ? 'pointer-leave' : 'blur',
     box, before, samples, after, returned, early, screenshot: shot,
+    ...(checkReturn && { disclosureRestored: await checkReturn() }),
     reversible: before.paint === 'baseline' && returned.paint === 'baseline' && samples.some(s => s.paint === 'changed')
       && !returned.focused && !returned.hovered,
     changedStyles: styleKeys.filter(key => before.styles[key] !== after.styles[key]) };

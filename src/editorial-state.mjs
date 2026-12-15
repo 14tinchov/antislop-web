@@ -4,6 +4,8 @@ const rejection = /^(decline|reject all|reject optional|reject non-essential|onl
 const consentText = /cookies?|consentimiento|cookie consent/i;
 const openMenu = /^(open menu|menu|open navigation|menú|abrir menú|打开目录)$/i;
 const closeMenu = /^(close menu|close navigation|cerrar menú|关闭目录)$/i;
+const menuPhases = [['early',80],['intermediate',250],['settled',1550]];
+export const menuObservationMs = menuPhases.reduce((total, [, delay]) => total + delay, 0);
 const safeMenuButton = el => !el.closest('form, [form], [formaction], [href], a, input, select, textarea, [contenteditable], [inert], [aria-disabled="true"], :disabled, [type="submit"], [type="reset"]');
 
 async function state(page) {
@@ -227,19 +229,21 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
         opened = 'keyboard';
       } else {
         await open.hover({timeout:650});
-        await page.waitForTimeout(280);
-        const hovered = await navigationState(page, {controlled});
-        if (!comparable(before, hovered) || hovered.controls !== before.controls ||
-            hovered.navigationChoices !== before.navigationChoices || hovered.fullViewportPanel !== before.fullViewportPanel ||
-            await close.count() || await open.count() !== 1 || !await open.evaluate(safeMenuButton) ||
-            await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
+        for (const [, delay] of menuPhases) {
+          await page.waitForTimeout(delay);
+          const hovered = await navigationState(page, {controlled});
+          if (!comparable(before, hovered) || hovered.controls !== before.controls ||
+              hovered.navigationChoices !== before.navigationChoices || hovered.fullViewportPanel !== before.fullViewportPanel ||
+              await close.count() || await open.count() !== 1 || !await open.evaluate(safeMenuButton) ||
+              await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
+        }
         await open.click({timeout:650});
       }
     }
     const samples = [];
     const frames = [];
     let probes;
-    for (const [phase, delay] of [['early',80],['intermediate',250],['settled',1550]]) {
+    for (const [phase, delay] of menuPhases) {
       await page.waitForTimeout(delay);
       const {probes:choices,...sample} = await navigationState(page, {controlled, parents, collect:phase === 'settled' && phase});
       if (choices) probes = choices.filter(({keys}) => !keys.some(key => priorPaint.has(key))).slice(0,3);
@@ -317,6 +321,26 @@ async function returnedToBaseline(page, clip, baseline) {
   return false;
 }
 
+export async function paintedDisclosure(page, trigger, baseline) {
+  const probe = await trigger.evaluate(el => {
+    const id = el.getAttribute('aria-controls')?.trim();
+    if (!id || /\s/.test(id)) return;
+    const selector = `#${CSS.escape(id)}`;
+    const panel = document.getElementById(id);
+    if (!panel || panel.contains(el) || document.querySelectorAll(selector).length !== 1) return;
+    if (!panel.matches('nav,[role="menu"],[role="navigation"],[role="menubar"]') &&
+        !el.matches('[aria-haspopup="menu"],[aria-haspopup="true"]')) return;
+    const rect = panel.getBoundingClientRect();
+    const x = Math.max(0, Math.floor(rect.left)), y = Math.max(0, Math.floor(rect.top));
+    const width = Math.min(innerWidth, Math.ceil(rect.right)) - x;
+    const height = Math.min(innerHeight, Math.ceil(rect.bottom)) - y;
+    if (width > 0 && height > 0) return { selector, clip: { x, y, width, height } };
+  });
+  if (!probe) return;
+  const original = PNG.sync.read(baseline);
+  if (await hasPaint(page, [probe], original)) return () => returnedToBaseline(page, probe.clip, original);
+}
+
 export function navigationFact(value) {
   if (value?.status !== 'observed-reversible' || !Array.isArray(value.samples) || value.paintRestored === false) return undefined;
   const validCount = n => Number.isSafeInteger(n) && n >= 0 && n <= 10000;
@@ -361,6 +385,10 @@ export function controlResponses(interactions, profile) {
           sample?.phase === ['early', 'held'][i] && sample[flag] === true)) continue;
     const states = [row.before, ...row.samples, row.returned];
     const action = { role: row.role, trigger, release };
+    if (kind === 'hover' && row.disclosureRestored === true && row.before.controlledVisible === false &&
+        row.samples[1].controlledVisible === true && row.returned.controlledVisible === false) {
+      responses.disclosure = { ...action, before: 'closed', held: 'open', returned: 'closed' };
+    }
     if (kind === 'hover' && states.every(s => cursorKeywords.includes(s.cursor)) &&
         row.samples.some(s => !['auto', 'default', row.before.cursor].includes(s.cursor))) {
       responses.cursor = { ...action, before: row.before.cursor,
@@ -419,6 +447,9 @@ export function navigationInstructions(profiles) {
     ] : []),
     ...(rows.some(row => row?.controlResponses) ? [
       'Apply controlResponses only to the sampled role and profile. Follow the trigger, early and held samples, then release. These observations do not establish exact timing or easing.',
+    ] : []),
+    ...(rows.some(row => row?.controlResponses?.disclosure) ? [
+      'For profiles with a disclosure, reveal the menu on pointer entry and hide it on pointer leave. Do not require a click.',
     ] : []),
     ...(rows.some(row => row?.controlResponses?.hover) ? [
       'On pointer entry reproduce the measured hover feedback. Restore the initial appearance on pointer leave only where returned.paint is baseline. Do not infer a click or tap.',
