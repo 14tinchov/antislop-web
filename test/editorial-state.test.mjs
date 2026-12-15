@@ -526,17 +526,22 @@ test('control replay never activates unsafe disclosures or form-associated contr
   for (const markup of [
     '<form><button>Menu</button></form>',
     '<div role="button" aria-label="Menu"><form><button>Submit</button></form></div>',
-    '<label role="button" for="send">Menu</label><form><button id="send">Submit</button></form>',
+    '<label role="button" for="send">Menu</label><form><button id="send" aria-label="Submit">Submit</button></form>',
+    `<button type="button" aria-expanded="false" aria-controls="panel" style="height:19px">
+       <label for="send">Menu</label></button><nav id="panel" hidden></nav>
+       <form><button id="send" aria-label="Submit">Submit</button></form>`,
     '<form id="form"></form><button form="form">Menu</button>',
     '<a role="button" href="#delete">Menu</a>',
     '<button type="button" aria-controls="links" aria-expanded="false">Delete account</button><nav id="links" hidden></nav>',
   ]) {
-    await page.setContent(`<!doctype html>${markup}<script>window.actions = 0;
-      document.addEventListener('click', event => { event.preventDefault(); window.actions++; });
+    await page.setContent(`<!doctype html>${markup}<script>window.actions = 0; window.submissions = 0;
+      document.addEventListener('click', () => window.actions++);
+      document.addEventListener('submit', event => { event.preventDefault(); window.submissions++; });
     </script>`);
+    if (markup.includes('for="send"')) assert.equal(await page.getByRole('button', {name:'Menu', exact:true}).count(), 1);
     const { interactions } = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
     const navigation = await observeNamedNavigation(page, async () => null);
-    assert.equal(await page.evaluate(() => window.actions), 0);
+    assert.deepEqual(await page.evaluate(() => [window.actions, window.submissions]), [0, 0]);
     assert.equal(navigation.status, 'unavailable');
     if (markup.includes('<form')) assert.equal(interactions.focus.status, 'unavailable');
     for (const prompt of prompts('desktop', [1280, 720], { interactions, navigation })) {

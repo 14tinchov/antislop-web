@@ -7,7 +7,7 @@ const closeMenu = /^(close menu|close navigation|cerrar menú|关闭目录)$/i;
 const menuPhases = [['early',80],['intermediate',250],['settled',1550]];
 export const menuObservationMs = menuPhases.reduce((total, [, delay]) => total + delay, 0);
 const safeMenuButton = el => !el.closest('form, label, [form], [formaction], [href], a, input, select, textarea, [contenteditable], [inert], [aria-disabled="true"], :disabled, [type="submit"], [type="reset"]')
-  && !el.querySelector('form, button, a, input, select, textarea, [contenteditable], [role="button"], [role="link"]');
+  && !el.querySelector('form, label, button, a, input, select, textarea, [contenteditable], [role="button"], [role="link"]');
 
 async function state(page) {
   return page.evaluate(() => ({
