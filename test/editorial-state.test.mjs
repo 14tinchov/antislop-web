@@ -404,6 +404,15 @@ test('a panel can open on focus or replace another choice on hover before activa
   assert.equal(await page.evaluate(() => !panel.hidden && !window.pinned), true);
   assert.equal(navigationFact(navigation), undefined);
   assert.ok(!JSON.stringify(navigation).includes('#old'));
+  await page.goto('about:blank');
+  await page.mouse.move(0, 0);
+  await page.setContent(`<button tabindex="-1" aria-controls="panel" aria-expanded="false"
+    onmouseenter="item.style.color='blue'" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true');
+      item.style.color=this.ariaExpanded==='true'?'blue':'transparent';window.clicked=true">Menu</button>
+    <nav id="panel"><a id="item" href="#item" style="color:transparent">Item</a></nav>`);
+  const preview = await observeNamedNavigation(page, async () => null);
+  assert.equal(await page.evaluate(() => item.style.color === 'blue' && !window.clicked), true);
+  for (const prompt of prompts('desktop', [1280, 720], { navigation: preview })) assert.ok(!prompt.includes(navigationClaim));
 });
 
 test('first-view control feedback uses painted changes and separate cursor evidence in both prompts', async t => {

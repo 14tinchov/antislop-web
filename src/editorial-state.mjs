@@ -167,7 +167,7 @@ function changedInk(normal, hidden, clip, baseline) {
   return false;
 }
 
-async function hasPaint(page, probes, baseline) {
+async function hasPaint(page, probes, baseline, activationBaseline = baseline) {
   for (const {selector,clip} of probes) {
     const shot = async (hide = false) => PNG.sync.read(await page.screenshot({
       clip,scale:'css',timeout:800,
@@ -176,6 +176,7 @@ async function hasPaint(page, probes, baseline) {
     const normal = await shot();
     const hidden = await shot(true);
     if (!changedInk(normal, hidden, clip, baseline)) continue;
+    if (activationBaseline !== baseline && !changedInk(normal, hidden, clip, activationBaseline)) continue;
     if (normal.data.equals((await shot()).data)) return { clip, pixels: normal.data };
   }
   return false;
@@ -223,7 +224,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
     const priorPaint = await paintedBefore(page, priorChoices, baseline);
     if (!await open.evaluate(safeMenuButton)) return {status:'inconclusive'};
-    let opened = 'click', focusedBaseline;
+    let opened = 'click', activationBaseline = baseline;
     if (touch) {
       await open.tap({timeout:650});
       opened = 'tap';
@@ -235,8 +236,11 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       if (!keyboard) await open.hover({timeout:650});
       if (!await unchangedBeforeActivation(page, open, controlled, before, identity) ||
           await close.count() || await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
+      activationBaseline = PNG.sync.read(await page.screenshot({ scale: 'css', timeout: 1000 }));
+      const preview = await paintedBefore(page, priorChoices, activationBaseline);
+      if ([...preview].some(key => !priorPaint.has(key))) return {status:'inconclusive', before};
+      if (!await open.evaluate(safeMenuButton)) return {status:'inconclusive', before};
       if (keyboard) {
-        focusedBaseline = PNG.sync.read(await page.screenshot({ scale: 'css', timeout: 1000 }));
         if (!await open.evaluate(e => e === document.activeElement)) return {status:'inconclusive'};
         await page.keyboard.press('Enter');
         opened = 'keyboard';
@@ -260,9 +264,9 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
         await closing.count() !== 1 || !await closing.evaluate(safeMenuButton)) {
       return {status:'inconclusive',before,samples};
     }
-    const revealed = await hasPaint(page, probes, baseline).catch(() => false);
+    const revealed = await hasPaint(page, probes, baseline, activationBaseline).catch(() => false);
     if (revealed) {
-      const closedPixels = regionPixels(focusedBaseline ?? baseline, revealed.clip);
+      const closedPixels = regionPixels(activationBaseline, revealed.clip);
       for (const [i, frame] of frames.entries()) {
         const pixels = regionPixels(PNG.sync.read(frame), revealed.clip);
         samples[i].choiceRegion = pixels.equals(revealed.pixels) ? 'open' : pixels.equals(closedPixels) ? 'closed' : 'distinct';
@@ -295,7 +299,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       returned = await navigationState(page, {controlled});
     }
     const focusReturned = await open.count() === 1 && await open.evaluate(e => e === document.activeElement && e.matches(':focus-visible'));
-    const returnBaseline = focusReturned && focusedBaseline ? focusedBaseline : baseline;
+    const returnBaseline = focusReturned && opened === 'keyboard' ? activationBaseline : baseline;
     const paintRestored = revealed && await returnedToBaseline(page, revealed.clip, returnBaseline);
     return {status:paintRestored&&url===page.url()&&restored()&&
         !await closing.isVisible()?'observed-reversible':'inconclusive',
