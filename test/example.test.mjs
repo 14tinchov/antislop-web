@@ -7,6 +7,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { specialistFacts } from '../src/specialist-facts.mjs';
+import { specialistPrompt } from '../src/specialists.mjs';
+import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
@@ -48,6 +51,13 @@ test('the local example preserves responsive heading sizes without exporting sou
   assert.match(evidence.target, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   assert.doesNotMatch(prompt, /SentinelFND01|127\.0\.0\.1/);
   assert.deepEqual(JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]), brief);
+  const facts = specialistFacts(evidence, fingerprint(evidence));
+  const specialist = specialistPrompt(brief, { facts, roles: {} });
+  assert.doesNotMatch(specialist, /SentinelFND01|127\.0\.0\.1/);
+  for (const text of [prompt, specialist]) {
+    assert.doesNotMatch(text, /valores propios cercanos|no copies colores exactos/i);
+  }
+  const { measurements } = JSON.parse(specialist.match(/```json([\s\S]*?)```/)[1]);
 
   for (const [profile, viewport, size] of [
     ['desktop', [1440, 900], '72px'],
@@ -60,8 +70,64 @@ test('the local example preserves responsive heading sizes without exporting sou
     const heading = run.samples.find(sample => sample.tag === 'h1');
     assert.equal(heading.text, 'SentinelFND01', profile);
     assert.equal(heading.type.fontSize, size, profile);
-    assert.equal(brief.profiles[profile].typography.heading[0].size, size, profile);
+    const { colors, typography, openingTypography } = brief.profiles[profile];
+    assert.deepEqual(colors.page, ['rgb(242, 239, 232)']);
+    const title = typography.heading[0];
+    assert.equal(title.size, size);
+    assert.equal(title.lineHeight, profile === 'mobile' ? '40px' : '90px');
+    assert.equal(title.weight, '700');
+    assert.equal(title.tracking, '-1px');
+    assert.equal(title.color, 'rgb(24, 48, 80)');
+    assert.equal(title.family, 'Missing VIS01');
+    assert.deepEqual(typography.body.map(({ color, backgroundColor }) => [color, backgroundColor]), [
+      ['rgb(36, 48, 64)', undefined], ['rgb(96, 64, 48)', undefined], ['rgb(96, 64, 48)', 'rgb(255, 255, 255)'],
+    ]);
+    assert.equal(typography.control[0].color, 'rgb(255, 255, 255)');
+    assert.equal(typography.control[0].backgroundColor, 'rgb(32, 64, 128)');
+    const opening = openingTypography.roles.headline.samples[0];
+    assert.deepEqual(opening.stack, ['Missing VIS01', 'Georgia', 'serif']);
+    const observed = run.typography.roles.headline.samples[0].rendered;
+    assert.equal(observed.status, 'sampled');
+    assert.equal(opening.rendered.primaryNameSeen, false);
+    assert.deepEqual(opening.rendered.faces.map(face => face.family), observed.faces.map(face => face.familyName));
+    for (const key of ['viewport', 'colors', 'typography', 'openingTypography']) {
+      assert.deepEqual(measurements[profile][key], brief.profiles[profile][key], `${profile} ${key}`);
+    }
   }
+
+  await t.test('frequent body paints do not crowd out a rarer size in either prompt', () => {
+    const desktop = structuredClone(evidence.runs.desktop);
+    const body = desktop.samples.find(sample => sample.kind === 'body' && sample.text);
+    const colors = [10, 20, 30, 40, 50].map(red => `rgb(${red}, 0, 0)`);
+    const common = colors.map(color => ({ ...body, type: { ...body.type, fontSize: '16px', color } }));
+    desktop.samples = [...common, ...common, { ...body, type: { ...body.type, fontSize: '24px' } }];
+    const measured = fingerprint({ runs: { desktop } });
+    const variants = portableBrief(measured);
+    for (const text of [promptFor(variants), specialistPrompt(variants, { facts, roles: {} })]) {
+      const data = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
+      const rows = (data.profiles ?? data.measurements).desktop.typography.body;
+      assert.deepEqual(rows.map(({ size, color }) => [size, color]), [
+        ...colors.map(color => ['16px', color]), ['24px', body.type.color],
+      ]);
+    }
+    const { styles } = measured.profiles.desktop.typography.body;
+    assert.deepEqual(styles.map(({ size, count }) => [size, count]), [['16px', 10], ['24px', 1]]);
+  });
+
+  await t.test('missing opening evidence does not imply a rendered family', () => {
+    const desktop = structuredClone(evidence.runs.desktop);
+    delete desktop.typography;
+    desktop.samples.find(sample => sample.tag === 'h1').type.fontFamily = '"file:///private/font.woff2"';
+    const sparse = portableBrief(fingerprint({ runs: { desktop } }));
+    for (const text of [promptFor(sparse), specialistPrompt(sparse, { facts, roles: {} })]) {
+      assert.doesNotMatch(text, /font\.woff2|Missing VIS01/);
+      const data = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
+      const profiles = data.profiles ?? data.measurements;
+      assert.deepEqual(profiles.desktop.openingTypography, { status: 'unavailable' });
+      assert.equal(profiles.desktop.typography.heading[0].family, 'unspecified');
+      assert.equal(profiles.mobile?.typography, undefined);
+    }
+  });
 
   await t.test('visual checks locate mobile defects without access to a prompt', async () => {
     const directory = join(root, 'visual');
@@ -196,7 +262,7 @@ test('the local example preserves responsive heading sizes without exporting sou
       checkpoints: evidence.runs.mobile.checkpoints.map(({ early, late }) => ({
         early: { time: early.time, scrollY: 0 }, late: { time: late.time, scrollY: 0 },
       })),
-      wheel: { status: 'sampled' }, touch: { status: 'sampled' },
+      wheel: { status: 'sampled' }, touch: { status: 'sampled' }, interactions: {},
     };
     const { profiles, next } = await inspect(mobile, {
       ...evidence.settings, fullScroll: true, motionVideo: true, narrativeVideo: true, gestureFrames: true,
