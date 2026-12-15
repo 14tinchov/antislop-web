@@ -328,7 +328,8 @@ function roleFacts(role, facts, measured, attached) {
       compositing: profile.compositing, paintedContrast: profile.paintedContrast }];
     const base = { viewport: profile.viewport, coverage: profile.coverage, consent: profile.consent, compositing: profile.compositing, paintedContrast: profile.paintedContrast, navigation: profile.navigation };
     const { wheel, touch, interactions, hover, reducedMotion, opening, videos, videoScenes, openingAnimation } = profile;
-    if (role === 'behavior') return [name, { ...base, wheel, touch, interactions, scrollY: profile.scenes.map(scene => scene.y) }];
+    if (role === 'behavior') return [name, { ...base, wheel, touch, interactions, controlResponses: profile.controlResponses,
+      scrollY: profile.scenes.map(scene => scene.y) }];
     const scenes = profile.scenes.filter(scene => attached.some(item => item.id === scene.id));
     if (role === 'motion') return [name, { ...base, wheel, touch, hover, reducedMotion, videos, videoScenes, openingAnimation, scenes: scenes.map(
       ({ id, y, tMs, changes, earlyAnimation, lateAnimation }) => ({ id, y, tMs, changes, earlyAnimation, lateAnimation })) }];
@@ -366,6 +367,7 @@ export function specialistPrompt(brief, report) {
       ...(style.layout && { layout: style.layout }),
       ...(profile.singleScreen && {singleScreen:true}),
       consent: profile.consent, compositing: profile.compositing, paintedContrast: profile.paintedContrast, navigation: profile.navigation,
+      controlResponses: profile.controlResponses,
       wheel: input(profile.wheel), touch: input(profile.touch),
       ...(profile.videos?.length && { videos: profile.videos }),
       ...(profile.videoScenes?.length && { videoScenes: profile.videoScenes }),

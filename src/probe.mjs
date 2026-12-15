@@ -1,3 +1,6 @@
+import { PNG } from 'pngjs';
+import { cursorKeywords } from './editorial-state.mjs';
+
 export function sceneGeometry() {
   const viewport = [innerWidth, innerHeight];
   const visual = visualViewport;
@@ -259,21 +262,75 @@ export function touchProbe(page, viewport, screenshot, options) {
   }, options);
 }
 
-const styleKeys = ['color', 'backgroundColor', 'transform', 'opacity', 'textDecorationLine', 'cursor'];
-const styleValues = el => {
-  const s = getComputedStyle(el);
-  return [s.color, s.backgroundColor, s.transform, s.opacity, s.textDecorationLine, s.cursor];
-};
-const changedStyles = (before, after) => styleKeys.filter((_, i) => before[i] !== after[i]);
-const controlState = el => ({
-  focused: el.matches(':focus'), focusVisible: el.matches(':focus-visible'), hovered: el.matches(':hover'),
-  expanded: el.getAttribute('aria-expanded') === 'true', popup: el.getAttribute('aria-haspopup') === 'menu' || el.getAttribute('aria-haspopup') === 'true',
-  controlledVisible: (el.getAttribute('aria-controls') ?? '').trim().split(/\s+/, 8).some(id => {
-    const target = document.getElementById(id);
-    return target && target.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-      && target.getBoundingClientRect().width > 0 && target.getBoundingClientRect().height > 0;
-  }),
-});
+const styleKeys = ['color', 'backgroundColor', 'transform', 'opacity', 'textDecorationLine', 'cursor',
+  'outlineWidth', 'outlineColor', 'outlineStyle', 'borderTopColor'];
+
+function controlState(el, { keys, point, cursors }) {
+  if (!el.isConnected) throw Error('Detached control');
+  const css = getComputedStyle(el);
+  const hit = point && document.elementFromPoint(...point);
+  const styles = Object.fromEntries(keys.map(key => [key, css[key]]));
+  if (!cursors.includes(styles.cursor)) delete styles.cursor;
+  const cursor = hit && getComputedStyle(hit).cursor;
+  return {
+    styles, ...(cursors.includes(cursor) && { cursor }),
+    position: [innerWidth, innerHeight, scrollX, scrollY],
+    focused: el.matches(':focus'), focusVisible: el.matches(':focus-visible'), hovered: el.matches(':scope:hover'),
+    expanded: el.getAttribute('aria-expanded') === 'true', popup: el.getAttribute('aria-haspopup') === 'menu' || el.getAttribute('aria-haspopup') === 'true',
+    controlledVisible: (el.getAttribute('aria-controls') ?? '').trim().split(/\s+/, 8).some(id => {
+      const target = document.getElementById(id);
+      return target && target.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+        && target.getBoundingClientRect().width > 0 && target.getBoundingClientRect().height > 0;
+    }),
+  };
+}
+
+async function controlTrace(page, el, box, viewport, kind, screenshot, frame) {
+  const hover = kind === 'hover';
+  const outside = [box.x > 0 ? 0 : viewport[0] - 1, box.y > 0 ? 0 : viewport[1] - 1];
+  const center = [box.x + box.width / 2, box.y + box.height / 2];
+  const x = Math.max(0, Math.floor(box.x) - 8), y = Math.max(0, Math.floor(box.y) - 8);
+  const clip = { x, y, width: Math.min(viewport[0], Math.ceil(box.x + box.width) + 8) - x,
+    height: Math.min(viewport[1], Math.ceil(box.y + box.height) + 8) - y };
+  const paint = async () => PNG.sync.read(await page.screenshot({ clip, scale: 'css', timeout: 800 })).data;
+  const read = point => el.evaluate(controlState, { keys: styleKeys, cursors: cursorKeywords, point: hover ? point : null });
+  const url = page.url();
+  if (hover || await el.evaluate(node => node.matches(':scope:hover'))) await page.mouse.move(...outside);
+  const before = await read(outside);
+  if (before.focused || before.hovered) return;
+  const baseline = await paint();
+  before.paint = baseline.equals(await paint()) ? 'baseline' : 'unstable';
+  const sample = async (phase, point) => {
+    const state = await read(point);
+    if (url !== page.url() || state.position.some((n, i) => n !== before.position[i])) throw Error('Control view changed');
+    const pixels = await paint();
+    return { phase, ...state, paint: baseline.equals(pixels) ? 'baseline' : 'changed' };
+  };
+  let early, shot;
+  const samples = [];
+  try {
+    if (hover) await el.hover({ timeout: 650 });
+    else await el.focus({ timeout: 500 });
+    if (hover && frame) early = await frame();
+    samples.push(await sample('early', center));
+    await page.waitForTimeout(280);
+    samples.push(await sample('held', center));
+    if (!samples.every(s => hover ? s.hovered : s.focused)) return;
+    shot = await screenshot(kind);
+  } finally {
+    if (hover) await page.mouse.move(...outside);
+    else await el.evaluate(node => node.blur());
+  }
+  await page.waitForTimeout(280);
+  const returned = await sample('returned', outside);
+  const after = samples.at(-1);
+  return { status: 'sampled', method: hover ? 'hover' : 'locator-focus',
+    trigger: hover ? 'pointer-enter' : 'programmatic-focus', release: hover ? 'pointer-leave' : 'blur',
+    box, before, samples, after, returned, early, screenshot: shot,
+    reversible: before.paint === 'baseline' && returned.paint === 'baseline' && samples.some(s => s.paint === 'changed')
+      && !returned.focused && !returned.hovered,
+    changedStyles: styleKeys.filter(key => before.styles[key] !== after.styles[key]) };
+}
 
 export async function interactionProbes(page, profile, viewport, screenshot, frame) {
   const unavailable = reason => ({ status: 'unavailable', reason });
@@ -288,123 +345,39 @@ export async function interactionProbes(page, profile, viewport, screenshot, fra
   const buttons = page.getByRole('button');
   const links = page.getByRole('link');
   const popup = page.locator('[aria-haspopup="true"], [aria-haspopup="menu"], [aria-controls][aria-expanded]');
-  const forms = page.locator('form *, input, textarea, select, [contenteditable], [inert] *, [aria-disabled="true"], :disabled');
+  const forms = page.locator('form *, [form], input, textarea, select, [contenteditable], [contenteditable] *, [inert], [inert] *, [aria-disabled="true"], [aria-disabled="true"] *, :disabled');
   const popupButtons = buttons.or(page.locator('button')).and(popup).and(page.locator(':not(a):not([href])')).filter({ visible: true });
   const safeControls = buttons.or(links).filter({ visible: true });
-  let focusAttempts = 0;
-  for (const controls of [popupButtons, safeControls]) {
-    for (let i = 0, count = Math.min(18, await controls.count()); i < count; i++) {
-      const el = controls.nth(i);
-      try {
-        if (!(await forms.and(el).count()) && inView(await el.boundingBox({ timeout: 500 }))) {
-          if (++focusAttempts > 4) break;
-          const before = await el.evaluate(controlState, null, { timeout: 500 });
-          const styleBefore = await el.evaluate(styleValues, null, { timeout: 500 });
-          try {
-            await el.focus({ timeout: 500 });
-            const after = await el.evaluate(controlState, null, { timeout: 500 });
-            if (!after.focused) continue;
-            const styleAfter = await el.evaluate(styleValues, null, { timeout: 500 });
-            const role = await buttons.or(page.locator('button')).and(el).count() ? 'button' : 'link';
-            const shot = await screenshot('focus');
-            interactions.focus = { status: 'sampled', role, method: 'locator-focus', before, after,
-              changedStyles: changedStyles(styleBefore, styleAfter), screenshot: shot };
-            if ((before.expanded !== after.expanded || before.controlledVisible !== after.controlledVisible) && await popupButtons.and(el).count()) {
-              interactions.menu = { status: 'sampled', method: 'locator-focus', before, after, screenshot: shot };
-            }
-          } finally {
-            await el.blur({ timeout: 500 }).catch(() => {});
-          }
-          break;
-        }
-      } catch {
-        interactions.focus = unavailable('focus-failed');
-      }
-    }
-    if (interactions.focus.status === 'sampled') break;
-  }
-  if (profile !== 'mobile') {
-    let hoverAttempts = 0;
+  for (const kind of profile === 'mobile' ? ['focus'] : ['focus', 'hover']) {
+    let attempts = 0;
     for (const controls of [popupButtons, safeControls]) {
       for (let i = 0, count = Math.min(18, await controls.count()); i < count; i++) {
         const el = controls.nth(i);
         try {
           const box = await el.boundingBox({ timeout: 500 });
           if (!inView(box) || await forms.and(el).count()) continue;
-          if (++hoverAttempts > 4) break;
-          const before = await el.evaluate(controlState, null, { timeout: 500 });
-          const styleBefore = await el.evaluate(styleValues, null, { timeout: 500 });
-          await el.hover({ timeout: 650 });
-          const early = profile === 'desktop' ? await frame() : null;
-          await page.waitForTimeout(280);
-          const after = await el.evaluate(controlState, null, { timeout: 500 });
-          const styleAfter = await el.evaluate(styleValues, null, { timeout: 500 });
-          const shot = await screenshot('hover');
+          if (++attempts > 4) break;
           const role = await buttons.or(page.locator('button')).and(el).count() ? 'button' : 'link';
-          interactions.hover = { status: 'sampled', role, box, before, after,
-            changedStyles: changedStyles(styleBefore, styleAfter), screenshot: shot };
-          if ((before.expanded !== after.expanded || before.controlledVisible !== after.controlledVisible) && await popupButtons.and(el).count()) {
-            interactions.menu = { status: 'sampled', method: 'hover', before, after, screenshot: shot };
+          const isPopup = await popupButtons.and(el).count();
+          const handle = await el.elementHandle({ timeout: 500 });
+          const trace = await controlTrace(page, handle, box, viewport, kind, screenshot, profile === 'desktop' && frame)
+            .finally(() => handle.dispose());
+          if (!trace) continue;
+          const { early, ...record } = trace;
+          const { before, after, screenshot: shot } = record;
+          interactions[kind] = { ...record, role };
+          if (isPopup && (before.expanded !== after.expanded || before.controlledVisible !== after.controlledVisible)) {
+            interactions.menu = { status: 'sampled', method: trace.method, before, after, screenshot: shot };
           }
-          if (profile === 'desktop' && shot) legacyHover = { status: 'sampled', box,
-            keys: styleKeys, before: styleBefore, after: styleAfter, early, screenshot: shot };
+          if (kind === 'hover' && profile === 'desktop' && shot) legacyHover = { status: 'sampled', box,
+            keys: styleKeys, before: styleKeys.map(k => before.styles[k]), after: styleKeys.map(k => after.styles[k]), early, screenshot: shot };
           break;
         } catch {
-          interactions.hover = unavailable('hover-failed');
-          legacyHover = { status: 'unavailable', reason: 'First-view control was not hoverable' };
+          interactions[kind] = unavailable(`${kind}-failed`);
+          if (kind === 'hover') legacyHover = { status: 'unavailable', reason: 'First-view control was not hoverable' };
         }
       }
-      if (interactions.hover.status === 'sampled') break;
-    }
-  }
-  if (interactions.menu.status !== 'sampled') {
-    const toggles = popupButtons.and(page.locator('button[type="button"][aria-expanded="false"][aria-controls]:not([form])'));
-    for (let i = 0, count = Math.min(8, await toggles.count()); i < count; i++) {
-      const el = toggles.nth(i);
-      try {
-        if (await forms.and(el).count() || !inView(await el.boundingBox({ timeout: 500 }))) continue;
-        const isNavigationToggle = await el.evaluate(button => {
-          const id = button.getAttribute('aria-controls')?.trim();
-          if (!id || /\s/.test(id)) return false;
-          const controlled = document.getElementById(id);
-          return controlled?.matches('nav, [role="navigation"], [role="menu"], [role="menubar"]')
-            && document.querySelectorAll(`#${CSS.escape(id)}`).length === 1;
-        }, null, { timeout: 500 });
-        if (!isNavigationToggle) continue;
-        const handle = await el.elementHandle({ timeout: 500 });
-        const context = page.context();
-        const guard = route => {
-          const request = route.request();
-          return request.isNavigationRequest() || !['GET', 'HEAD'].includes(request.method()) ? route.abort() : route.fallback();
-        };
-        await context.route('**/*', guard);
-        try {
-          const before = await handle.evaluate(controlState);
-          await handle.click({ timeout: 650 });
-          await page.waitForTimeout(260);
-          const after = await handle.evaluate(controlState);
-          if ((!before.expanded && after.expanded) || (!before.controlledVisible && after.controlledVisible)) {
-            interactions.menu = { status: 'sampled', method: 'navigation-disclosure-click', role: 'button',
-              before, after, screenshot: await screenshot('menu') };
-            if (after.expanded) {
-              await handle.click({ timeout: 500 }).catch(() => {});
-              await page.waitForTimeout(260);
-              const returned = await handle.evaluate(controlState).catch(() => null);
-              if (returned) {
-                interactions.menu.returned = returned;
-                interactions.menu.reversible = before.expanded === returned.expanded && before.controlledVisible === returned.controlledVisible;
-              }
-            }
-          }
-        } finally {
-          await context.unroute('**/*', guard);
-          await handle.dispose();
-        }
-        break;
-      } catch {
-        interactions.menu = unavailable('navigation-disclosure-failed');
-        break;
-      }
+      if (interactions[kind].status === 'sampled') break;
     }
   }
   if (interactions.menu.status !== 'sampled') {
@@ -412,7 +385,7 @@ export async function interactionProbes(page, profile, viewport, screenshot, fra
     for (let i = 0, count = Math.min(8, await disclosures.count()); i < count; i++) {
       const el = disclosures.nth(i);
       try {
-        if (!inView(await el.boundingBox({ timeout: 500 }))) continue;
+        if (await forms.and(el).count() || !inView(await el.boundingBox({ timeout: 500 }))) continue;
         const details = await el.evaluateHandle(summary => summary.parentElement, null, { timeout: 500 });
         try {
           const before = await details.evaluate(node => node.open);

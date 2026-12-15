@@ -1,3 +1,5 @@
+import { navigationFact } from './editorial-state.mjs';
+
 const measurements = {
   opening: 'Capture visible content at the top after entry settles.',
   viewport: 'Sample visible elements at the requested viewport size.',
@@ -80,7 +82,7 @@ function assessProfile(name, run, settings) {
   const controls = run?.interactions;
   const hover = !mobile && control(controls?.hover, 'hovered');
   const focus = control(controls?.focus, 'focused');
-  const menu = control(controls?.menu, 'expanded') || control(controls?.menu, 'controlledVisible');
+  const menu = navigationFact(run?.navigation) || control(controls?.menu, 'expanded') || control(controls?.menu, 'controlledVisible');
   return {
     opening: state(true, 'Comparable content selected at the top.', openingGap(run, size, viewportGap)),
     viewport: state(true, 'Visible samples match the requested viewport.', viewportGap),
