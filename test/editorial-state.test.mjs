@@ -96,6 +96,15 @@ test('both prompts distinguish responsive changes from missing or ambiguous open
     assert.match(prompt, /control visible to explicitly hidden/);
     assert.doesNotMatch(prompt, /PrivateAction/i);
   }
+  await page.setContent('<input aria-label="PrivateInput">');
+  const input = await page.evaluate(inspect);
+  await page.setViewportSize({ width: 300, height: 800 });
+  await page.addStyleTag({ content: 'input { display:none }' });
+  const hiddenInput = await page.evaluate(inspect);
+  for (const prompt of capturePrompts({ desktop: input, mobile: hiddenInput })) {
+    assert.match(prompt, /control visible to explicitly hidden/);
+    assert.doesNotMatch(prompt, /PrivateInput/);
+  }
 });
 
 test('only the reversed grid instructs both generators to reorder scaled roles', async t => {
@@ -129,6 +138,21 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
       assert.match(prompt, /control match unverified/);
       assert.doesNotMatch(prompt, /reorder|private-original|private-replacement|private-link/);
     }
+  }
+  await page.setContent(`<style>
+    body { display:flex }
+    div { width:120px; height:100px; background:linear-gradient(red, blue) }
+  </style><h1>Title</h1><div id="private-art"></div>`);
+  const art = await page.evaluate(inspect);
+  await page.setViewportSize({ width: 400, height: 400 });
+  await page.locator('div').evaluate(div => {
+    div.id = 'private-other';
+    div.style.order = '-1';
+  });
+  const other = await page.evaluate(inspect);
+  for (const prompt of capturePrompts({ desktop: art, mobile: other })) {
+    assert.match(prompt, /media match unverified/);
+    assert.doesNotMatch(prompt, /reorder|private-art|private-other/);
   }
 });
 
