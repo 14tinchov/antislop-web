@@ -416,8 +416,8 @@ test('the local example preserves responsive heading sizes without exporting sou
       const handoff = join(root, `${subject}-handoff`);
       await run('reuse', file, '--brief', 'business.txt', '--out', handoff,
         '--stack', 'Astro', ...assets.flatMap(name => ['--asset', name]));
-      assert.deepEqual((await readdir(handoff)).sort(), ['manifest.json', 'prompt.md']);
-      assert.deepEqual(JSON.parse(await readFile(join(handoff, 'manifest.json'), 'utf8')),
+      assert.deepEqual((await readdir(handoff)).sort(), ['build.json', 'prompt.md']);
+      assert.deepEqual(JSON.parse(await readFile(join(handoff, 'build.json'), 'utf8')),
         { stack: 'Astro', prompt: 'prompt.md', assets });
       const prompt = await readFile(join(handoff, 'prompt.md'), 'utf8');
       assert.equal(prompt, text);

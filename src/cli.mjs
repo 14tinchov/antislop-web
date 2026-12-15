@@ -76,7 +76,7 @@ async function reuse(input, { brief, out, stack, asset: assets = [] }) {
   const prompt = await writeArtifact(out, 'prompt.md', reusePrompt(spec, text));
   if (stack) {
     const manifest = { stack, prompt: 'prompt.md', assets };
-    await writeFile(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(join(out, 'build.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   }
   return prompt;
 }

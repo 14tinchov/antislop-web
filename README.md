@@ -325,7 +325,7 @@ each approved business asset by filename:
 npm run style -- reuse portable-spec.json --brief watches.txt --stack "HTML, CSS, JavaScript" --asset dial.jpg --out runs/build
 ```
 
-The command writes `manifest.json` and `prompt.md`. It does not copy files
+The command writes `build.json` and `prompt.md`. It does not copy files
 or run a model. Review both files for private information, including the
 brief embedded in the prompt. Copy your approved `dial.jpg` into a new
 `runs/build/assets/` directory. Omit `--asset` if you need no files.
@@ -334,7 +334,7 @@ Give a fresh coding session only the contents of `runs/build` and a clean
 project. The manifest lists inputs. It does not restrict filesystem access.
 Keep the extraction, reference URL, and evaluation plan outside that session.
 
-> Use antislop-web to build the page from manifest.json. Run it locally.
+> Use antislop-web to build the page from build.json. Run it locally.
 > Test the controls and network requests on desktop and mobile. Report
 > what you could not verify. Do not deploy.
 
