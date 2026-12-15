@@ -73,6 +73,11 @@ test('extract resumes interrupted captures into a new directory', async t => {
     }
     if (req.url === '/favicon.ico') return res.writeHead(204).end();
     res.writeHead(200, { 'Content-Type': 'text/html' });
+    if (req.url === '/consent') {
+      return res.end(html.replace('</html>', `<div role="dialog" style="position:fixed;top:0;z-index:50">
+        Cookies<button onclick="history.pushState({}, '', '/other'); this.parentNode.remove()">Decline</button>
+      </div></html>`));
+    }
     res.end(html.replace('</html>', `<script>
       fetch('/visit/' + innerWidth);
       if (location.pathname === '/reload' && !sessionStorage.reloaded) {
@@ -189,15 +194,18 @@ test('extract resumes interrupted captures into a new directory', async t => {
     await checkOutput(out);
   });
 
-  await t.test('a same-URL reload during settling invalidates the arrival', async () => {
-    const out = await mkdtemp(join(root, 'reload-'));
-    const { runs } = await capture(new URL('/reload', url), out, {
-      profiles: { mobile: [390, 844] }, openingAttempts: 2, settleMs: 1800,
+  for (const route of ['reload', 'consent']) {
+    await t.test(`a document or route change during ${route} invalidates the arrival`, async () => {
+      const out = await mkdtemp(join(root, `${route}-`));
+      const { runs } = await capture(new URL(`/${route}`, url), out, {
+        profiles: { mobile: [390, 844] }, openingAttempts: 2, settleMs: 1800,
+      });
+      assert.equal(runs.mobile.status, 'failed');
+      assert.equal(runs.mobile.entryAvailability.recovery.termination, 'incompatible');
+      assert.equal(runs.mobile.entryAvailability.selected, null);
+      assert.equal(runs.mobile.checkpoints.length, 0);
     });
-    assert.equal(runs.mobile.status, 'failed');
-    assert.equal(runs.mobile.entryAvailability.recovery.termination, 'incompatible');
-    assert.equal(runs.mobile.entryAvailability.selected, null);
-  });
+  }
 
   await t.test('only the missing mobile opening consumes retries', async () => {
     const blocked = join(root, 'blocked');

@@ -11,7 +11,7 @@ import { captureOrderedScroll } from './ordered-scroll.mjs';
 import { captureNarrativeVideo } from './narrative-recording.mjs';
 import { observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
-import { observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
+import { entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
@@ -284,11 +284,23 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           sample.image = `${name}-availability-${sample.id}.png`;
           await writeFile(join(out, sample.image), png);
         };
-        entryAvailability = attempt || openingAttempts !== undefined
-          ? await observeProfileOpening(page, { url: openingUrl, timeOrigin: arrival.timeOrigin,
-            viewport: profiles[name], maxAttempts: openingAttempts, save })
+        const checkOpening = !!attempt || openingAttempts !== undefined;
+        const incompatibleOpening = 'Opening URL, document, viewport or scroll position changed.';
+        const compatible = sample => page.url() === openingUrl && sample.timeOrigin === arrival.timeOrigin &&
+          sample.viewport.every((n, i) => n === profiles[name][i]) && sample.scroll.every(n => n === 0);
+        const saveAvailability = () => writeFile(join(out, `${name}-availability.json`), JSON.stringify(entryAvailability, null, 2));
+        async function confirmOpening() {
+          if (!checkOpening || compatible(await page.evaluate(entryGeometry))) return;
+          entryAvailability.status = 'incompatible';
+          entryAvailability.selected = null;
+          entryAvailability.recovery.termination = 'incompatible';
+          await saveAvailability();
+          throw new Error(incompatibleOpening);
+        }
+        entryAvailability = checkOpening
+          ? await observeProfileOpening(page, { compatible, maxAttempts: openingAttempts, save })
           : await observeEntry(page, { save });
-        await writeFile(join(out, `${name}-availability.json`), JSON.stringify(entryAvailability, null, 2));
+        await saveAvailability();
         if (entryAvailability.status !== 'available-candidate') {
           if (name === 'tablet' && openingAttempts === undefined && entryAvailability.status === 'unresolved') {
             const recovery = await probeViewportRecovery(page, { initial: entryAvailability, save: async (phase, sample, png) => {
@@ -301,7 +313,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
               continue;
             }
           }
-          if (entryAvailability.status === 'incompatible') throw new Error('Opening URL, viewport or scroll position changed.');
+          if (entryAvailability.status === 'incompatible') throw new Error(incompatibleOpening);
           throw new Error(entryAvailability.reason ?? 'Entry availability unresolved');
         }
         const consent = await observeConsent(page, async label => {
@@ -309,6 +321,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           await page.screenshot({ path: join(out, screenshot), timeout: screenshotTimeoutMs });
           return screenshot;
         }).catch(() => ({ status: 'changed-or-inconclusive' }));
+        await confirmOpening();
         const nodes = await page.evaluateHandle(motionNodes);
         let previous = await frames(page, nodes);
         let evidence, typography, paintedContrast;
@@ -328,11 +341,13 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           const late = await page.evaluate(frame);
           const screenshot = `${name}-${label}.png`;
           if (label === 'initial') {
+            await confirmOpening();
             evidence = await page.evaluate(inspect);
             typography = await captureTypography(page);
           }
           const scene = scenes ? await page.evaluate(sceneGeometry).catch(() => null) : null;
           const png = await page.screenshot({ path: join(out, screenshot), timeout: screenshotTimeoutMs });
+          if (label === 'initial') await confirmOpening();
           if (label === 'initial' || (label === 'after-one-screen' && late.scrollY > 0)) {
             const composition = label === 'initial' ? firstViewComposition(evidence) : null;
             let rendered = null;

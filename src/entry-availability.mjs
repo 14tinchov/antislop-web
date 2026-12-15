@@ -86,12 +86,8 @@ export async function observeEntry(page, {save=async()=>{}, maxMs=18000, interva
   return {status:'unresolved',sawCover,samples,selected:null};
 }
 
-export async function observeProfileOpening(page, { url, timeOrigin, viewport, maxAttempts = 1, save }) {
+export async function observeProfileOpening(page, { compatible, maxAttempts = 1, save }) {
   const samples = [], attempts = [];
-  function compatible(frame) {
-    return page.url() === url && frame.timeOrigin === timeOrigin &&
-      frame.viewport.every((n, i) => n === viewport[i]) && frame.scroll.every(n => n === 0);
-  }
   let sawCover = false;
   while (true) {
     const firstSample = samples.length;
