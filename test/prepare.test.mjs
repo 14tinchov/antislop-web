@@ -103,6 +103,25 @@ test('specialists use changes from the attached profile and phase, not timing or
   assert.ok(incomplete.plan.roles.behavior.gaps.includes('desktop-menu: corrupt'));
   assert.ok(incomplete.plan.roles.motion.gaps.includes('mobile-initial: missing'));
   assert.equal(incomplete.plan.roles.openingReveal.reason, 'insufficient-phase-frames');
+
+  desktop.interactions.menu = { ...menu, screenshot: null };
+  const missingMenu = (await analyze(scope)).plan.roles.behavior;
+  assert.equal(missingMenu.status, 'skipped');
+  assert.ok(missingMenu.gaps.includes('desktop-menu: missing'));
+  desktop.interactions.focus = { status: 'sampled', screenshot: 'desktop-focus.png',
+    before: { focused: false }, after: { focused: true } };
+  await writeFile(join(directory, 'desktop-focus.png'), changed);
+  const focused = (await analyze(scope)).plan.roles.behavior;
+  assert.equal(focused.status, 'selected');
+  assert.ok(focused.gaps.includes('desktop-menu: missing'));
+  initial.screenshot = null;
+  const missingInitial = (await analyze(scope)).plan.roles.behavior;
+  assert.equal(missingInitial.status, 'skipped');
+  assert.ok(missingInitial.gaps.includes('desktop-initial: missing'));
+  desktop.interactions.focus.screenshot = null;
+  const noImages = (await analyze(scope)).plan.roles.behavior;
+  assert.equal(noImages.reason, 'no-usable-images');
+  for (const id of ['initial', 'focus', 'menu']) assert.ok(noImages.gaps.includes(`desktop-${id}: missing`));
 });
 
 test('analyze persists the plan before execution and prevents unplanned calls under constraints', async t => {
@@ -348,4 +367,16 @@ test('skill libraries accept custom instructions but require the version 2 role 
   await assert.rejects(load(1, fields), /Unsupported skill library version/);
   await assert.rejects(load(2, ['tipografiaFina']), /Unsupported specialist skill schema/);
   assert.deepEqual(await load(2, fields), [{ id, description, template, fields, instructions }]);
+
+  const desktop = profile('desktop', [8, 6]);
+  desktop.orderedScroll = { status: 'partial' };
+  desktop.narrativeVideo = { status: 'partial' };
+  const capture = { version: 1, settings: { profiles: { desktop: desktop.viewport } }, runs: { desktop } };
+  await writeFile(join(directory, 'evidence.json.gz'), gzipSync(JSON.stringify(capture)));
+  const out = join(directory, 'analysis');
+  await assert.rejects(promisify(execFile)(process.execPath,
+    [cli, 'analyze', directory, '--skill-library', directory, '--out', out], { env: { PATH: directory } }), { code: 2 });
+  const files = await readdir(out);
+  for (const file of ['ordered-scroll.json', 'narrative-windows.json', 'narrative-scenes.json'])
+    assert.ok(files.includes(file), file);
 });

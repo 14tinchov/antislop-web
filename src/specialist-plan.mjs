@@ -35,15 +35,24 @@ function heroChange(packet, images) {
     changedPixels(images.get(previous.id), images.get(frame.id))));
 }
 
-function observedInput(run, facts, coverage, images, profile) {
-  if (!images.has(`${profile}-initial`)) return;
-  if (facts.navigation && images.has(`${profile}-navigation-settled`)) return 'navigation';
+function observedInput(run, facts, coverage, images, profile, gaps) {
+  const navigation = run.navigation?.status === 'observed-reversible';
+  if ((coverage.interaction.status === 'measured' || navigation) &&
+      !run.checkpoints.some(c => c.action === 'initial' && c.screenshot))
+    gaps.push(`${profile}-initial: missing`);
+  if (navigation && !run.navigation.samples?.some(sample => sample.phase === 'settled' && sample.screenshot))
+    gaps.push(`${profile}-navigation-settled: missing`);
+  const attached = [];
   for (const phase of ['hover', 'focus', 'menu', 'wheel', 'touch']) {
     if (coverage[phase].status !== 'measured') continue;
-    const probe = run.interactions?.[phase] ?? run[phase];
-    const file = probe.screenshot;
-    if (typeof file !== 'string' || !file.startsWith(`${profile}-`) || file === `${profile}-initial.png` ||
-        !images.has(file.slice(0, -4))) continue;
+    const file = (run.interactions?.[phase] ?? run[phase]).screenshot;
+    if (!file) gaps.push(`${profile}-${phase === 'touch' ? 'touch-swipe' : phase}: missing`);
+    else if (typeof file === 'string' && file.startsWith(`${profile}-`) && file !== `${profile}-initial.png` &&
+        images.has(file.slice(0, -4))) attached.push(phase);
+  }
+  if (!images.has(`${profile}-initial`)) return;
+  if (facts.navigation && images.has(`${profile}-navigation-settled`)) return 'navigation';
+  for (const phase of attached) {
     if (phase === 'wheel' || phase === 'touch') {
       if (facts[phase].trace.some(sample => sample.ms > 0 &&
           [sample.documentDeltaPx, sample.nestedDeltaPx, ...sample.anchorDisplacements]
@@ -85,16 +94,21 @@ export function specialistPlanner(capture, skills, policy = {}) {
       if (phase && profile !== 'desktop') continue;
       for (const key of inputs) if (coverage[key].status === 'unverified')
         gaps.push(`${profile}.${key}: ${coverage[key].reason}`);
-      if (!packet.scenes.some(scene => scene.profile === profile)) continue;
       const run = capture.runs[profile];
+      if (role === 'behavior') {
+        if (coverage.viewport.status !== 'measured') continue;
+        const signal = observedInput(run, packet.measurements?.profiles[profile], coverage, images, profile, gaps);
+        if (signal) signals.push(`${profile}.${signal}`);
+        continue;
+      }
+      if (!packet.scenes.some(scene => scene.profile === profile)) continue;
       if (phase) {
         if (coverage.viewport.status === 'measured' && run.heroVisual.status === 'sampled' &&
             (phase !== 'entry' || coverage.heroMotion.status === 'measured') && heroChange(packet, images))
           signals.push(`${profile}.${phase}-paint-change`);
-      } else if (role === 'behavior' || role === 'motion') {
+      } else if (role === 'motion') {
         if (coverage.viewport.status !== 'measured') continue;
-        const observe = role === 'behavior' ? observedInput : observedMotion;
-        const signal = observe(run, packet.measurements.profiles[profile], coverage, images, profile);
+        const signal = observedMotion(run, packet.measurements.profiles[profile], coverage, images, profile);
         if (signal) signals.push(`${profile}.${signal}`);
       } else signals.push(`${profile}.usable-scene`);
     }

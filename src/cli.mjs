@@ -60,7 +60,7 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
   const skills = skillLibrary ? await (await import('./skill-library.mjs')).loadSkillLibrary(skillLibrary) : undefined;
   const report = await runSpecialists({ capture, measured, directory, model, skills, policy,
     onPlan: plan => writeFile(join(out, 'specialist-plan.json'), JSON.stringify(plan, null, 2) + '\n', { mode: 0o600 }) });
-  const allowExtras = !policy && !skillLibrary;
+  const allowExtras = !policy;
   let agentFailures = [];
   await writeFile(join(out, 'specialists.json'), JSON.stringify(report, null, 2) + '\n');
   const baseline = specialistPrompt(portableBrief(measured), report);
