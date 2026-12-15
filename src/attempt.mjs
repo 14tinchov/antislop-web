@@ -72,6 +72,7 @@ function validate(manifest, target, requested) {
       !Object.entries(manifest.derived).every(([file, value]) => derivedFiles.includes(file) && digest(value) &&
         ['generated', 'reused'].includes(value.provenance)) ||
       !Number.isInteger(options.settleMs) || options.settleMs < 0 || options.settleMs > 30000 ||
+      (options.openingAttempts !== undefined && ![1, 2, 3].includes(options.openingAttempts)) ||
       !Number.isInteger(options.screenshotTimeoutMs) || options.screenshotTimeoutMs < 8000 || options.screenshotTimeoutMs > 120000 ||
       !names.every(name => validViewport(options.profiles?.[name])) ||
       !modes.every(key => typeof options[key] === 'boolean') || (options.motionVideo && !options.fullScroll)) {
@@ -143,6 +144,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
   const options = { ...requested, channel: browserChannel, profiles: profilesFor(previous?.options.profiles, viewport),
     settleMs: requested.settleMs ?? previous?.options.settleMs ?? 2900,
     screenshotTimeoutMs: requested.screenshotTimeoutMs ?? previous?.options.screenshotTimeoutMs ?? 8000 };
+  if (previous?.options.openingAttempts !== undefined) options.openingAttempts ??= 1;
   const manifest = { version: 1, attemptId: randomUUID(), previousAttemptId: previous?.attemptId ?? null,
     target, options, state: 'capturing', profiles: {}, derived: {} };
   await mkdir(dirname(resolve(out)), { recursive: true });

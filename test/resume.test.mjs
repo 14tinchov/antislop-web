@@ -78,14 +78,15 @@ test('extract resumes interrupted captures into a new directory', async t => {
       if (location.pathname === '/reload' && !sessionStorage.reloaded) {
         sessionStorage.reloaded = 'yes';
         setTimeout(() => location.reload(), 800);
-      } else if (innerWidth === 390 && ${loader !== 'none' && mobileVisits === 0}) {
+      } else if (innerWidth === ${loader === 'tablet' ? 770 : 390} && ${loader !== 'none' && mobileVisits === 0}) {
         const cover = document.createElement('div');
         cover.style = 'position:fixed;inset:0;background:red;z-index:999999';
         document.body.append(cover);
-        if (${loader === 'delayed'}) {
+        if (${loader === 'delayed' || loader === 'fading'}) {
           cover.style.pointerEvents = 'none';
-          cover.animate([{ opacity: 1 }, { opacity: 0.85 }], 30000);
-          setTimeout(() => cover.remove(), 20700);
+          const fading = ${loader === 'fading'};
+          cover.animate([{ opacity: 1 }, { opacity: fading ? 0 : 0.85 }], 26000);
+          setTimeout(() => cover.remove(), fading ? 26000 : 20700);
         }
       }
     </script></html>`));
@@ -254,8 +255,23 @@ test('extract resumes interrupted captures into a new directory', async t => {
     }
     assert.deepEqual(await hashes(blocked), original);
     await checkOutput(recovered);
-    await resume(join(root, 'offline'), { from: recovered, browser: false, args });
+    const offlineRun = join(root, 'offline');
+    await resume(offlineRun, { from: recovered, browser: false });
     assert.equal(visits.size, 0);
+    loader = 'tablet';
+    const portrait = join(root, 'portrait');
+    await assert.rejects(resume(portrait, { from: offlineRun, args: ['--viewport', 'tablet=770x1024'] }),
+      { code: 2, stderr: /tablet: .*1\/1/ });
+    assert.deepEqual([...visits], [770]);
+    assert.ok(!(await readdir(portrait)).some(file => file.startsWith('tablet-viewport-')));
+
+    loader = 'fading';
+    const faded = join(root, 'faded');
+    await resume(faded, { from: blocked, args: ['--opening-attempts', '3'] });
+    assert.deepEqual([...visits], [390]);
+    assert.deepEqual((await recovery(faded)).attempts.map(a => a.status),
+      ['unresolved', 'unresolved', 'available-candidate']);
+    assert.equal((await opening(faded)).status, 'measured');
   });
   assert.deepEqual(await hashes(source), before);
 });

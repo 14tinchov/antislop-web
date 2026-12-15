@@ -105,6 +105,8 @@ The default is 1. The first observation samples for up to 18 seconds.
 Each extra attempt adds a 6-second sampling window without a reload.
 The CLI stops when the content is ready or the page, viewport, or scroll
 position changes. An explicit limit skips the tablet rotation probe.
+If you omit the limit on resume, the CLI allows one attempt and keeps
+any previous restriction on tablet rotation.
 Changing this limit alone does not invalidate reusable profiles.
 
 If the loader persists, `extract` exits with code 2 and saves partial results.

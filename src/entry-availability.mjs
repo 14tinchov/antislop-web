@@ -107,7 +107,7 @@ export async function observeProfileOpening(page, { url, timeOrigin, viewport, m
     attempts.push({ status, maxMs, firstSample, sampleCount: samples.length - firstSample, selected });
     let termination = status;
     if (status === 'available-candidate') termination = attempts.length === 1 ? 'ready' : 'recovered';
-    if (status === 'unresolved' && entry.sawCover) {
+    if (status === 'unresolved' && sawCover) {
       if (attempts.length < maxAttempts) continue;
       termination = 'exhausted';
     }
