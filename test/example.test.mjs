@@ -15,6 +15,16 @@ import { visualPlan } from '../src/visual-checks.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
+test('the CLI explains usage and invalid arguments in English', async () => {
+  const run = promisify(execFile);
+  const { stdout } = await run(process.execPath, [cli]);
+  assert.equal(stdout.split('\n')[0], 'Usage:');
+  assert.match(stdout, /prepare <extraction> --out <new private directory>/);
+  await assert.rejects(run(process.execPath, [
+    cli, 'extract', 'https://example.invalid', '--out', 'unused', '--settle-ms', 'invalid',
+  ]), { code: 1, stderr: /--settle-ms must be an integer.*0.*30000/ });
+});
+
 async function coverage(directory) {
   const { stdout } = await promisify(execFile)(process.execPath, [cli, 'coverage', directory], {
     cwd: directory, env: { PLAYWRIGHT_BROWSERS_PATH: join(directory, 'no-browser') },
@@ -43,12 +53,15 @@ test('the local example preserves responsive heading sizes without exporting sou
     cwd: root, env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
   });
   assert.ok(stdout.includes(join(output, 'prompt.md')));
+  assert.match(stdout, /3\/3 profiles captured/);
   assert.equal((await readdir(root)).includes('opencode.called'), false);
   assert.equal((await readdir(output)).includes('specialists.json'), false);
 
   const evidence = JSON.parse(gunzipSync(await readFile(join(output, 'evidence.json.gz'))));
   const brief = JSON.parse(await readFile(join(output, 'brief.json'), 'utf8'));
   const prompt = await readFile(join(output, 'prompt.md'), 'utf8');
+  assert.match(prompt, /exact CSS colors/i);
+  assert.doesNotMatch(prompt.split('```json')[0], /Crea un HTML|Conserva la jerarquía|Adapta el layout/);
   assert.equal(evidence.version, 1);
   assert.match(evidence.target, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   assert.deepEqual(JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]), brief);
