@@ -1,5 +1,7 @@
+export const openingCadence = { earlyMs: 65, lateMs: 200, switchMs: 1200 };
+
 export async function installHeroMotion(page) {
-  await page.addInitScript(() => {
+  await page.addInitScript(({ earlyMs, lateMs, switchMs }) => {
     if (window !== window.top) return;
     const opening = [];
     const targets = new Map();
@@ -83,7 +85,7 @@ export async function installHeroMotion(page) {
     let last = -Infinity;
     function record(now) {
       const elapsed = now - firstFrame;
-      if (now - last >= (elapsed < 1200 ? 65 : 200)) {
+      if (now - last >= (elapsed < switchMs ? earlyMs : lateMs)) {
         opening.push(snapshot());
         last = now;
       }
@@ -93,7 +95,7 @@ export async function installHeroMotion(page) {
     Object.defineProperty(window, '__extractorHeroMotion', {
       value: { opening, snapshot }
     });
-  });
+  }, openingCadence);
 }
 
 export async function readHeroMotion(page) {
