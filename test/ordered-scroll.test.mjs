@@ -54,11 +54,15 @@ test('native journeys around a fixed panel', async t => {
     ['fixed main', content, 'body {margin:8px;height:100vh} main {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['nested', content + panel, scroller, 'nested'],
     ['scrollable panel', content + panel, 'aside div::after {content:"";display:block;height:200vh}'],
+    ['locked panel', content + panel + '<nav>Toolbar</nav>',
+      'body {overflow:hidden} nav {position:fixed;inset:45% 0} aside div::after {content:"";display:block;height:200vh}'],
     ['short page', content + panel,
       'section:last-child {height:90px} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
     ['fixed app', `<div id="app">${sections}</div>`, '#app {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['fixed app with margins', `<div id="app">${sections}</div>`,
       'body {margin:8px;height:100vh} #app {position:fixed;inset:0;overflow:auto}', 'nested'],
+    ['sidebar', `<div id="app">${sections}</div>`,
+      'body {margin:8px;height:100vh} #app {position:fixed;inset:0 0 0 80px;overflow:auto}', 'nested'],
     ['app below header', `<header>Title</header><div id="app">${sections}</div>`,
       'body {margin:8px;min-height:100vh;padding:48px 0} #app {position:fixed;inset:48px 0 0;overflow:auto}', 'nested', 448],
     ['locked viewport', `<header>Title</header><div id="app">${sections}</div>`,
@@ -111,7 +115,7 @@ test('native journeys around a fixed panel', async t => {
       assert.equal(last.max, max);
       assert.ok(samples.every(s => s.root === root));
       if (name === 'nested' || name === 'wrapped panel') assert.ok(samples.every(s => s.documentY === 0));
-      if (name === 'blocked' || name === 'dialog') {
+      if (['blocked', 'dialog', 'locked panel'].includes(name)) {
         assert.equal(result.status, 'partial');
         assert.equal(result.termination, 'stalled');
         assert.equal(last.y, 0);
