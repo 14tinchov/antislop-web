@@ -60,6 +60,8 @@ function visualDelta(a,b) {
   return changed/total;
 }
 
+const covered = frame => frame.cover > 0 || frame.paintedCover > 0;
+
 export async function observeEntry(page, {save=async()=>{}, maxMs=18000, intervalMs=300, samples=[], compatible=()=>true}={}) {
   const start=performance.now();
   let previous, stable=0, sawCover=false;
@@ -71,7 +73,7 @@ export async function observeEntry(page, {save=async()=>{}, maxMs=18000, interva
     if (!compatible(after)) return {status:'incompatible',sawCover,samples,selected:null};
     const pixel=PNG.sync.read(png), delta=visualDelta(previous,pixel);
     const comparable=JSON.stringify(before.viewport)===JSON.stringify(after.viewport)&&JSON.stringify(before.scroll)===JSON.stringify(after.scroll);
-    const blocked=before.cover>0||after.cover>0||before.paintedCover>0||after.paintedCover>0;
+    const blocked=covered(before)||covered(after);
     const transitioning=before.paintTransition>0||after.paintTransition>0;
     sawCover ||= blocked;
     stable= !blocked&&!transitioning&&comparable&&after.ready!=='loading'&&delta<.15 ? stable+1 : 0;
@@ -96,7 +98,8 @@ export async function observeProfileOpening(page, { compatible, maxAttempts = 1,
     try {
       entry = await observeEntry(page, { save, maxMs, samples, compatible });
     } catch (error) {
-      entry = { status: page.url() === url ? 'failed' : 'incompatible', reason: error.message, selected: null };
+      entry = { status: 'failed', reason: error.message, selected: null,
+        sawCover: samples.some(s => covered(s.before) || covered(s.after)) };
     }
     const { status, selected } = entry;
     sawCover ||= entry.sawCover === true;

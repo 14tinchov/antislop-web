@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
 import { capture } from '../src/capture.mjs';
+import { observeProfileOpening } from '../src/entry-availability.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const run = promisify(execFile);
@@ -54,6 +55,26 @@ async function checkOutput(directory, mobile = [390, 844]) {
     assert.deepEqual([image.width, image.height], viewport);
   }
 }
+
+test('a screenshot failure retains the opening history and original error', async () => {
+  const image = pngjs.PNG.sync.write(new pngjs.PNG({ width: 10, height: 10 }));
+  let screenshots = 0;
+  const page = {
+    evaluate: async () => ({ cover: 1, viewport: [390, 844], scroll: [0, 0] }),
+    screenshot: async () => {
+      if (++screenshots === 2) throw new Error('Screenshot timed out');
+      return image;
+    },
+    waitForTimeout: async () => {},
+  };
+  const entry = await observeProfileOpening(page, { compatible: () => true, maxAttempts: 3 });
+  assert.equal(entry.reason, 'Screenshot timed out');
+  assert.equal(entry.recovery.termination, 'failed');
+  assert.equal(entry.recovery.attempts.length, 1);
+  assert.equal(entry.sawCover, true);
+  assert.equal(entry.samples[0].phase, 'loading-candidate');
+  assert.equal(entry.selected, null);
+});
 
 test('extract resumes interrupted captures into a new directory', async t => {
   const root = await mkdtemp(join(tmpdir(), 'antislop-resume-'));
