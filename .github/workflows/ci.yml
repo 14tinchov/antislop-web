@@ -12,7 +12,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ['1/2', '2/2', tarball]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -25,8 +29,10 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npx --no-install playwright install --with-deps chromium
-      - run: npm test
+      - if: matrix.check != 'tarball'
+        run: npm test -- --test-shard=${{ matrix.check }}
       - name: Check the installed tarball and verify the example prompt
+        if: matrix.check == 'tarball'
         run: |
           project=$(mktemp -d)
           tarball=$(npm pack --silent --pack-destination "$project")
@@ -38,3 +44,10 @@ jobs:
           cp test/example.test.mjs "$package/test/"
           cd "$package"
           node --test test/example.test.mjs
+
+  test:
+    needs: checks
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.checks.result }}" = success
