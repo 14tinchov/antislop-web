@@ -328,6 +328,23 @@ test('named navigation proves opening and restoration at the same scroll',async(
   } finally {await browser.close();}
 });
 
+test('a menu that closes only on pointer exit does not prove click closure', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<button tabindex="-1" onclick="panel.hidden=false">Menu</button>
+    <nav id="panel" hidden style="position:fixed;inset:0;background:white;padding:60px">
+      <a href="#item">Item</a>
+      <button onclick="window.clicked=true" onmouseleave="panel.hidden=true">Close menu</button>
+    </nav>`);
+  const navigation = await observeNamedNavigation(page, async () => null);
+  assert.equal(await page.evaluate(() => window.clicked), true);
+  for (const prompt of prompts('desktop', [1280, 720], { navigation })) assert.ok(!prompt.includes(navigationClaim));
+  assert.equal(await page.locator('nav').isVisible(), true);
+  await page.mouse.move(0, 0);
+  assert.equal(await page.locator('nav').isVisible(), false);
+});
+
 test('first-view control feedback uses painted changes and separate cursor evidence in both prompts', async t => {
   const browser = await chromium.launch({ channel: 'chromium' });
   t.after(() => browser.close());

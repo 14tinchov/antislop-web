@@ -265,10 +265,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       if (touch) {
         await closing.tap({timeout:650});
         closed = 'tap';
-      } else {
-        await closing.click({timeout:650});
-        await page.mouse.move(0, 0);
-      }
+      } else await closing.click({timeout:650});
     }
     let returned = await navigationState(page, {controlled});
     const restored = () => returned.controls===before.controls && returned.navigationChoices===before.navigationChoices &&
