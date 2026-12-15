@@ -1,18 +1,28 @@
 # Apply a business brief
 
 Identify the audience, offer, primary action and assets the user can use.
-Ask for missing facts that would change the content. Replace the reference
-brand, text and media with the user's content or clearly labeled placeholders.
+Ask for missing facts that would change the content. Never invent business
+facts. Replace the reference brand, text and media with the user's content
+or clearly labeled placeholders.
 
-Fit the content to the measured layout, colors, role sizes and observed
-transitions at each viewport. Measurements take precedence over conflicting
-inferences. Flag gaps instead of inventing observations.
+For each profile, preserve the observed section order and function and the
+sequence of states and transitions. Fit the content to the measured layout,
+spacing, colors, typographic hierarchy and role sizes. Measurements take
+precedence over conflicting inferences. Flag gaps in the evidence or brief.
 
-Override a measurement only when the user explicitly requests a design change.
-In the revised prompt, list the property, scope, original measured value and
-effective value separately from the evidence. For example:
-"Mobile headline font size: measured 32px, user requested 36px. Keep desktop
-unchanged." Leave the saved prompt and evidence unchanged.
+Include every item the brief requires. Repeat observed groups before adding sections and
+omit unused slots. Keep mandatory copy verbatim. Wrap text before changing
+the layout or typography.
+
+Apply explicit design changes only to the property and scope the user names.
+If the design still cannot meet an explicit functional or content
+requirement, make the smallest change that meets it.
+
+In the revised prompt, record each deviation separately from the evidence.
+Include the property, scope, profile, original value, effective value and
+reason. For example: "Mobile headline height grew from 80px to 120px to fit
+three lines of mandatory copy. Desktop stays unchanged." Leave the saved
+prompt, specification and evidence unchanged.
 
 For adaptation, return the revised prompt and stop. For implementation,
 use the requested stack or the project's existing stack. Check the result
