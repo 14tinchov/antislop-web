@@ -60,7 +60,7 @@ test('native journeys around a fixed panel', async t => {
     ['fixed app with margins', `<div id="app">${sections}</div>`,
       'body {margin:8px;height:100vh} #app {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['app below header', `<header>Title</header><div id="app">${sections}</div>`,
-      'body {min-height:100vh;padding-top:48px} #app {position:fixed;inset:48px 0 0;overflow:auto}', 'nested', 448],
+      'body {margin:8px;min-height:100vh;padding:48px 0} #app {position:fixed;inset:48px 0 0;overflow:auto}', 'nested', 448],
     ['locked viewport', `<header>Title</header><div id="app">${sections}</div>`,
       'body {min-height:100vh;padding-top:112px;overflow:hidden} #app {position:fixed;inset:112px 0 0;overflow:auto}', 'nested', 512],
     ['dialog', `<main>${sections}<section>Footer</section></main><div role="dialog">${sections}</div>`,

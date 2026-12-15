@@ -27,8 +27,8 @@ export async function sceneTarget(page, x, y) {
     const box = fixedRoot.getBoundingClientRect();
     const spansPage = box.left <= 0 && box.right >= doc.clientWidth && box.bottom >= doc.clientHeight;
     const body = getComputedStyle(document.body);
-    const insets = box.top + parseFloat(body.marginTop) + parseFloat(body.marginBottom);
-    return spansPage && doc.scrollHeight - doc.clientHeight <= insets ? fixedRoot : doc;
+    const contentHeight = document.body.scrollHeight - parseFloat(body.paddingTop) - parseFloat(body.paddingBottom);
+    return spansPage && contentHeight <= doc.clientHeight ? fixedRoot : doc;
   }, { x, y });
 
   let index = 0;
