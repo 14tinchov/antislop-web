@@ -50,16 +50,12 @@ function interaction(row, kind) {
   };
   const states = { early: row.samples[0], held: row.samples[1], returned: row.returned };
   const { visual, unchanged } = measuredStyles({ before: row.before, ...states });
-  for (const key of ['expanded', 'controlledVisible', 'popup']) {
+  for (const key of ['focused', 'hovered', 'focusVisible', 'expanded', 'controlledVisible', 'popup']) {
     if (typeof row.before[key] !== 'boolean') continue;
     functional[`before.${key}`] = row.before[key];
     for (const [phase, state] of Object.entries(states)) functional[`${phase}.${key}`] = boolean(state?.[key]);
   }
   for (const [phase, state] of Object.entries(states)) {
-    functional[`${phase}.${flag}`] = boolean(state?.[flag]);
-    if (!hover && typeof row.before.focusVisible === 'boolean') {
-      functional[`${phase}.focusVisible`] = boolean(state?.focusVisible);
-    }
     visual[`${phase}.paint`] = row.before.paint === 'baseline'
       ? keyword(state?.paint, ['baseline', 'changed']) : null;
     if (hover && cursorKeywords.includes(row.before.cursor)) {

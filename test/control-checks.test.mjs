@@ -144,6 +144,18 @@ test('detects a skipped opening transition and a broken hover return', () => {
   ]);
 });
 
+test('a restored appearance cannot hide focus or hover retained after release', () => {
+  const reference = fixture();
+  for (const [kind, flag] of [['hover', 'focused'], ['focus', 'hovered']]) {
+    const action = reference.interactions[kind];
+    for (const state of [action.before, ...action.samples, action.returned]) state[flag] = false;
+    const candidate = structuredClone(reference);
+    candidate.interactions[kind].returned[flag] = true;
+    const failed = compare(candidate, reference).filter(row => row.status === 'failed');
+    assert.deepEqual(failed.map(row => [row.dimension, row.property]), [['functional', `${kind}.returned.${flag}`]]);
+  }
+});
+
 test('observed failure to close a menu survives an inconclusive probe verdict', () => {
   const run = fixture();
   run.navigation.status = 'inconclusive';
