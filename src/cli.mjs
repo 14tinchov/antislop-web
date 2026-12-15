@@ -9,7 +9,7 @@ import { captureGaps, profilesFor, startAttempt } from './attempt.mjs';
 import { compare, fingerprint, portableBrief } from './style.mjs';
 
 const usage = `Usage:
-  npm run --silent style -- visual-plan <reference extraction>
+  npm run --silent style -- visual-plan <reference extraction> [--holdout <independent reference capture>]
   npm run --silent style -- visual-check <candidate extraction> --plan <visual-plan.json>
   npm run --silent style -- coverage <extraction>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
@@ -206,7 +206,7 @@ async function main() {
     tokens: true,
     options: { packets: { type: 'string' }, responses: { type: 'string' }, out: { type: 'string' }, reference: { type: 'string' }, 'settle-ms': { type: 'string' }, model: { type: 'string' },
       brief: { type: 'string' }, stack: { type: 'string' }, asset: { type: 'string', multiple: true },
-      plan: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
+      plan: { type: 'string' }, holdout: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
       resume: { type: 'string' }, viewport: { type: 'string', multiple: true }, 'opening-attempts': { type: 'string', multiple: true },
@@ -215,6 +215,7 @@ async function main() {
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  if (values.holdout !== undefined && (command !== 'visual-plan' || !values.holdout.trim())) throw new Error(usage);
   const handoff = values.stack !== undefined || values.asset !== undefined;
   if (handoff && command !== 'reuse') throw new Error(usage);
   const policyFlags = ['roles', 'max-calls', 'no-model'].filter(key => values[key] !== undefined);
@@ -234,13 +235,13 @@ async function main() {
   }
   if (command === 'visual-plan' || command === 'visual-check') {
     const checking = command === 'visual-check';
-    if (positionals.length !== 2 || Object.keys(values).length !== Number(checking) ||
+    if (positionals.length !== 2 || Object.keys(values).some(key => key !== (checking ? 'plan' : 'holdout')) ||
         (checking && !values.plan)) throw new Error(usage);
     const { visualPlan, compareVisual } = await import('./visual-checks.mjs');
     const evidence = await readEvidence(input);
     const result = checking
       ? compareVisual(JSON.parse(await readFile(values.plan, 'utf8')), evidence)
-      : visualPlan(evidence);
+      : visualPlan(evidence, values.holdout && await readEvidence(values.holdout));
     return console.log(JSON.stringify(result, null, 2));
   }
   if (['compose', 'export-spec', 'reuse'].includes(command)) {

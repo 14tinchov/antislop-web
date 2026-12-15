@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -295,6 +296,56 @@ test('the local example preserves responsive heading sizes without exporting sou
     });
     assert.deepEqual(override.excluded.map(row => row.property), ['fontSize']);
     assert.deepEqual(override.checks.filter(row => row.status === 'failed').map(row => row.property), ['textAlign']);
+
+    await assert.rejects(command('visual-plan', output, '--holdout', output), /separate capture/);
+    const reserved = structuredClone(evidence);
+    reserved.capturedAt = '2025-01-01T00:00:00Z';
+    for (const profile of ['mobile', 'desktop']) {
+      const run = reserved.runs[profile];
+      assert.ok(run.captureId);
+      run.captureId = randomUUID();
+      const opening = Array.from({ length: 18 }, (_, i) => ({
+        ms: i * 100, x: 0, y: 0, viewport: run.viewport,
+        targets: ['text', 'visual'].map((role, j) => ({
+          role, id: j + 1, visible: true, box: [0, j * 100, 90, 50],
+          opacity: Math.min(1, Math.max(0, (i - 2 - j * 7) / 4)),
+        })),
+      }));
+      run.heroVisual = { status: 'sampled', dom: { opening } };
+    }
+    const save = data => writeFile(join(directory, 'evidence.json.gz'), gzipSync(JSON.stringify(data)));
+    await save(reserved);
+    const frozen = await command('visual-plan', output, '--holdout', directory);
+    await writeFile(planFile, JSON.stringify(frozen));
+    const review = () => command('visual-check', directory, '--plan', planFile);
+    assert.ok((await review()).journeys.every(row => row.status === 'unverified'));
+    const replay = structuredClone(reserved);
+    replay.capturedAt = '2025-01-02T00:00:00Z';
+    replay.runs.mobile.captureId = randomUUID();
+    replay.runs.desktop.pageErrors = ['unrelated metadata'];
+    await save(replay);
+    const resumed = (await review()).journeys;
+    assert.ok(resumed.some(row => row.profile === 'mobile' && row.phase === 'entry' && row.status === 'passed'));
+    assert.ok(resumed.filter(row => row.profile === 'desktop').every(row => row.status === 'unverified'));
+    replay.runs.desktop.captureId = randomUUID();
+    replay.capturedAt = reserved.capturedAt;
+    const frames = replay.runs.mobile.heroVisual.dom.opening;
+    for (const { targets: [a, b] } of frames) [a.opacity, b.opacity] = [b.opacity, a.opacity];
+    assert.deepEqual(frames.at(-1), reserved.runs.mobile.heroVisual.dom.opening.at(-1));
+    await save(replay);
+    const report = await review();
+    assert.ok(report.checks.every(row => row.status === 'passed'));
+    const entry = report.journeys.filter(row => row.phase === 'entry');
+    assert.ok(entry.some(row => row.profile === 'mobile' && row.status === 'failed'));
+    assert.ok(entry.some(row => row.profile === 'desktop' && row.status === 'passed'));
+    assert.ok(entry.every(row => row.profile === 'mobile' || row.status !== 'failed'));
+    assert.ok(report.journeys.some(row => row.phase === 'scroll' && row.profile === 'desktop' &&
+      row.status === 'unverified' && row.reason));
+    replay.runs.mobile.viewport = [640, 480];
+    await save(replay);
+    const mismatched = (await review()).journeys.filter(row => row.profile === 'mobile');
+    assert.deepEqual(new Set(mismatched.map(row => row.phase)), new Set(['entry', 'scroll', 'focus', 'controls']));
+    assert.ok(mismatched.every(row => row.status === 'unverified' && row.reason));
   });
 
   await t.test('coverage reads saved profiles without recapture or inference', async () => {

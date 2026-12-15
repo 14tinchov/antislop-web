@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
+import { createHash } from 'node:crypto';
 import { compositionSources, firstViewComposition } from './visual.mjs';
+import { entryPlan, compareEntry } from './entry-checks.mjs';
+import { scrollPlan, compareScroll } from './scroll-checks.mjs';
+import { controlPlan, compareControls } from './control-checks.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
 const geometry = ['x', 'y', 'width', 'height'];
@@ -34,7 +38,59 @@ function conditions(evidence, profile) {
   });
 }
 
-export function visualPlan(evidence) {
+function journey(run, profile) {
+  return {
+    entry: entryPlan(run, profile),
+    scroll: scrollPlan(run, profile),
+    controls: controlPlan(run, profile),
+  };
+}
+
+function provenance(run) {
+  const source = run.captureId ?? [run.heroVisual?.dom?.opening, run.orderedScroll?.frames, run.interactions, run.navigation];
+  return createHash('sha256').update(JSON.stringify(source)).digest('hex');
+}
+
+function reserveJourneys(reference, holdout, contexts) {
+  if (!reference.target || reference.target !== holdout.target || isDeepStrictEqual(reference.runs, holdout.runs)) {
+    throw new Error('Use a separate capture of the same reference for --holdout');
+  }
+  const profiles = {};
+  for (const [profile, context] of Object.entries(contexts)) {
+    const run = holdout.runs[profile];
+    if (!context || !isDeepStrictEqual(context, conditions(holdout, profile))) continue;
+    const sources = [provenance(reference.runs[profile]), provenance(run)];
+    if (sources[0] !== sources[1]) profiles[profile] = { sources, ...journey(run, profile) };
+  }
+  return { profiles };
+}
+
+function compareJourneys(plan, evidence, contexts) {
+  const rows = [];
+  for (const [profile, context] of Object.entries(plan.contexts)) {
+    const expected = plan.journeys.profiles[profile];
+    let reason;
+    if (!expected) reason = 'Missing, reused or incompatible holdout';
+    else if (!context || !isDeepStrictEqual(context, contexts[profile])) reason = 'Capture conditions differ';
+    else if (expected.sources.includes(provenance(evidence.runs[profile]))) reason = 'Reused reference profile';
+    if (reason) {
+      for (const phase of ['entry', 'scroll', 'focus', 'controls']) {
+        rows.push({ profile, phase, status: 'unverified', reason });
+      }
+      continue;
+    }
+    const actual = journey(evidence.runs[profile], profile);
+    const checks = [
+      ...compareEntry(expected.entry, actual.entry, profile),
+      ...compareScroll(expected.scroll, actual.scroll, profile),
+      ...compareControls(expected.controls, actual.controls, profile),
+    ];
+    for (const check of checks) rows.push({ profile, dimension: 'visual', ...check });
+  }
+  return rows;
+}
+
+export function visualPlan(evidence, holdout) {
   const checks = [];
   const contexts = {};
   for (const profile of ['desktop', 'tablet', 'mobile']) {
@@ -89,7 +145,9 @@ export function visualPlan(evidence) {
       }
     }
   }
-  return { version: 1, contexts, checks };
+  const plan = { version: 1, contexts, checks };
+  if (holdout) plan.journeys = reserveJourneys(evidence, holdout, contexts);
+  return plan;
 }
 
 const identity = check => [check.profile, check.state, check.role, check.property].join('/');
@@ -128,5 +186,7 @@ export function compareVisual(plan, candidateEvidence) {
       ? Math.abs(actual - expected) <= tolerance : actual === expected;
     checks.push({ ...check, actual, status: passed ? 'passed' : 'failed' });
   }
-  return { version: 1, checks, excluded };
+  const report = { version: 1, checks, excluded };
+  if (plan.journeys) report.journeys = compareJourneys(plan, candidateEvidence, candidate.contexts);
+  return report;
 }
