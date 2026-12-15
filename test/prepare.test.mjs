@@ -424,12 +424,58 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.doesNotMatch(await readFile(join(directory, 'limited/prompt.md'), 'utf8'), /Aligned groups|Text moves left/);
 
   const design = join(directory, 'design');
+  const media = (profile, detail, confidence = 'observed') => ({
+    profile, field: 'media', detail, confidence, evidence: [`${profile}-initial`],
+  });
+  const desktopArt = ['wide-shot', 'contained', 'three-quarter-view', 'dominant', 'high-contrast', 'clear-left'];
+  const mobileArt = ['close-up', 'crop-right', 'front-view', 'partial', 'clear-above'];
+  await respond('art', [
+    ...desktopArt.map(detail => media('desktop', detail)),
+    media('desktop', 'Side light.', 'inferred'),
+    ...mobileArt.map(detail => media('mobile', detail)),
+    { ...media('mobile', 'soft-light'), evidence: ['facts'] },
+    { ...media('mobile', 'low-contrast'), evidence: ['desktop-initial'] },
+    media('desktop', 'Red Roadster car with private slogan'),
+    media('desktop', 'https://roadster.example/car.jpg'),
+  ]);
+  await compose('art');
+  const art = await readFile(join(directory, 'art/prompt.md'), 'utf8');
+  assert.match(art, /three-quarter-view/);
+  assert.doesNotMatch(art, /roadster|soft-light|low-contrast/i);
   await respond('details', [valid, { ...valid, detail: 'Private source headline' }]);
   await run('export-spec', directory, '--packets', packets, '--responses', directory, '--out', design);
-  const exported = await readFile(join(design, 'portable-spec.json'), 'utf8');
-  assert.doesNotMatch(exported, /Private source headline|desktop-initial|desktop-hero|\.png|Rejected|evidenceIds/);
+  const file = join(design, 'portable-spec.json');
+  const exported = await readFile(file, 'utf8');
+  const privateData = /Private source headline|desktop-initial|mobile-initial|desktop-hero|\.png|Rejected|evidenceIds|roadster|\bcar\b|slogan|soft-light|low-contrast/i;
+  assert.doesNotMatch(exported, privateData);
   assert.match(exported, /fineTypography/);
   assert.match(exported, /typographicExit/);
+
+  const business = join(directory, 'brief.txt');
+  await writeFile(business, 'Launch a new mechanical watch for Meridian.');
+  await run('reuse', file, '--brief', business, '--out', join(directory, 'watch'));
+  const watch = await readFile(join(directory, 'watch/prompt.md'), 'utf8');
+  assert.doesNotMatch(watch, privateData);
+  assert.match(watch, /mechanical watch for Meridian/);
+  const [instructions] = watch.split('```json');
+  assert.match(instructions, /original asset brief/i);
+  assert.match(instructions, /subject.*business brief/i);
+  for (const [profile, expected] of [
+    ['desktop', ['framing: wide shot (observed)', 'crop: contained', 'perspective: three quarter view',
+      'lighting: side light (inferred)', 'painted scale: dominant', 'contrast: high contrast', 'text clearance: clear left']],
+    ['mobile', ['framing: close up', 'crop: crop right', 'perspective: front view', 'lighting: unverified',
+      'painted scale: partial', 'contrast: unverified', 'text clearance: clear above']],
+  ]) {
+    const line = instructions.split('\n').find(line => line.startsWith(`- ${profile}:`));
+    for (const trait of expected) assert.ok(line?.includes(trait), `${profile} ${trait}`);
+  }
+  for (const token of [...desktopArt, ...mobileArt, 'side-light']) assert.ok(manifest.roles.art.hostPrompt.includes(token), token);
+  assert.deepEqual(manifest.roles.art.fields, ['typography', 'palette', 'media', 'surfaces']);
+  const spec = JSON.parse(exported);
+  spec.interpretations.find(item => item.field === 'media').value = 'roadster';
+  const bad = join(directory, 'bad.json');
+  await writeFile(bad, JSON.stringify(spec));
+  await assert.rejects(run('reuse', bad, '--brief', business, '--out', join(directory, 'unsafe')), /Invalid portable spec/);
 });
 
 test('skill libraries accept custom instructions but require the version 2 role schema', async t => {

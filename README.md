@@ -316,6 +316,17 @@ It converts recognized findings such as "Fine strokes" to fixed labels.
 It omits other prose, custom font names, citations, source copy and assets.
 Use the private audit from `compose` to inspect the original findings.
 
+For the main opening image, submit one `art` finding per visible trait and
+profile. Use `media` as the field and one label from the host packet as
+`detail`. Cite the initial scene for that profile. For example, `contained`
+on desktop and `crop-both-sides` on mobile describe two different crops.
+Run `prepare` again if the art packet lacks the labels.
+
+When the export includes media findings, `reuse` adds an original asset
+brief to the prompt. The new business brief supplies the subject. Each
+profile keeps its own framing, crop, perspective, lighting, painted scale,
+contrast and space for text. Missing or conflicting traits remain unverified.
+
 ## Build a page in a fresh session
 
 For a prompt alone, stop after `reuse`. For a page, add `--stack` and list
