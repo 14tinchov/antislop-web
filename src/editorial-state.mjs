@@ -177,7 +177,7 @@ async function hasPaint(page, probes, baseline, activationBaseline = baseline) {
     const hidden = await shot(true);
     if (!changedInk(normal, hidden, clip, baseline)) continue;
     if (activationBaseline !== baseline && !changedInk(normal, hidden, clip, activationBaseline)) continue;
-    if (normal.data.equals((await shot()).data)) return { clip, pixels: normal.data };
+    if (normal.data.equals((await shot()).data)) return { selector, clip, pixels: normal.data };
   }
   return false;
 }
@@ -236,8 +236,9 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       if (!keyboard) await open.hover({timeout:650});
       if (!await unchangedBeforeActivation(page, open, controlled, before, identity) ||
           await close.count() || await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
+      const previewState = await navigationState(page, {controlled, parents, collect:'before'});
       activationBaseline = PNG.sync.read(await page.screenshot({ scale: 'css', timeout: 1000 }));
-      const preview = await paintedBefore(page, priorChoices, activationBaseline);
+      const preview = await paintedBefore(page, previewState.probes, activationBaseline);
       if ([...preview].some(key => !priorPaint.has(key))) return {status:'inconclusive', before};
       if (!await open.evaluate(safeMenuButton)) return {status:'inconclusive', before};
       if (keyboard) {
@@ -288,6 +289,11 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
         const prior = await navigationState(page, {controlled, trackChoices:true});
         await closing.hover({timeout:650});
         if (!await unchangedBeforeActivation(page, closing, controlled, settled, prior.identity)) return {status:'inconclusive', before, samples};
+        if (revealed) {
+          const current = await navigationState(page, {controlled, parents, collect:'settled'});
+          const choice = current.probes.find(probe => probe.selector === revealed.selector);
+          if (!choice || !await hasPaint(page, [choice], baseline, activationBaseline)) return {status:'inconclusive', before, samples};
+        }
         await closing.click({timeout:650});
       }
     }
