@@ -94,10 +94,16 @@ test('extract resumes interrupted captures into a new directory', async t => {
     }
     if (req.url === '/favicon.ico') return res.writeHead(204).end();
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    if (req.url === '/consent') {
+    if (req.url === '/consent' || req.url === '/covered') {
       return res.end(html.replace('</html>', `<div role="dialog" style="position:fixed;top:0;z-index:50">
-        Cookies<button onclick="history.pushState({}, '', '/other'); this.parentNode.remove()">Decline</button>
-      </div></html>`));
+        Cookies<button onclick="dismiss()">Decline</button>
+      </div><script>
+        function dismiss() {
+          document.querySelector('[role=dialog]').remove();
+          if (location.pathname === '/consent') history.pushState({}, '', '/other');
+          else document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0;background:red;z-index:100"></div>');
+        }
+      </script></html>`));
     }
     res.end(html.replace('</html>', `<script>
       fetch('/visit/' + innerWidth);
@@ -215,14 +221,15 @@ test('extract resumes interrupted captures into a new directory', async t => {
     await checkOutput(out);
   });
 
-  for (const route of ['reload', 'consent']) {
-    await t.test(`a document or route change during ${route} invalidates the arrival`, async () => {
+  for (const [route, termination] of [['reload', 'incompatible'], ['consent', 'incompatible'], ['covered', 'unresolved']]) {
+    await t.test(`the ${route} page invalidates the arrival before the initial checkpoint`, async () => {
       const out = await mkdtemp(join(root, `${route}-`));
       const { runs } = await capture(new URL(`/${route}`, url), out, {
         profiles: { mobile: [390, 844] }, openingAttempts: 2, settleMs: 1800,
       });
       assert.equal(runs.mobile.status, 'failed');
-      assert.equal(runs.mobile.entryAvailability.recovery.termination, 'incompatible');
+      assert.equal(runs.mobile.entryAvailability.recovery.termination, termination);
+      if (route === 'covered') assert.equal(runs.mobile.entryAvailability.sawCover, true);
       assert.equal(runs.mobile.entryAvailability.selected, null);
       assert.equal(runs.mobile.checkpoints.length, 0);
     });

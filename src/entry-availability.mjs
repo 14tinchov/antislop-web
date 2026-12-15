@@ -60,7 +60,7 @@ function visualDelta(a,b) {
   return changed/total;
 }
 
-const covered = frame => frame.cover > 0 || frame.paintedCover > 0;
+export const covered = frame => frame.cover > 0 || frame.paintedCover > 0;
 
 export async function observeEntry(page, {save=async()=>{}, maxMs=18000, intervalMs=300, samples=[], compatible=()=>true}={}) {
   const start=performance.now();

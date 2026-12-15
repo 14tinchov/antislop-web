@@ -11,7 +11,7 @@ import { captureOrderedScroll } from './ordered-scroll.mjs';
 import { captureNarrativeVideo } from './narrative-recording.mjs';
 import { observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
-import { entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
+import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
@@ -290,12 +290,17 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           sample.viewport.every((n, i) => n === profiles[name][i]) && sample.scroll.every(n => n === 0);
         const saveAvailability = () => writeFile(join(out, `${name}-availability.json`), JSON.stringify(entryAvailability, null, 2));
         async function confirmOpening() {
-          if (!checkOpening || compatible(await page.evaluate(entryGeometry))) return;
-          entryAvailability.status = 'incompatible';
+          if (!checkOpening) return;
+          const sample = await page.evaluate(entryGeometry);
+          const matches = compatible(sample);
+          if (matches && !covered(sample) && !sample.paintTransition && sample.ready !== 'loading') return;
+          entryAvailability.status = matches ? 'unresolved' : 'incompatible';
+          entryAvailability.sawCover ||= covered(sample);
           entryAvailability.selected = null;
-          entryAvailability.recovery.termination = 'incompatible';
+          entryAvailability.recovery.termination = entryAvailability.status;
+          entryAvailability.recovery.rejectedFrame = sample;
           await saveAvailability();
-          throw new Error(incompatibleOpening);
+          throw new Error(matches ? 'Opening content became covered or unstable.' : incompatibleOpening);
         }
         entryAvailability = checkOpening
           ? await observeProfileOpening(page, { compatible, maxAttempts: openingAttempts, save })
