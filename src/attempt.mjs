@@ -1,0 +1,216 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, mkdir, open, readdir, realpath, rename, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { browserChannel, defaultProfiles } from './capture.mjs';
+import { fingerprint, portableBrief, promptFor } from './style.mjs';
+
+const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
+const names = Object.keys(defaultProfiles);
+const derivedFiles = ['evidence.json.gz', 'style.json', 'motion-grammar.json', 'brief.json', 'prompt.md'];
+const privateFile = { mode: 0o600, flag: 'wx' };
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const json = value => JSON.stringify(value, null, 2) + '\n';
+const dimension = n => Number.isInteger(n) && n > 0 && n <= 4096;
+const validViewport = size => Array.isArray(size) && size.length === 2 && size.every(dimension);
+
+function profilesFor(previous, override) {
+  const profiles = Object.fromEntries(names.map(name => [name, previous?.options.profiles[name] ?? defaultProfiles[name]]));
+  if (override === undefined) return profiles;
+  const [, name, width, height] = /^(desktop|tablet|mobile)=(\d+)x(\d+)$/.exec(override) ?? [];
+  const size = [Number(width), Number(height)];
+  if (!validViewport(size)) throw new Error('--viewport requiere perfil=ANCHOxALTO con dimensiones de 1 a 4096.');
+  return { ...profiles, [name]: size };
+}
+
+async function checkDestination(source, out) {
+  let parent = dirname(out);
+  while (true) {
+    try {
+      const path = relative(source, await realpath(parent));
+      if (path !== '..' && !path.startsWith(`..${sep}`)) throw new Error('--out no puede estar dentro de --resume.');
+      return;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      parent = dirname(parent);
+    }
+  }
+}
+
+async function readRegular(directory, filename) {
+  const handle = await open(join(directory, filename), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error(`Archivo de extracción no válido: ${filename}`);
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function verified(directory, filename, record) {
+  if (!record) return null;
+  try {
+    const bytes = await readRegular(directory, filename);
+    return hash(bytes) === record.sha256 ? bytes : null;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function validate(manifest, target, requested) {
+  const options = manifest?.options;
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  const digest = value => /^[a-f0-9]{64}$/.test(value?.sha256);
+  if (manifest?.version !== 1 || typeof manifest.attemptId !== 'string' || !manifest.attemptId ||
+      !(manifest.previousAttemptId === null || typeof manifest.previousAttemptId === 'string') ||
+      !['capturing', 'deriving', 'complete', 'partial'].includes(manifest.state) ||
+      !record(manifest.profiles) || !record(manifest.derived) || !['chrome', 'chromium'].includes(options?.channel) ||
+      !Object.entries(manifest.derived).every(([file, value]) => derivedFiles.includes(file) && digest(value) &&
+        ['generated', 'reused'].includes(value.provenance)) ||
+      !Number.isInteger(options.settleMs) || options.settleMs < 0 || options.settleMs > 30000 ||
+      !Number.isInteger(options.screenshotTimeoutMs) || options.screenshotTimeoutMs < 8000 || options.screenshotTimeoutMs > 120000 ||
+      !names.every(name => validViewport(options.profiles?.[name])) ||
+      !modes.every(key => typeof options[key] === 'boolean') || (options.motionVideo && !options.fullScroll)) {
+    throw new Error('manifest.json no válido o incompatible.');
+  }
+  for (const [name, row] of Object.entries(manifest.profiles)) {
+    if (!names.includes(name) || !['failed', 'captured'].includes(row?.status) || typeof row.eligible !== 'boolean' ||
+        !['captured', 'reused'].includes(row.provenance) || typeof row.browser !== 'string' || !row.browser ||
+        !isDeepStrictEqual(row.viewport, options.profiles[name]) || !record(row.artifacts) ||
+        !Object.entries(row.artifacts).every(([file, value]) => profileFile(name, file) && digest(value))) {
+      throw new Error('Perfil de manifest.json no válido.');
+    }
+  }
+  if (manifest.target !== target) throw new Error('--resume requiere la misma URL.');
+  if (modes.some(key => requested[key] && !options[key])) throw new Error('--resume no permite ampliar los permisos de captura.');
+}
+
+function profileSettings(name, options) {
+  const keys = ['channel', 'settleMs', 'screenshotTimeoutMs', ...(name === 'tablet' ? [] : modes)];
+  return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
+}
+
+function eligible(name, run, options) {
+  if (run.status !== 'captured') return false;
+  if (name === 'tablet') return true;
+  const gesture = name === 'mobile' ? run.touch : run.wheel;
+  if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) return false;
+  if (options.fullScroll && run.orderedScroll?.status !== 'captured') return false;
+  return !options.motionVideo || (run.orderedScroll?.motionVideo?.status === 'captured' &&
+    (name !== 'desktop' || run.narrativeVideo?.status === 'captured'));
+}
+
+function profileFile(name, file) {
+  if (!file.startsWith(`${name}-`)) return false;
+  const tail = file.slice(name.length + 1);
+  return /^(availability|viewport-recovery|run)\.json$/.test(tail) ||
+    /^(motion|narrative)\.webm$/.test(tail) ||
+    /^(arrival|initial|after-one-screen|middle|bottom|reduced-motion|focus|hover|menu)\.png$/.test(tail) ||
+    /^(availability-\d+|viewport-(return|landscape)-\d+|hero-(entry|scroll|hold)-\d+)\.png$/.test(tail) ||
+    /^(before-)?(wheel|touch-swipe)\.png$/.test(tail) ||
+    /^(ordered-)?consent-(before|after)\.png$/.test(tail) ||
+    /^navigation-(early|intermediate|settled|return)\.png$/.test(tail) ||
+    /^painted-(initial|hold|hover|(forward|reverse)-(active|settled))\.png$/.test(tail) ||
+    /^(ordered-scroll|motion-frame)-\d+\.png$/.test(tail);
+}
+
+export async function startAttempt(target, out, requested, resume, viewport) {
+  const source = resume && await realpath(resume);
+  const previous = source && JSON.parse(await readRegular(source, 'manifest.json'));
+  requested = { ...requested, fullScroll: requested.fullScroll || requested.motionVideo };
+  if (source) {
+    validate(previous, target, requested);
+    await checkDestination(source, resolve(out));
+  }
+  const options = { ...requested, channel: browserChannel, profiles: profilesFor(previous, viewport),
+    settleMs: requested.settleMs ?? previous?.options.settleMs ?? 2900,
+    screenshotTimeoutMs: requested.screenshotTimeoutMs ?? previous?.options.screenshotTimeoutMs ?? 8000 };
+  const manifest = { version: 1, attemptId: randomUUID(), previousAttemptId: previous?.attemptId ?? null,
+    target, options, state: 'capturing', profiles: {}, derived: {} };
+  await mkdir(dirname(resolve(out)), { recursive: true });
+  await mkdir(out, { mode: 0o700 });
+
+  async function save() {
+    const temp = join(out, '.manifest.tmp');
+    await writeFile(temp, json(manifest), privateFile);
+    await rename(temp, join(out, 'manifest.json'));
+  }
+  await save();
+
+  async function checkpoint(name, run, browser) {
+    const viewport = options.profiles[name];
+    const files = (await readdir(out)).filter(file => profileFile(name, file));
+    const runFile = `${name}-run.json`;
+    const snapshot = JSON.stringify({ name, target, settings: profileSettings(name, options), browser, files, run });
+    await writeFile(join(out, runFile), snapshot, privateFile);
+    const artifacts = { [runFile]: { sha256: hash(snapshot) } };
+    for (const file of files) artifacts[file] = { sha256: hash(await readRegular(out, file)) };
+    manifest.profiles[name] = { status: run.status, eligible: eligible(name, run, options),
+      provenance: 'captured', viewport, browser, artifacts };
+    await save();
+  }
+
+  async function restore(name) {
+    const row = previous?.profiles[name];
+    if (!row?.eligible || row.status !== 'captured') return null;
+    const settings = profileSettings(name, options);
+    if (!isDeepStrictEqual(settings, profileSettings(name, previous.options))) return null;
+    const runFile = `${name}-run.json`;
+    const bytes = await verified(source, runFile, row.artifacts[runFile]);
+    if (!bytes) return null;
+    const snapshot = JSON.parse(bytes);
+    const { run, files } = snapshot;
+    if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
+        !isDeepStrictEqual(snapshot.settings, settings) || !eligible(name, run, options)) return null;
+    const copies = new Map([[runFile, bytes]]);
+    for (const file of files) {
+      if (!profileFile(name, file)) throw new Error('Archivo de perfil no válido.');
+      const data = await verified(source, file, row.artifacts[file]);
+      if (!data) return null;
+      copies.set(file, data);
+    }
+    for (const [file, data] of copies) await writeFile(join(out, file), data, privateFile);
+    manifest.profiles[name] = { ...row, provenance: 'reused' };
+    await save();
+    return run;
+  }
+
+  async function derive(file, reusable, produce) {
+    const bytes = reusable && await verified(source, file, previous.derived[file]);
+    const value = bytes ? (file.endsWith('.json') ? JSON.parse(bytes) : bytes) : await produce();
+    const data = bytes || (file.endsWith('.json') ? json(value) : value);
+    await writeFile(join(out, file), data, privateFile);
+    manifest.derived[file] = { sha256: hash(data), provenance: bytes ? 'reused' : 'generated' };
+    await save();
+    return value;
+  }
+
+  async function finish(evidence) {
+    manifest.state = 'deriving';
+    const reused = file => manifest.derived[file].provenance === 'reused';
+    const allReused = names.every(name => manifest.profiles[name].provenance === 'reused');
+    await derive('evidence.json.gz', allReused, () => promisify(gzip)(JSON.stringify(evidence)));
+    const measured = await derive('style.json', reused('evidence.json.gz'), () => fingerprint(evidence));
+    if (options.fullScroll) {
+      await derive('motion-grammar.json', reused('evidence.json.gz'), async () => {
+        const { motionGrammar } = await import('./motion-grammar.mjs');
+        return motionGrammar(evidence);
+      });
+    }
+    const brief = await derive('brief.json', reused('style.json'), async () => {
+      const brief = portableBrief(measured);
+      if (options.fullScroll) {
+        const { summarizeOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
+        brief.orderedScroll = Object.fromEntries(['desktop', 'mobile'].map(name => [name, summarizeOrderedScroll(evidence.runs[name]?.orderedScroll)]));
+      }
+      return brief;
+    });
+    await derive('prompt.md', reused('brief.json'), () => promptFor(brief));
+    manifest.state = names.every(name => manifest.profiles[name].eligible) ? 'complete' : 'partial';
+    await save();
+  }
+
+  return { options, restore, checkpoint, finish, get browser() { return manifest.profiles.desktop.browser; } };
+}

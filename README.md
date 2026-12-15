@@ -71,6 +71,27 @@ The check does not install software or contact a model provider. Optional
 vision support depends on your host and model. You can run the local example
 without either.
 
+## Resume a private extraction
+
+Set `URL` to the authorized page. If the first command stops, run the
+second command with the same URL and a new output directory.
+
+```sh
+npm run style -- extract "$URL" --out runs/original
+npm run style -- extract "$URL" --resume runs/original --out runs/retry
+```
+
+Keep both directories private. `manifest.json` records the settings,
+the source attempt, and file hashes. The CLI checks each profile before
+reuse. If all captures are valid, it can finish without a browser.
+Missing or damaged captures can cause the CLI to visit the page again.
+The previous directory stays intact.
+
+To change only the mobile size, add `--viewport mobile=400x860` to the
+second command. Repeat the original capture flags, such as `--full-scroll`,
+to keep the same scope. Start a separate authorized extraction to add a
+capture mode or to refresh a page that changed at the same URL.
+
 ## Check coverage before analysis
 
 Read an existing extraction without opening a browser or calling a model.
