@@ -11,7 +11,7 @@ import { captureOrderedScroll } from './ordered-scroll.mjs';
 import { captureNarrativeVideo } from './narrative-recording.mjs';
 import { observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
-import { observeEntry, probeViewportRecovery } from './entry-availability.mjs';
+import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
@@ -130,7 +130,7 @@ function frame(checkViewport) {
       duration, delay, easing, iterations: Number.isFinite(iterations) ? iterations : 'infinite',
       keyframes: effect.getKeyframes() }];
   });
-  return { scrollY, time: performance.now(), animations };
+  return { scrollY, time: performance.now(), animations, ...(checkViewport && { timeOrigin: performance.timeOrigin }) };
 }
 
 function motionNodes() {
@@ -216,7 +216,7 @@ async function observeOpening(context, target, settleMs) {
 }
 
 export async function capture(target, out, { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false,
-  fullScroll = false, motionVideo = false, profiles = defaultProfiles } = {}, attempt) {
+  fullScroll = false, motionVideo = false, profiles = defaultProfiles, openingAttempts } = {}, attempt) {
   fullScroll ||= motionVideo;
   const channel = browserChannel;
   let browser;
@@ -250,6 +250,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
       const pending = [];
       const checkpoints = [];
       const visual = {};
+      let entryAvailability;
       try {
         await isolateLocal(context);
         const page = await context.newPage();
@@ -272,21 +273,41 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         });
         const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 25000 });
         if (response && !response.ok()) throw new Error(`HTTP ${response.status()}`);
+        const openingUrl = page.url();
         const arrival = await page.evaluate(frame, true);
         const intro = `${name}-arrival.png`;
         await page.screenshot({ path: join(out, intro), timeout: screenshotTimeoutMs });
         const openedAt = Date.now();
         const fontsReady = await settle(page);
         await page.waitForTimeout(Math.max(0, settleMs - (Date.now() - openedAt)));
-        const entryAvailability = await observeEntry(page, {
-          save: async (sample, png) => {
-            sample.image = `${name}-availability-${sample.id}.png`;
-            await writeFile(join(out, sample.image), png);
-          },
-        });
-        await writeFile(join(out, `${name}-availability.json`), JSON.stringify(entryAvailability, null, 2));
+        const save = async (sample, png) => {
+          sample.image = `${name}-availability-${sample.id}.png`;
+          await writeFile(join(out, sample.image), png);
+        };
+        const checkOpening = !!attempt || openingAttempts !== undefined;
+        const incompatibleOpening = 'Opening URL, document, viewport or scroll position changed.';
+        const compatible = sample => page.url() === openingUrl && sample.timeOrigin === arrival.timeOrigin &&
+          sample.viewport.every((n, i) => n === profiles[name][i]) && sample.scroll.every(n => n === 0);
+        const saveAvailability = () => writeFile(join(out, `${name}-availability.json`), JSON.stringify(entryAvailability, null, 2));
+        async function confirmOpening() {
+          if (!checkOpening) return;
+          const sample = await page.evaluate(entryGeometry);
+          const matches = compatible(sample);
+          if (matches && !covered(sample) && !sample.paintTransition && sample.ready !== 'loading') return;
+          entryAvailability.status = matches ? 'unresolved' : 'incompatible';
+          entryAvailability.sawCover ||= covered(sample);
+          entryAvailability.selected = null;
+          entryAvailability.recovery.termination = entryAvailability.status;
+          entryAvailability.recovery.rejectedFrame = sample;
+          await saveAvailability();
+          throw new Error(matches ? 'Opening content became covered or unstable.' : incompatibleOpening);
+        }
+        entryAvailability = checkOpening
+          ? await observeProfileOpening(page, { compatible, maxAttempts: openingAttempts, save })
+          : await observeEntry(page, { save });
+        await saveAvailability();
         if (entryAvailability.status !== 'available-candidate') {
-          if (name === 'tablet') {
+          if (name === 'tablet' && openingAttempts === undefined && entryAvailability.status === 'unresolved') {
             const recovery = await probeViewportRecovery(page, { initial: entryAvailability, save: async (phase, sample, png) => {
               sample.image = `${name}-viewport-${phase}-${sample.id}.png`;
               await writeFile(join(out, sample.image), png);
@@ -297,13 +318,15 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
               continue;
             }
           }
-          throw new Error('Entry availability unresolved');
+          if (entryAvailability.status === 'incompatible') throw new Error(incompatibleOpening);
+          throw new Error(entryAvailability.reason ?? 'Entry availability unresolved');
         }
         const consent = await observeConsent(page, async label => {
           const screenshot = `${name}-${label}.png`;
           await page.screenshot({ path: join(out, screenshot), timeout: screenshotTimeoutMs });
           return screenshot;
         }).catch(() => ({ status: 'changed-or-inconclusive' }));
+        await confirmOpening();
         const nodes = await page.evaluateHandle(motionNodes);
         let previous = await frames(page, nodes);
         let evidence, typography, paintedContrast;
@@ -323,11 +346,13 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           const late = await page.evaluate(frame);
           const screenshot = `${name}-${label}.png`;
           if (label === 'initial') {
+            await confirmOpening();
             evidence = await page.evaluate(inspect);
             typography = await captureTypography(page);
           }
           const scene = scenes ? await page.evaluate(sceneGeometry).catch(() => null) : null;
           const png = await page.screenshot({ path: join(out, screenshot), timeout: screenshotTimeoutMs });
+          if (label === 'initial') await confirmOpening();
           if (label === 'initial' || (label === 'after-one-screen' && late.scrollY > 0)) {
             const composition = label === 'initial' ? firstViewComposition(evidence) : null;
             let rendered = null;
@@ -453,7 +478,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           ...(heroVisual && { heroVisual }), ...(orderedScroll && { orderedScroll }), ...(narrativeVideo && { narrativeVideo }),
           assets: [...assets.values()], failures: [...failures], pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } catch (e) {
-        runs[name] = { status: 'failed', reason: e.message, checkpoints, failures: [...failures],
+        runs[name] = { status: 'failed', reason: e.message, entryAvailability, checkpoints, failures: [...failures],
           pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } finally {
         await attempt?.checkpoint(name, runs[name], browser.version());

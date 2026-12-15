@@ -14,7 +14,7 @@ const usage = `Usage:
   npm run --silent style -- coverage <extraction>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
   npm run style -- prepare <extraction> --out <new private directory> [--roles <id,id>] [--max-calls <n>] [--no-model]
-  npm run style -- extract <public URL> --out <new directory> [--resume <previous extraction>] [--viewport mobile=400x860] [--settle-ms <0-30000>]
+  npm run style -- extract <public URL> --out <new directory> [--resume <previous extraction>] [--viewport mobile=400x860] [--settle-ms <0-30000>] [--opening-attempts <1-3>]
   npm run style -- compare <URL or local HTML file> --reference <extraction> --out <new directory> [--settle-ms <0-30000>]
   npm run style -- analyze <extraction> --out <new directory> [--model <provider/model>] [--roles <id,id>] [--max-calls <n>] [--no-model] [--agents|--media-layers|--opening-map] [--skill-library <directory>]
   npm run style -- plan <extraction> --out <new directory> [--model <provider/model>] [--checks <checks.json>]
@@ -155,7 +155,7 @@ async function main() {
       plan: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
-      resume: { type: 'string' }, viewport: { type: 'string', multiple: true },
+      resume: { type: 'string' }, viewport: { type: 'string', multiple: true }, 'opening-attempts': { type: 'string', multiple: true },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' } },
   });
@@ -170,8 +170,12 @@ async function main() {
     ...(limit !== undefined && { maxCalls: Number(limit) }),
     ...(values['no-model'] && { noModel: true }),
   } : undefined;
-  if ((command !== 'extract' && (values.resume !== undefined || values.viewport)) ||
+  const openingAttempts = values['opening-attempts'];
+  if ((command !== 'extract' && (values.resume !== undefined || values.viewport || openingAttempts)) ||
       (values.resume !== undefined && !values.resume.trim()) || values.viewport?.length > 1) throw new Error(usage);
+  if (openingAttempts && (openingAttempts.length !== 1 || !/^[1-3]$/.test(openingAttempts[0]))) {
+    throw new Error('--opening-attempts must be an integer between 1 and 3.');
+  }
   if (command === 'visual-plan' || command === 'visual-check') {
     const checking = command === 'visual-check';
     if (positionals.length !== 2 || Object.keys(values).length !== Number(checking) ||
@@ -241,6 +245,7 @@ async function main() {
   if (command === 'analyze') return analyze(input, values.out, values.model, values, policy);
   if (!captures) return planOrReview(command, input, values);
   const options = { profiles, settleMs: wait === undefined ? inheritedWait : Number(wait),
+    ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
     screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
     gestureFrames: values['gesture-frames'] === true, fullScroll: values['full-scroll'] === true || reference?.settings?.fullScroll === true,
     motionVideo: values['motion-video'] === true || reference?.settings?.motionVideo === true };
@@ -271,7 +276,7 @@ async function main() {
   const runs = Object.entries(evidence.runs);
   let complete = 0;
   for (const [name, run] of runs) {
-    const gaps = captureGaps(name, run, evidence.settings);
+    const gaps = captureGaps(name, run, evidence.settings, { checkOpening: command === 'extract' });
     if (!gaps.length) complete++;
     for (const gap of gaps) console.error(`${name}: ${gap}`);
   }

@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
+import { openingGap } from './coverage.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
@@ -71,6 +72,7 @@ function validate(manifest, target, requested) {
       !Object.entries(manifest.derived).every(([file, value]) => derivedFiles.includes(file) && digest(value) &&
         ['generated', 'reused'].includes(value.provenance)) ||
       !Number.isInteger(options.settleMs) || options.settleMs < 0 || options.settleMs > 30000 ||
+      (options.openingAttempts !== undefined && ![1, 2, 3].includes(options.openingAttempts)) ||
       !Number.isInteger(options.screenshotTimeoutMs) || options.screenshotTimeoutMs < 8000 || options.screenshotTimeoutMs > 120000 ||
       !names.every(name => validViewport(options.profiles?.[name])) ||
       !modes.every(key => typeof options[key] === 'boolean') || (options.motionVideo && !options.fullScroll)) {
@@ -93,10 +95,16 @@ function profileSettings(name, options) {
   return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
 }
 
-export function captureGaps(name, run, options) {
-  if (run.status !== 'captured') return [run.reason];
-  if (name === 'tablet') return [];
-  const gaps = [];
+export function captureGaps(name, run, options, { checkOpening = true } = {}) {
+  if (run.status !== 'captured') {
+    const recovery = run.entryAvailability?.recovery;
+    return [recovery?.termination === 'exhausted'
+      ? `${run.reason}. Opening attempts exhausted (${recovery.attempts.length}/${recovery.maxAttempts}).`
+      : run.reason];
+  }
+  const opening = checkOpening && openingGap(run, options.profiles[name]);
+  const gaps = opening ? [opening] : [];
+  if (name === 'tablet') return gaps;
   const gesture = name === 'mobile' ? run.touch : run.wheel;
   if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) gaps.push('Missing gesture frames');
   if (options.fullScroll && run.orderedScroll?.status !== 'captured') {
@@ -136,6 +144,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
   const options = { ...requested, channel: browserChannel, profiles: profilesFor(previous?.options.profiles, viewport),
     settleMs: requested.settleMs ?? previous?.options.settleMs ?? 2900,
     screenshotTimeoutMs: requested.screenshotTimeoutMs ?? previous?.options.screenshotTimeoutMs ?? 8000 };
+  if (previous?.options.openingAttempts !== undefined) options.openingAttempts ??= 1;
   const manifest = { version: 1, attemptId: randomUUID(), previousAttemptId: previous?.attemptId ?? null,
     target, options, state: 'capturing', profiles: {}, derived: {} };
   await mkdir(dirname(resolve(out)), { recursive: true });

@@ -26,9 +26,16 @@ export function motionPair(early, late) {
     Number.isFinite(frame.scrollY) && Array.isArray(frame.animations));
 }
 
-function openingGap(run, size, viewportGap) {
+function profileViewportGap(run, size) {
+  if (run?.status !== 'captured') return 'No successful capture for this profile.';
+  if (list(size).length !== 2 || !size.every(n => Number.isFinite(n) && n > 0) || !matches(run.viewport, size))
+    return 'The recorded viewport does not match the requested size.';
+  return list(run.samples).some(s => s?.inViewport === true) ? null : 'No visible sample in this viewport.';
+}
+
+export function openingGap(run, size, viewportGap = profileViewportGap(run, size)) {
   const entry = run?.entryAvailability;
-  if (entry?.status === 'unresolved' && list(entry.samples).some(s => s?.phase === 'loading-candidate'))
+  if (entry?.status === 'unresolved' && (entry.sawCover || list(entry.samples).some(s => s?.phase === 'loading-candidate')))
     return 'A loading cover was observed without a confirmed content opening.';
   if (viewportGap) return viewportGap;
   const sample = list(entry?.samples)[entry?.selected];
@@ -59,10 +66,7 @@ function assessProfile(name, run, settings) {
   const size = settings.profiles?.[name];
   const scheduled = Object.hasOwn(settings.profiles ?? {}, name);
   const ordered = (settings.fullScroll === true || settings.motionVideo === true) && (desktop || mobile);
-  const viewportGap = run?.status !== 'captured' ? 'No successful capture for this profile.'
-    : list(size).length !== 2 || !size.every(n => Number.isFinite(n) && n > 0) || !matches(run.viewport, size)
-      ? 'The recorded viewport does not match the requested size.'
-      : !list(run.samples).some(s => s?.inViewport === true) ? 'No visible sample in this viewport.' : null;
+  const viewportGap = profileViewportGap(run, size);
   function state(inScope, reason, gap) {
     if (!scheduled || !inScope) return { status: 'not-applicable', reason: 'Outside the capture schedule.' };
     if (gap) return { status: 'unverified', reason: gap };
