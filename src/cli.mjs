@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
-import { startAttempt } from './attempt.mjs';
+import { captureGaps, profilesFor, startAttempt } from './attempt.mjs';
 import { compare, fingerprint, portableBrief } from './style.mjs';
 
 const usage = `Uso:
@@ -213,6 +213,7 @@ async function main() {
   }
   const target = captures ? await location(input, command === 'compare') : null;
   const reference = command === 'compare' ? await readEvidence(values.reference) : null;
+  const profiles = reference ? profilesFor(reference.settings?.profiles) : undefined;
   const referenceWait = reference?.settings?.firstViewWaitMs;
   const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
   if (command === 'extract') {
@@ -223,7 +224,7 @@ async function main() {
   }
   if (command === 'analyze') return analyze(input, values.out, values.model, values);
   if (!captures) return planOrReview(command, input, values);
-  const options = { settleMs: wait === undefined ? inheritedWait : Number(wait),
+  const options = { profiles, settleMs: wait === undefined ? inheritedWait : Number(wait),
     screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
     gestureFrames: values['gesture-frames'] === true, fullScroll: values['full-scroll'] === true || reference?.settings?.fullScroll === true,
     motionVideo: values['motion-video'] === true || reference?.settings?.motionVideo === true };
@@ -251,16 +252,15 @@ async function main() {
   } else {
     await attempt.finish(evidence);
   }
-  const failed = Object.entries(evidence.runs).filter(([, run]) => run.status !== 'captured');
-  console.log(`${join(values.out, output)} (${3 - failed.length}/3 perfiles capturados)`);
-  for (const [name, run] of failed) console.error(`${name}: ${run.reason}`);
-  const incompleteScroll = evidence.settings.fullScroll ? ['desktop','mobile'].filter(name => evidence.runs[name]?.orderedScroll?.status !== 'captured') : [];
-  for (const name of incompleteScroll) console.error(`${name}: recorrido completo ${evidence.runs[name]?.orderedScroll?.termination ?? 'no disponible'}`);
-  const incompleteVideo=evidence.settings.motionVideo?['desktop','mobile'].filter(name=>evidence.runs[name]?.orderedScroll?.motionVideo?.status!=='captured'):[];
-  for(const name of incompleteVideo)console.error(`${name}: video temporal ${evidence.runs[name]?.orderedScroll?.motionVideo?.status??'no disponible'}`);
-  const incompleteNarrative = evidence.settings.narrativeVideo && evidence.runs.desktop?.narrativeVideo?.status !== 'captured';
-  if (incompleteNarrative) console.error('desktop: video narrativo ' + (evidence.runs.desktop?.narrativeVideo?.termination ?? 'no disponible'));
-  if (failed.length || incompleteScroll.length || incompleteVideo.length || incompleteNarrative) process.exitCode = 2;
+  const runs = Object.entries(evidence.runs);
+  let complete = 0;
+  for (const [name, run] of runs) {
+    const gaps = captureGaps(name, run, evidence.settings);
+    if (!gaps.length) complete++;
+    for (const gap of gaps) console.error(`${name}: ${gap}`);
+  }
+  console.log(`${join(values.out, output)} (${complete}/${runs.length} perfiles capturados)`);
+  if (complete < runs.length) process.exitCode = 2;
 }
 
 main().catch(error => {

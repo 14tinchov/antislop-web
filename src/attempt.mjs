@@ -15,8 +15,9 @@ const json = value => JSON.stringify(value, null, 2) + '\n';
 const dimension = n => Number.isInteger(n) && n > 0 && n <= 4096;
 const validViewport = size => Array.isArray(size) && size.length === 2 && size.every(dimension);
 
-function profilesFor(previous, override) {
-  const profiles = Object.fromEntries(names.map(name => [name, previous?.options.profiles[name] ?? defaultProfiles[name]]));
+export function profilesFor(saved = defaultProfiles, override) {
+  if (!names.every(name => validViewport(saved?.[name]))) throw new Error('Invalid reference viewport.');
+  const profiles = Object.fromEntries(names.map(name => [name, saved[name]]));
   if (override === undefined) return profiles;
   const [, name, width, height] = /^(desktop|tablet|mobile)=(\d+)x(\d+)$/.exec(override) ?? [];
   const size = [Number(width), Number(height)];
@@ -92,14 +93,22 @@ function profileSettings(name, options) {
   return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
 }
 
-function eligible(name, run, options) {
-  if (run.status !== 'captured') return false;
-  if (name === 'tablet') return true;
+export function captureGaps(name, run, options) {
+  if (run.status !== 'captured') return [run.reason];
+  if (name === 'tablet') return [];
+  const gaps = [];
   const gesture = name === 'mobile' ? run.touch : run.wheel;
-  if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) return false;
-  if (options.fullScroll && run.orderedScroll?.status !== 'captured') return false;
-  return !options.motionVideo || (run.orderedScroll?.motionVideo?.status === 'captured' &&
-    (name !== 'desktop' || run.narrativeVideo?.status === 'captured'));
+  if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) gaps.push('Missing gesture frames');
+  if (options.fullScroll && run.orderedScroll?.status !== 'captured') {
+    gaps.push(`recorrido completo ${run.orderedScroll?.termination ?? 'no disponible'}`);
+  }
+  if (options.motionVideo && run.orderedScroll?.motionVideo?.status !== 'captured') {
+    gaps.push(`video temporal ${run.orderedScroll?.motionVideo?.status ?? 'no disponible'}`);
+  }
+  if (options.motionVideo && name === 'desktop' && run.narrativeVideo?.status !== 'captured') {
+    gaps.push(`video narrativo ${run.narrativeVideo?.termination ?? 'no disponible'}`);
+  }
+  return gaps;
 }
 
 function profileFile(name, file) {
@@ -124,7 +133,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
     validate(previous, target, requested);
     await checkDestination(source, resolve(out));
   }
-  const options = { ...requested, channel: browserChannel, profiles: profilesFor(previous, viewport),
+  const options = { ...requested, channel: browserChannel, profiles: profilesFor(previous?.options.profiles, viewport),
     settleMs: requested.settleMs ?? previous?.options.settleMs ?? 2900,
     screenshotTimeoutMs: requested.screenshotTimeoutMs ?? previous?.options.screenshotTimeoutMs ?? 8000 };
   const manifest = { version: 1, attemptId: randomUUID(), previousAttemptId: previous?.attemptId ?? null,
@@ -147,7 +156,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
     await writeFile(join(out, runFile), snapshot, privateFile);
     const artifacts = { [runFile]: { sha256: hash(snapshot) } };
     for (const file of files) artifacts[file] = { sha256: hash(await readRegular(out, file)) };
-    manifest.profiles[name] = { status: run.status, eligible: eligible(name, run, options),
+    manifest.profiles[name] = { status: run.status, eligible: captureGaps(name, run, options).length === 0,
       provenance: 'captured', viewport, browser, artifacts };
     await save();
   }
@@ -163,7 +172,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
     const snapshot = JSON.parse(bytes);
     const { run, files } = snapshot;
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
-        !isDeepStrictEqual(snapshot.settings, settings) || !eligible(name, run, options)) return null;
+        !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
     const copies = new Map([[runFile, bytes]]);
     for (const file of files) {
       if (!profileFile(name, file)) throw new Error('Archivo de perfil no válido.');

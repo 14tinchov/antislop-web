@@ -59,7 +59,9 @@ test('extract resumes interrupted captures into a new directory', async t => {
   t.after(() => rm(root, { recursive: true, force: true }));
   const html = await readFile(new URL('../examples/synthetic.html', import.meta.url), 'utf8');
   const visits = new Set();
+  let failTouchProbe = false;
   const server = createServer((req, res) => {
+    if (failTouchProbe && req.url === '/' && visits.has(400)) return res.writeHead(503).end();
     if (req.url.startsWith('/visit/')) {
       const width = Number(req.url.slice('/visit/'.length));
       visits.add(width);
@@ -128,6 +130,22 @@ test('extract resumes interrupted captures into a new directory', async t => {
     const next = join(root, 'same-size');
     await resume(next, { from: out, browser: false });
     await checkOutput(next, [400, 860]);
+  });
+
+  await t.test('compare matches the resized reference and reports missing gesture frames', async () => {
+    const out = join(root, 'comparison');
+    visits.clear();
+    failTouchProbe = true;
+    try {
+      await assert.rejects(run(process.execPath, [cli, 'compare', url, '--reference', join(root, 'resized'),
+        '--out', out, '--gesture-frames'], { env }), { code: 2, stderr: /mobile: .*gesture/i });
+    } finally {
+      failTouchProbe = false;
+    }
+    const { runs } = JSON.parse(gunzipSync(await readFile(join(out, 'evidence.json.gz'))));
+    assert.deepEqual(runs.mobile.viewport, [400, 860]);
+    assert.equal(runs.mobile.status, 'captured');
+    assert.equal(runs.mobile.touch.status, 'unavailable');
   });
 
   await t.test('a corrupt screenshot recaptures only its profile without repairing the source', async () => {
