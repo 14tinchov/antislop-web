@@ -1,6 +1,7 @@
 import { consentFact, navigationFact, singleScreenFact } from './editorial-state.mjs';
 import { compositingFacts } from './optical-compositing.mjs';
 import { portablePaintedContrast } from './painted-text-contrast.mjs';
+import { orderedGraphics } from './ordered-scroll-analysis.mjs';
 const tags = new Set('a button input summary details dialog nav header main footer section article h1 h2 h3 p img svg canvas video picture figure'.split(' '));
 const tag = value => tags.has(value) ? value : 'other';
 const round = value => Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
@@ -140,6 +141,7 @@ export function specialistFacts(capture, measured) {
     const videoScenes = videoCheckpoints(run);
     const openingAnimation = openingAnimationFacts(run);
     const singleScreen = singleScreenFact(run, profile);
+    const graphics = run.orderedScroll && orderedGraphics(run.orderedScroll);
     profiles[profile] = {
       status: 'captured', viewport: run.viewport,
       captureDelayMs: capture.settings?.firstViewWaitMs ?? null,
@@ -147,6 +149,7 @@ export function specialistFacts(capture, measured) {
       ...(singleScreen && {singleScreen:true}),
       coverage: { capped: !!run.capped, failedRequests: run.failures.length, pageErrors: run.pageErrors?.length ?? null },
       opening: anchors(run),
+      ...(graphics?.technicalSignals.elements.length && { complexGraphics: graphics }),
       consent: consentFact(run.consent),
       compositing: compositingFacts(run),
       paintedContrast: portablePaintedContrast(run.paintedContrast),

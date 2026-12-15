@@ -2,7 +2,7 @@ import { assessCoverage, motionPair } from './coverage.mjs';
 
 const phases = {
   behavior: ['interaction', 'wheel', 'touch', 'hover', 'focus', 'menu'],
-  motion: ['motion'],
+  motion: ['motion', 'orderedScroll'],
   openingReveal: ['heroMotion'],
   openingScroll: ['viewport'],
 };
@@ -65,6 +65,8 @@ function observedInput(run, facts, coverage, images, profile, gaps) {
 }
 
 function observedMotion(run, facts, coverage, images, profile) {
+  if (coverage.orderedScroll.status === 'measured' && facts.complexGraphics?.visibleEffects.status === 'changed')
+    return 'stationary-paint-change';
   const initial = run.checkpoints.find(c => c.action === 'initial');
   if (motionPair(run.arrival, initial?.late) && run.arrival.scrollY === initial.late.scrollY &&
       changedPixels(images.get(`${profile}-arrival`), images.get(`${profile}-initial`))) return 'arrival-paint-change';
