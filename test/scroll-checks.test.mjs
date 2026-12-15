@@ -14,7 +14,7 @@ function run(inputMethod = 'wheel', node = 1) {
     rows: [{ id: node, parent: 0, kind: 'media', position: 'static', text: 'private-text',
       box: [y / 2, 400 - y * .75, 100, 80], opacity: y / 480, transform: `matrix(1,0,0,1,0,${y / 4})` }],
   }));
-  return { viewport, orderedScroll: { status: 'captured', termination: 'bottom', inputMethod, frames } };
+  return { viewport, orderedScroll: { status: 'captured', termination: 'bottom', consent: { status: 'not-observed' }, inputMethod, frames } };
 }
 
 const plan = (capture, profile = 'desktop') => JSON.parse(JSON.stringify(scrollPlan(capture, profile)));
@@ -94,6 +94,13 @@ test('wheel and touch comparisons apply their own pixel tolerance', () => {
   }
 });
 
+test('the transition into a hold and the final settle cannot hide an excursion', () => {
+  const candidate = run();
+  for (const frame of candidate.orderedScroll.frames.slice(2, -1)) frame.rows[0].box[0] += 100;
+  const failures = compareScroll(plan(run()), plan(candidate), 'desktop').filter(row => row.status === 'failed');
+  assert.deepEqual(failures.map(row => row.property), ['frame2.settled.dx', 'frame7.end.dx']);
+});
+
 test('missing, interrupted, unmatched or ambiguous journeys cannot establish a verdict', () => {
   const expected = plan(run());
   for (const change of [
@@ -105,6 +112,9 @@ test('missing, interrupted, unmatched or ambiguous journeys cannot establish a v
     t => t.frames[4].input = 160,
     t => delete t.frames[4].input,
     t => t.inputMethod = 'touch',
+    t => t.consent.status = 'changed-or-inconclusive',
+    t => t.consent.status = 'dismissed-comparable',
+    t => delete t.consent,
     t => t.termination = 'limit',
     t => t.frames[4].truncated = true,
     t => t.frames[4].viewport = [],

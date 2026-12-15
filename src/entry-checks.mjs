@@ -78,13 +78,17 @@ function covers(times, track, jitter) {
       ms - times[i - 1] <= (ms < switchMs ? earlyMs : lateMs) + jitter);
 }
 
-function valueAt(path, t) {
-  if (t <= path[0][0]) return path[0][1];
-  if (t >= path.at(-1)[0]) return path.at(-1)[1];
+function sampleError(path, t, value) {
+  if (t <= path[0][0]) return Math.abs(path[0][1] - value);
+  if (t >= path.at(-1)[0]) return Math.abs(path.at(-1)[1] - value);
   const i = path.findIndex(([ms]) => ms >= t);
   const [start, a] = path[i - 1];
   const [end, b] = path[i];
-  return a + (b - a) * (t - start) / (end - start);
+  if (t === end) return Math.abs(b - value);
+  if (i === 1 || i === path.length - 1) {
+    return Math.max(0, Math.min(a, b) - value, value - Math.max(a, b));
+  }
+  return Math.abs(a + (b - a) * (t - start) / (end - start) - value);
 }
 
 function intervalGap([a, b], [c, d]) {
@@ -129,8 +133,8 @@ export function compareEntry(expected, actual, profile) {
       const shift = intervalGap(track.onsetMs, candidate.onsetMs) > 0
         ? midpoint(candidate.onsetMs) - midpoint(track.onsetMs) : 0;
       const errors = [
-        ...track.path.map(([t, v]) => Math.abs(valueAt(candidate.path, t + shift) - v)),
-        ...candidate.path.map(([t, v]) => Math.abs(valueAt(track.path, t - shift) - v)),
+        ...track.path.map(([t, v]) => sampleError(candidate.path, t + shift, v)),
+        ...candidate.path.map(([t, v]) => sampleError(track.path, t - shift, v)),
       ];
       compare(role, `${property}.trajectory`, track.path, candidate.path, tolerance, Math.max(...errors));
     }
