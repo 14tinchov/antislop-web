@@ -105,18 +105,20 @@ test('correct a late CSS entrance while protecting the original title width', as
     for (const { ms, targets } of copy.runs.desktop.heroVisual.dom.opening) {
       delays.forEach((delay, i) => targets.push({
         id: i + 2, role: 'visual', visible: true, box: [10, 150 + i * 100, 80, 80],
-        opacity: Math.min(1, Math.max(0, (ms - delay) / 300)),
+        opacity: delay === null ? 1 : Math.min(1, Math.max(0, (ms - delay) / 300)),
       }));
     }
     return copy;
   }
-  const ambiguous = await run('swapped', 200, {
-    plan: visualPlan(reference, withPair(reserved, [100, 100])),
-    baseline: { ...baseline, evidence: withPair(baseline.evidence, [100, 400]) },
-    observe: async ({ artifact }) => withPair(await capture(page, artifact), [400, 100]),
-  });
-  assert.equal(ambiguous.status, 'insufficient-evidence');
-  assert.equal(ambiguous.attempts, 0);
+  for (const delay of [null, 400]) {
+    const swapped = await run(`swapped-${delay}`, 200, {
+      plan: visualPlan(reference, withPair(reserved, [100, 100])),
+      baseline: { ...baseline, evidence: withPair(baseline.evidence, [100, delay]) },
+      observe: async ({ artifact }) => withPair(await capture(page, artifact), [delay, 100]),
+    });
+    assert.equal(swapped.status, 'regression');
+    assert.equal(swapped.attempts, 1);
+  }
   const unknown = await run('unknown', 200, {
     baseline: { ...baseline, trace: { ...trace, measurement: null } },
   });

@@ -101,8 +101,8 @@ export function compareEntry(expected, actual, profile) {
   function check(role, property, status, details) {
     checks.push({ phase: 'entry', role, property, status, ...details });
   }
-  function compare(role, property, expected, actual, tolerance, difference) {
-    check(role, property, difference <= tolerance ? 'passed' : 'failed', { expected, actual, tolerance });
+  function compare(role, property, expected, actual, tolerance, difference, target) {
+    check(role, property, difference <= tolerance ? 'passed' : 'failed', { expected, actual, tolerance, target });
   }
   if (!expected?.tracks.length || !expected.targets || !actual?.targets || !Object.hasOwn(tolerances, profile)) {
     check('sequence', 'motion', 'unverified', { reason: 'Missing or incomplete opening evidence' });
@@ -123,7 +123,8 @@ export function compareEntry(expected, actual, profile) {
     } else {
       pairs.push([track, candidate]);
       for (const key of ['onsetMs', 'durationMs']) {
-        compare(role, `${property}.${key}`, track[key], candidate[key], ms, intervalGap(track[key], candidate[key]));
+        compare(role, `${property}.${key}`, track[key], candidate[key], ms,
+          intervalGap(track[key], candidate[key]), track.target);
       }
       const tolerance = property === 'opacity' ? .08 : property.endsWith('%') ? 2 : px;
       const midpoint = ([a, b]) => (a + b) / 2;
@@ -133,7 +134,7 @@ export function compareEntry(expected, actual, profile) {
         ...track.path.map(([t, v]) => sampleError(candidate.path, t + shift, v)),
         ...candidate.path.map(([t, v]) => sampleError(track.path, t - shift, v)),
       ];
-      compare(role, `${property}.trajectory`, track.path, candidate.path, tolerance, Math.max(...errors));
+      compare(role, `${property}.trajectory`, track.path, candidate.path, tolerance, Math.max(...errors), track.target);
     }
   }
   for (const [a, x] of pairs) {

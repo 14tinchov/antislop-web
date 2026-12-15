@@ -32,8 +32,8 @@ function passedAnchors(report) {
   const passed = new Map();
   const outcomes = new Map();
   for (const row of [...report.checks, ...report.journeys]) {
-    const { profile, state, phase, dimension, role, property, expected } = row;
-    const key = JSON.stringify([profile, state, phase, dimension, role, property, expected]);
+    const { profile, state, phase, dimension, role, target, property, expected } = row;
+    const key = JSON.stringify([profile, state, phase, dimension, role, target, property, expected]);
     if (outcomes.has(key) && outcomes.get(key) !== row.status) return null;
     outcomes.set(key, row.status);
     if (row.status !== 'passed') continue;
