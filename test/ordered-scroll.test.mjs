@@ -40,7 +40,24 @@ test('native journeys around a fixed panel', async t => {
     await rm(dir, { recursive: true, force: true });
   });
   const viewport = { width: 600, height: 400 };
-  for (const name of ['desktop narrative', 'mobile', 'blocked', 'wheel retry', 'nested', 'scrollable panel']) {
+  const sections = '<section><h1>First section</h1></section><section><h2>Final section</h2></section>';
+  const content = `<main>${sections}</main>`;
+  const panel = '<aside><div>Floating panel</div></aside>';
+  const scroller = 'main {height:100vh;overflow:auto}';
+  const cases = [
+    ['desktop narrative', content + panel],
+    ['mobile', content + panel],
+    ['blocked', content + panel + panel],
+    ['wheel retry', content],
+    ['nested', content + panel, scroller],
+    ['scrollable panel', content + panel, 'aside div::after {content:"";display:block;height:200vh}'],
+    ['fixed app', `<div id="app">${sections}</div>`, '#app {position:fixed;inset:0;overflow:auto}'],
+    ['wrapped panel', `<main>${sections}<div id="layer">${panel}</div></main>`, `${scroller}
+      #layer {position:fixed;inset:0;pointer-events:none}
+      aside {position:absolute;pointer-events:auto}
+      aside div::after {content:"";display:block;height:200vh}`],
+  ];
+  for (const [name, markup, css = ''] of cases) {
     await t.test(name, async t => {
       const mobile = name === 'mobile', narrative = name === 'desktop narrative';
       const context = await browser.newContext({
@@ -52,21 +69,18 @@ test('native journeys around a fixed panel', async t => {
         <style>
           body,h1,h2 {margin:0}
           section {height:400px;background:#eee}
-          ${name === 'nested' ? 'main {height:100vh;overflow:auto}' : ''}
           aside {position:fixed;inset:0 35% 0 0}
           aside + aside {inset:0 0 0 65%}
           aside div {height:100%;overflow:auto;overscroll-behavior:contain}
-          ${name === 'scrollable panel' ? 'aside div::after {content:"";display:block;height:200vh}' : ''}
+          ${css}
         </style>
-        <main><section><h1>First section</h1></section><section><h2>Final section</h2></section></main>
-        ${name === 'wheel retry' ? '' : '<aside><div>Floating panel</div></aside>'}
-        ${name === 'blocked' ? '<aside><div>Second panel</div></aside>' : ''}
+        ${markup}
         <script>
           const panel = document.querySelector('aside');
           addEventListener('scroll', () => {
             if (panel && (!panel.isConnected || !panel.checkVisibility() || panel.offsetWidth !== 390))
               throw Error('Panel changed');
-          });
+          }, true);
           ${name !== 'wheel retry' ? '' : `addEventListener('wheel', event => {
             if (Math.abs(event.clientX - 300) < 40) event.preventDefault();
           }, { passive: false });`}
@@ -82,7 +96,7 @@ test('native journeys around a fixed panel', async t => {
       assert.deepEqual(errors, []);
       assert.ok(last, result.reason);
       assert.equal(last.max, 400);
-      if (name === 'nested') assert.ok(samples.every(s => s.root === 'nested' && s.documentY === 0));
+      if (['nested', 'fixed app', 'wrapped panel'].includes(name)) assert.ok(samples.every(s => s.root === 'nested' && s.documentY === 0));
       else assert.ok(samples.every(s => s.root === 'document'));
       if (name === 'blocked') {
         assert.equal(result.status, 'partial');

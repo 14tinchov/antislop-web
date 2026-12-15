@@ -12,9 +12,9 @@ export async function sceneTarget(page, x, y) {
           nested = el;
         if (style.position !== 'fixed') continue;
         if (!nested || doc.scrollHeight > doc.clientHeight + 2) continue layers;
-        const box = el.getBoundingClientRect();
-        const fullPage = box.width >= doc.clientWidth && box.height >= doc.clientHeight;
-        if (!nested.contains(main) && !(fullPage && main?.contains(nested))) continue layers;
+        const box = nested.getBoundingClientRect();
+        const fullPage = box.left <= 0 && box.top <= 0 && box.right >= doc.clientWidth && box.bottom >= doc.clientHeight;
+        if (!fullPage && !nested.contains(main)) continue layers;
       }
       return nested ?? doc;
     }
