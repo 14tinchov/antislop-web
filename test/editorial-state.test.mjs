@@ -358,7 +358,7 @@ test('pointer entry and exit do not prove click opening or closure', async t => 
   const { interactions } = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
   for (const { instructions, state } of promptStates('desktop', [1280, 720], { interactions })) {
     assert.match(instructions, /reveal the menu on pointer entry/i);
-    assert.deepEqual(state.controlResponses.disclosure, {
+    assert.deepEqual(state.controlResponses.hoverDisclosure, {
       role: 'button', trigger: 'pointer-enter', release: 'pointer-leave',
       before: 'closed', held: 'open', returned: 'closed',
     });
@@ -367,7 +367,7 @@ test('pointer entry and exit do not prove click opening or closure', async t => 
   const invisible = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
   assert.equal(invisible.interactions.hover.after.controlledVisible, true);
   for (const { state } of promptStates('desktop', [1280, 720], invisible)) {
-    assert.equal(state.controlResponses?.disclosure, undefined);
+    assert.equal(state.controlResponses?.hoverDisclosure, undefined);
   }
   for (const onFocus of [true, false]) {
     await page.goto('about:blank');
@@ -381,6 +381,29 @@ test('pointer entry and exit do not prove click opening or closure', async t => 
     assert.equal(await page.locator('nav').isVisible(), onFocus);
     for (const prompt of prompts('desktop', [1280, 720], { navigation: timed })) assert.ok(!prompt.includes(navigationClaim));
   }
+});
+
+test('a panel can open on focus or replace another choice on hover before activation', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<style>button { outline:none }</style>
+    <button aria-controls="panel" onfocus="panel.hidden=false" onblur="panel.hidden=true">Menu</button>
+    <nav id="panel" hidden><a href="#item">Item</a></nav>`);
+  const observations = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
+  for (const { instructions, state } of promptStates('desktop', [1280, 720], observations)) {
+    assert.match(instructions, /reveal the menu on focus and hide it on blur/);
+    assert.equal(state.controlResponses.focusDisclosure.trigger, 'programmatic-focus');
+    assert.equal(state.controlResponses.hoverDisclosure, undefined);
+  }
+  await page.goto('about:blank');
+  await page.setContent(`<button tabindex="-1" aria-controls="panel" aria-expanded="false"
+    onmouseenter="prior.hidden=true;panel.hidden=false" onclick="window.pinned=true;this.ariaExpanded='true'">Menu</button>
+    <a id="prior" href="#old">Old</a><nav id="panel" hidden><a href="#new">New</a></nav>`);
+  const navigation = await observeNamedNavigation(page, async () => null);
+  assert.equal(await page.evaluate(() => !panel.hidden && !window.pinned), true);
+  assert.equal(navigationFact(navigation), undefined);
+  assert.ok(!JSON.stringify(navigation).includes('#old'));
 });
 
 test('first-view control feedback uses painted changes and separate cursor evidence in both prompts', async t => {

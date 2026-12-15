@@ -306,7 +306,7 @@ async function controlTrace(page, el, box, viewport, kind, screenshot, frame) {
     const pixels = await paint();
     return { phase, ...state, paint: baseline.equals(pixels) ? 'baseline' : 'changed' };
   };
-  const panelBaseline = hover && !before.controlledVisible && await el.getAttribute('aria-controls')
+  const panelBaseline = !before.controlledVisible && await el.getAttribute('aria-controls')
     ? await page.screenshot({ scale: 'css', timeout: 1000 }) : null;
   let early, shot, checkReturn;
   const samples = [];

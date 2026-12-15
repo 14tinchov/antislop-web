@@ -59,7 +59,7 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,collect,controlled,parents}) => {
+  return page.evaluate(({open,close,trigger,collect,controlled,parents,trackChoices}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const candidates = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')];
     const controls = candidates.filter(e => {
@@ -124,6 +124,8 @@ async function navigationState(page, options = {}) {
     });
     return {viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],height:document.documentElement.scrollHeight,
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
+      ...(trackChoices && {identity: JSON.stringify(nonTriggers.map(({element,label}) =>
+        [label, element.getAttribute('href'), probe(element).selector, targets.some(target => target.contains(element))]))}),
       ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null}),
       ...(probes && {probes})};
   }, {open:openMenu.source,close:closeMenu.source,...options});
@@ -185,11 +187,11 @@ async function visibleTriggerState(page, locator) {
   return triggerProbe && await hasPaint(page, [triggerProbe]) ? state : null;
 }
 
-async function unchangedBeforeActivation(page, trigger, controlled, state) {
+async function unchangedBeforeActivation(page, trigger, controlled, state, identity) {
   for (const [, delay] of menuPhases) {
     await page.waitForTimeout(delay);
-    const current = await navigationState(page, {controlled});
-    if (!comparable(state, current) || current.controls !== state.controls ||
+    const current = await navigationState(page, {controlled, trackChoices:true});
+    if (identity !== current.identity || !comparable(state, current) || current.controls !== state.controls ||
         current.navigationChoices !== state.navigationChoices || current.fullViewportPanel !== state.fullViewportPanel ||
         await trigger.count() !== 1 || !await trigger.evaluate(safeMenuButton)) return false;
   }
@@ -213,13 +215,9 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     const initial = await visibleTriggerState(page, open);
     if (!initial) return {status:'unavailable'};
     const controlled = await open.getAttribute('aria-controls', {timeout:650});
-    if (touch) await open.tap({trial:true,timeout:3000});
-    else {
-      await open.click({trial:true,timeout:3000});
-      await page.mouse.move(0, 0);
-    }
+    if (!touch) await page.mouse.move(0, 0);
     parents = await page.evaluateHandle(() => new Map());
-    const {probes:priorChoices,...initialState} = await navigationState(page, {controlled, parents, collect:'before'});
+    const {probes:priorChoices,identity,...initialState} = await navigationState(page, {controlled, parents, collect:'before', trackChoices:true});
     before = initialState;
     if (!comparable(initial,before)) return {status:'inconclusive'};
     const baseline = PNG.sync.read(await page.screenshot({scale:'css',timeout:1000}));
@@ -235,7 +233,7 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
           await open.getAttribute('aria-expanded') === 'true' || await close.count()) return {status:'inconclusive'};
       const keyboard = await open.evaluate(e => e === document.activeElement);
       if (!keyboard) await open.hover({timeout:650});
-      if (!await unchangedBeforeActivation(page, open, controlled, before) ||
+      if (!await unchangedBeforeActivation(page, open, controlled, before, identity) ||
           await close.count() || await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
       if (keyboard) {
         focusedBaseline = PNG.sync.read(await page.screenshot({ scale: 'css', timeout: 1000 }));
@@ -283,8 +281,9 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
         await closing.tap({timeout:650});
         closed = 'tap';
       } else {
+        const prior = await navigationState(page, {controlled, trackChoices:true});
         await closing.hover({timeout:650});
-        if (!await unchangedBeforeActivation(page, closing, controlled, settled)) return {status:'inconclusive', before, samples};
+        if (!await unchangedBeforeActivation(page, closing, controlled, settled, prior.identity)) return {status:'inconclusive', before, samples};
         await closing.click({timeout:650});
       }
     }
@@ -389,9 +388,11 @@ export function controlResponses(interactions, profile) {
           sample?.phase === ['early', 'held'][i] && sample[flag] === true)) continue;
     const states = [row.before, ...row.samples, row.returned];
     const action = { role: row.role, trigger, release };
-    if (kind === 'hover' && row.disclosureRestored === true && row.before.controlledVisible === false &&
+    if (row.disclosureRestored === true && row.before.controlledVisible === false &&
         row.samples[1].controlledVisible === true && row.returned.controlledVisible === false) {
-      responses.disclosure = { ...action, before: 'closed', held: 'open', returned: 'closed' };
+      responses[kind === 'hover' ? 'hoverDisclosure' : 'focusDisclosure'] = {
+        ...action, before: 'closed', held: 'open', returned: 'closed',
+      };
     }
     if (kind === 'hover' && states.every(s => cursorKeywords.includes(s.cursor)) &&
         row.samples.some(s => !['auto', 'default', row.before.cursor].includes(s.cursor))) {
@@ -452,8 +453,11 @@ export function navigationInstructions(profiles) {
     ...(rows.some(row => row?.controlResponses) ? [
       'Apply controlResponses only to the sampled role and profile. Follow the trigger, early and held samples, then release. These observations do not establish exact timing or easing.',
     ] : []),
-    ...(rows.some(row => row?.controlResponses?.disclosure) ? [
-      'For profiles with a disclosure, reveal the menu on pointer entry and hide it on pointer leave. Do not require a click.',
+    ...(rows.some(row => row?.controlResponses?.hoverDisclosure) ? [
+      'For hoverDisclosure, reveal the menu on pointer entry and hide it on pointer leave. Do not require a click.',
+    ] : []),
+    ...(rows.some(row => row?.controlResponses?.focusDisclosure) ? [
+      'For focusDisclosure, reveal the menu on focus and hide it on blur. Programmatic focus does not establish Tab or Enter support.',
     ] : []),
     ...(rows.some(row => row?.controlResponses?.hover) ? [
       'On pointer entry reproduce the measured hover feedback. Restore the initial appearance on pointer leave only where returned.paint is baseline. Do not infer a click or tap.',
