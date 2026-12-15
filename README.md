@@ -543,3 +543,6 @@ purpose of new exceptions in the PR without quoting private input.
 
 The [v0.0.1 milestone](https://github.com/14tinchov/antislop-web/milestone/1)
 tracks development. There is no installable release yet.
+
+Read the [product brief](docs/product.md) for an example. To work on an issue,
+start with the [contributor guide](AGENTS.md).

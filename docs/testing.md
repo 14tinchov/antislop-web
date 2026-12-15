@@ -1,0 +1,25 @@
+# Verify a design transfer
+
+1. Define the expected role, viewport, state, input, observation and tolerance
+   before generating a candidate. Reserve at least one independent check.
+2. Run an equivalent control and a deliberately wrong candidate. A check that
+   accepts both cannot support a passing verdict.
+3. Match browser, viewport, device scale, settling conditions and input path.
+   Compare desktop and mobile separately. Record unavailable states.
+4. Give generation only portable instructions and the new brief. Judge the
+   rendered output against the preselected anchors. Report functionality and
+   visual fidelity separately.
+5. Record pass, fail or unverified per criterion. Retest accepted traits after
+   corrections and retain prior attempts privately. Stop at the agreed budget.
+
+| Control | Deliberate defect | Expected finding |
+| --- | --- | --- |
+| Desktop 72 px, mobile 32 px | Mobile inherits 72 px | Only mobile hierarchy fails |
+| Native scrolling | Add relative parallax | Detect additional movement, not normal displacement |
+| Ordered entrance | Reverse the sequence but preserve the final frame | Temporal mismatch |
+| Visible menu | Overlay or hide the open panel | Visibility fails even if the DOM reports open |
+| Portable brief | Inject source copy or a local path | Reject the affected export |
+
+Use doubles to test transport errors. Verify real host behavior separately
+with permission and a budget. Capture success does not establish coverage,
+and a screenshot cannot establish motion.
