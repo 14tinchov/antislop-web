@@ -63,15 +63,19 @@ export async function compose(directory, capture, { packets, responses, out }) {
   const baseline = await readFile(join(directory, 'prompt.md'));
   const prepared = JSON.parse(await readFile(join(packets, 'packets.json'), 'utf8'));
   if (prepared?.version !== specialistVersion || !record(prepared.roles)) throw new Error('Invalid packet manifest. Run prepare again to generate version 2 packets.');
-  const expected = await prepareSpecialists({ capture, measured: fingerprint(capture), directory });
-  const audit = { version: specialistVersion, measurements: 'basic extraction', roles: {} };
+  const expected = await prepareSpecialists({ capture, measured: fingerprint(capture), directory, policy: prepared.plan?.policy });
+  const { plan } = expected.packets;
+  if (!isDeepStrictEqual(prepared.plan, plan)) throw new Error('Invalid specialist plan. Run prepare again.');
+  const audit = { version: specialistVersion, measurements: 'basic extraction', plan, roles: {} };
   const interpretations = [], gaps = [];
   const roles = JSON.parse(JSON.stringify(expected.packets.roles));
   for (const [role, packet] of Object.entries(roles)) {
     const supplied = prepared.roles[role];
     const matches = isDeepStrictEqual(supplied, packet);
-    const result = matches ? await assess(role, packet, join(responses, `${role}.json`)) :
-      { status: 'unverified', reason: 'packet-mismatch' };
+    const decision = plan.roles[role];
+    const result = !matches ? { status: 'unverified', reason: 'packet-mismatch' }
+      : decision.status === 'skipped' ? { status: 'skipped', reason: decision.reason }
+      : await assess(role, packet, join(responses, `${role}.json`));
     audit.roles[role] = { ...result, omissions: packet.omissions };
     if (result.status !== 'accepted' || packet.omissions.length) gaps.push({ role, status: result.status, omittedScenes: packet.omissions.length });
     for (const { evidence, ...finding } of result.accepted ?? []) interpretations.push({ role, ...finding });

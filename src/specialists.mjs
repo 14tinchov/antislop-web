@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import pngjs from 'pngjs';
 import { runVisualAgent } from './agent-runner.mjs';
 import { specialistFacts } from './specialist-facts.mjs';
+import { specialistPlanner } from './specialist-plan.mjs';
 import { portableTypography } from './typography.mjs';
 import { heroVisualFacts } from './hero-visual.mjs';
 import { openingInstructions, styleInstructions } from './style.mjs';
@@ -215,15 +216,16 @@ export function parseSpecialist(text, fields, sceneIds, minCitations = 1) {
   return report;
 }
 
-export async function prepareSpecialists({ capture, measured, directory, out, skills = seedSkills() }) {
+export async function prepareSpecialists({ capture, measured, directory, out, skills = seedSkills(), policy }) {
   validateSkills(skills);
+  const { plan, consider } = specialistPlanner(capture, skills, policy);
   const facts = specialistFacts(capture, measured);
   facts.typography = { profiles: Object.fromEntries(views.map(name =>
     [name, portableTypography(capture.runs[name])])) };
   const available = capturedScreens(capture);
   const desktop = capture.runs.desktop;
   const frames = desktop?.status === 'captured' ? heroVisualFacts(desktop, 'desktop')?.frames ?? [] : [];
-  const packets = { version: specialistVersion, roles: {} };
+  const packets = { version: specialistVersion, roles: {}, plan };
   for (const { id: role, instructions: question } of skills) {
     const { image, fields, compose = gridSheet, sceneOnly, heroPhase } = roles[role];
     const timeline = heroPhase ? frames.filter(frame => frame.phase === heroPhase ||
@@ -241,6 +243,7 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
       packets.roles[role] = { ...packet, status: heroPhase && !desktop?.heroVisual ? 'not-applicable' : 'unavailable',
         scenes: [], evidenceIds: [],
         reason: heroPhase ? 'insufficient-phase-frames' : 'no-usable-images' };
+      consider(role, packets.roles[role], images);
       continue;
     }
     const sheet = `${role}.png`;
@@ -260,6 +263,7 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
     const prompt = [instructions, ...context].join('\n');
     const hostPrompt = [roleInstructions(role, question, facts, ids, true), JSON.stringify(scenes), ...context].join('\n');
     packets.roles[role] = { ...packet, status: 'ready', scenes, evidenceIds, sheet, instructions, prompt, hostPrompt, measurements };
+    consider(role, packets.roles[role], images);
   }
   return { facts, packets };
 }
@@ -297,13 +301,15 @@ function roleInstructions(role, question, facts, ids, host = false) {
   ].join('\n');
 }
 
-export async function runSpecialists({ capture, measured, directory, model = specialistModel, run = runVisualAgent, skills }) {
+export async function runSpecialists({ capture, measured, directory, model = specialistModel, run = runVisualAgent, skills, policy, onPlan }) {
   const scratch = await mkdtemp(join(tmpdir(), 'style-evidence-'));
   try {
-    const { facts, packets } = await prepareSpecialists({ capture, measured, directory, out: scratch, skills });
-    const applicable = Object.entries(packets.roles).filter(([, packet]) => packet.status !== 'not-applicable');
-    const results = await Promise.all(applicable.map(async ([role, packet]) => {
-      if (packet.status !== 'ready') return [role, { status: 'unavailable', reason: packet.reason }];
+    const { facts, packets } = await prepareSpecialists({ capture, measured, directory, out: scratch, skills, policy });
+    const { plan } = packets;
+    if (onPlan) await onPlan(structuredClone(plan));
+    const results = await Promise.all(Object.entries(packets.roles).map(async ([role, packet]) => {
+      const decision = plan.roles[role];
+      if (decision.status === 'skipped') return [role, { status: 'skipped', reason: decision.reason }];
       const { prompt, sheet, fields, evidenceIds, limits } = packet;
       try {
         const answer = await run({ prompt, image: join(scratch, sheet), model, timeoutMs: 105_000 });
@@ -313,7 +319,7 @@ export async function runSpecialists({ capture, measured, directory, model = spe
         return [role, { status: 'unavailable', reason: error.message.slice(0, 400) }];
       }
     }));
-    return { version: specialistVersion, model, facts, librarySpecialist: { method: 'allowlisted-browser-signals', ...facts.libraries },
+    return { version: specialistVersion, model, plan, facts, librarySpecialist: { method: 'allowlisted-browser-signals', ...facts.libraries },
       roles: Object.fromEntries(results) };
   } finally {
     await rm(scratch, { recursive: true, force: true });

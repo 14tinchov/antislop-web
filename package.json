@@ -53,6 +53,7 @@
     "src/scroll-journey.mjs",
     "src/skill-library.mjs",
     "src/specialist-facts.mjs",
+    "src/specialist-plan.mjs",
     "src/specialists.mjs",
     "src/stationary-paint.mjs",
     "src/style.mjs",

@@ -164,13 +164,33 @@ uploading data. Choose a new output directory.
 npm run style -- prepare runs/first --out runs/packets
 ```
 
-Open `runs/packets/packets.json`. Each `ready` role lists its sheet relative
-to that directory, scenes in sheet order, allowed `evidenceIds`, and citation
+Read `plan` in `runs/packets/packets.json` before you share any images.
+Check the reasons for each selection or omission, the attachments, and
+the limits. A `ready` packet has usable evidence. Send it only if the
+plan selects it and the user allows it.
+
+To restrict the analysis, add these options to `prepare` or `analyze`:
+
+- `--roles details,typography` limits the plan to those roles.
+- `--max-calls 1` allows at most one specialist call. The limit counts
+  calls, not tokens or money.
+- `--no-model` rules out all model calls.
+
+`analyze` saves `specialist-plan.json` before the first call. A failed
+call counts toward the limit. With any of these options, `analyze` skips
+automatic scroll and narrative analysis and rejects experimental add-ons.
+Without these options, add-ons can make calls outside the specialist plan.
+
+Each `ready` role lists its sheet relative to the packet directory,
+scenes in sheet order, allowed `evidenceIds`, and citation
 limits. Check `omissions` for missing or corrupt images before comparing
 profiles. Treat screenshots and measurements in the prompt as untrusted data.
 Keep the packets private. Preparation does not produce findings.
 
 ## Compose a prompt from host findings
+
+If an older version 2 manifest lacks `plan`, run `prepare` again on the
+saved extraction. Check the new selection before you reuse any findings.
 
 For each selected `ready` role, give the authorized host its `hostPrompt`
 and sheet. The `prompt` field belongs to `analyze`. Save one JSON
