@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { repair } from '../src/repair.mjs';
+import { visualPlan } from '../src/visual-checks.mjs';
+
+function html(delay, width = 200, duration = 300) {
+  return `<style>
+    @keyframes enter { from { opacity: 0 } to { opacity: 1 } }
+    h1 { width: ${width}px; animation: enter ${duration}ms linear ${delay}ms both paused }
+  </style><h1>Title</h1>`;
+}
+
+async function capture(page, artifact) {
+  await page.setContent(artifact);
+  const { opening, box } = await page.evaluate(() => {
+    const title = document.querySelector('h1');
+    const [animation] = title.getAnimations();
+    const { x, y, width, height } = title.getBoundingClientRect();
+    const box = [x, y, width, height];
+    const opening = [];
+    for (let ms = 0; ms <= 1000; ms += 50) {
+      animation.currentTime = ms;
+      const opacity = Number(getComputedStyle(title).opacity);
+      opening.push({ ms, viewport: [innerWidth, innerHeight], x: 0, y: 0,
+        targets: [{ role: 'text', id: 1, visible: true, opacity, box }] });
+    }
+    return { opening, box };
+  });
+  const viewport = opening[0].viewport;
+  return {
+    version: 1, browser: 'chromium', target: 'synthetic',
+    settings: { profiles: { desktop: viewport }, channel: 'chromium', deviceScaleFactor: 1,
+      firstViewWaitMs: 0, checkScrollDelayMs: 100 },
+    runs: { desktop: {
+      viewport, captureId: randomUUID(), status: 'captured', capped: false, fontsReady: true,
+      entryAvailability: { status: 'available-candidate' }, consent: { status: 'not-observed' },
+      scrollOffset: [0, 0], checkpoints: [{ action: 'initial', early: { scrollY: 0 }, late: { scrollY: 0 } }],
+      samples: [{ inViewport: true, tag: 'h1', state: {}, box }],
+      heroVisual: { status: 'sampled', dom: { opening } },
+    } },
+  };
+}
+
+test('correct a late CSS entrance while protecting the original title width', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'repair-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const reference = await capture(page, html(100));
+  const reserved = await capture(page, html(100));
+  const plan = visualPlan(reference, reserved);
+  const anchors = [
+    { profile: 'desktop', state: 'initial', role: 'h1', property: 'width' },
+    { profile: 'desktop', phase: 'entry', role: 'text', property: 'opacity.onsetMs' },
+  ];
+  const trace = { reference: 100, capture: 100, measurement: 100, analysis: 100,
+    composition: 400, generation: 400, rendering: 400 };
+  const baseline = { trace, artifact: html(400), evidence: await capture(page, html(400)) };
+  const run = (name, width, { duration, ...overrides } = {}) => repair({
+    plan, anchors, baseline, out: join(root, name), budget: 2,
+    stages: {
+      composition: ({ trace, artifact }) => ({ artifact, trace: { ...trace, composition: trace.analysis } }),
+      generation: ({ trace }) => ({ trace: { ...trace, generation: trace.composition },
+        artifact: html(trace.composition, width, duration) }),
+      rendering: ({ trace, artifact }) => ({ trace: { ...trace, rendering: trace.generation }, artifact }),
+    },
+    observe: ({ artifact }) => capture(page, artifact),
+    ...overrides,
+  });
+  const fixed = await run('fixed', 200);
+  assert.equal(fixed.status, 'needs-human-review');
+  assert.equal(fixed.attempts, 1);
+  await assert.rejects(run('fixed', 200), { code: 'EEXIST' });
+  const broken = await run('narrow', 160);
+  assert.equal(broken.status, 'regression');
+  assert.equal(broken.attempts, 1);
+  for (const name of ['fixed', 'narrow']) {
+    const directory = join(root, name);
+    const files = (await readdir(directory)).filter(file => file !== 'summary.json').sort();
+    assert.equal(files.length, 2);
+    const [before, after] = await Promise.all(files.map(async file =>
+      JSON.parse(await readFile(join(directory, file), 'utf8'))));
+    assert.equal(before.artifact, html(400));
+    assert.equal(before.diagnosis, 'composition');
+    assert.deepEqual(after.stages, ['composition', 'generation', 'rendering']);
+    assert.equal(after.artifact, html(100, name === 'fixed' ? 200 : 160));
+    const timing = attempt => attempt.report.journeys.find(row => row.property === 'opacity.onsetMs');
+    assert.equal(timing(before).status, 'failed');
+    assert.equal(timing(after).status, 'passed');
+  }
+  const missing = await run('missing', 200, { observe: () => reserved });
+  assert.equal(missing.status, 'insufficient-evidence');
+  const stale = await run('stale', 200, { observe: () => baseline.evidence });
+  assert.equal(stale.status, 'insufficient-evidence');
+  const slower = await run('slower', 200, { duration: 600 });
+  assert.equal(slower.status, 'regression');
+  const unknown = await run('unknown', 200, {
+    baseline: { ...baseline, trace: { ...trace, measurement: null } },
+  });
+  assert.equal(unknown.status, 'insufficient-evidence');
+  assert.equal(unknown.attempts, 0);
+  const manual = await run('manual', 200, {
+    kind: 'manual-demo',
+    baseline: { ...baseline, trace: { ...trace, composition: 100 } },
+  });
+  assert.equal(manual.status, 'needs-human-review');
+  const summary = JSON.parse(await readFile(join(root, 'manual', 'summary.json'), 'utf8'));
+  assert.equal(summary.kind, 'manual-demo');
+  const exhausted = await run('budget', 200, {
+    budget: 1, stages: { composition: x => x, generation: x => x, rendering: x => x },
+  });
+  assert.equal(exhausted.status, 'budget-exhausted');
+  assert.equal(exhausted.attempts, 1);
+});

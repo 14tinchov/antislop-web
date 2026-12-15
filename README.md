@@ -429,6 +429,64 @@ independent evidence. A new run timestamp does not make reused samples new.
 Tablet has no full scroll or entry recording. Without `--holdout`, the plan
 and report cover static checks only.
 
+### Correct a measured difference
+
+Use `repair` from `src/repair.mjs` in a trusted Node script. Freeze the
+visual plan with `--holdout` before generation. Select a static check and
+a reserved journey check at minimum. Include every anchor that must stay
+within tolerance. Keep the plan and the reserved capture out of the stage
+callbacks.
+
+```js
+import { repair } from './src/repair.mjs';
+
+const result = await repair({
+  plan,
+  baseline: { artifact: originalHtml, evidence: originalCapture, trace },
+  anchors: [
+    { profile: 'desktop', state: 'initial', role: 'h1', property: 'width' },
+    { profile: 'desktop', phase: 'entry', role: 'text', property: 'opacity.onsetMs' },
+  ],
+  kind: 'extractor',
+  budget: 2,
+  out: 'runs/title-repair',
+  stages,
+  observe: ({ artifact }) => captureCandidate(artifact),
+});
+```
+
+Supply a trace for one number in the same units across stages. For example,
+this trace puts the first change in the entrance delay at composition:
+
+```json
+{ "reference": 100, "capture": 100, "measurement": 100, "analysis": 100,
+  "composition": 400, "generation": 400, "rendering": 400 }
+```
+
+Use recorded values, not estimates from the final screenshot. The trace
+locates the first changed value. The visual checks decide whether the new
+page passes. Each function in `stages` receives `{ artifact, trace }` and
+returns the updated pair. Supply the functions for the affected stage and
+all later stages. In this example, `composition` rebuilds the prompt,
+`generation` produces HTML, and `rendering` renders the page. `observe`
+must return fresh evidence with a new `captureId` per profile, as `compare`
+does. The caller
+supplies these functions and controls any capture or model costs.
+
+The budget counts correction rounds after the baseline. Use a new private
+directory for each run. Keep `000.json` (the baseline), the numbered
+attempts, and `summary.json` together. Each attempt records the HTML,
+the trace, the stages that ran, and the comparison report.
+Label a manual page edit `manual-demo`. It cannot establish an extractor
+improvement. Stop on `regression`, `insufficient-evidence`, or
+`budget-exhausted`. For `needs-human-review`, compare the saved pages and
+reports before you approve a candidate. The runner protects previously
+passing checks even outside the selected anchors. Review any other failed
+or unverified checks separately. The runner never promotes a candidate.
+
+In a checkout with Chromium installed, run `node --test test/repair.test.mjs`
+to reproduce the late entrance and the narrower title.
+
 ## Audit the installed package
 
 From the checkout, install the tarball into a temporary project and check it
