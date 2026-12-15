@@ -13,7 +13,8 @@ import { observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
 import { observeEntry, probeViewportRecovery } from './entry-availability.mjs';
 
-const profiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
+export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
+export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
 
 export function inspect() {
   const round = n => Math.round(n * 100) / 100;
@@ -157,7 +158,7 @@ async function settle(page) {
 }
 
 export async function captureOpening(browser, target, { settleMs = 2900 } = {}) {
-  const [width, height] = profiles.desktop;
+  const [width, height] = defaultProfiles.desktop;
   const context = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: 1,
     acceptDownloads: false, serviceWorkers: 'block',
@@ -214,13 +215,20 @@ async function observeOpening(context, target, settleMs) {
   return { desktop, screenshot };
 }
 
-export async function capture(target, out, { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false, fullScroll = false, motionVideo = false } = {}) {
+export async function capture(target, out, { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false,
+  fullScroll = false, motionVideo = false, profiles = defaultProfiles } = {}, attempt) {
   fullScroll ||= motionVideo;
-  const channel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
-  const browser = await chromium.launch({ channel });
+  const channel = browserChannel;
+  let browser;
   const runs = {};
   try {
     for (const [name, [width, height]] of Object.entries(profiles)) {
+      const restored = await attempt?.restore(name);
+      if (restored) {
+        runs[name] = restored;
+        continue;
+      }
+      browser ??= await chromium.launch({ channel });
       const contextOptions = {
         viewport: { width, height }, deviceScaleFactor: 1,
         isMobile: name === 'mobile', hasTouch: name === 'mobile',
@@ -448,13 +456,14 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         runs[name] = { status: 'failed', reason: e.message, checkpoints, failures: [...failures],
           pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } finally {
+        await attempt?.checkpoint(name, runs[name], browser.version());
         await context.close();
       }
     }
-    return { version: 1, browser: browser.version(), capturedAt: new Date().toISOString(), target: target.href,
+    return { version: 1, browser: browser?.version() ?? attempt.browser, capturedAt: new Date().toISOString(), target: target.href,
        settings: { channel, profiles, deviceScaleFactor: 1, firstViewWaitMs: settleMs, ...(gestureFrames && { gestureFrames }), ...(fullScroll && { fullScroll }), ...(motionVideo && { motionVideo, narrativeVideo: true }),
         checkScrollDelayMs: [160, 440], reducedMotionProfile: 'desktop' }, runs };
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 }
