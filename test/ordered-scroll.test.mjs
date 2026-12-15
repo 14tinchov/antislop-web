@@ -8,6 +8,8 @@ import { chromium } from 'playwright';
 import pngjs from 'pngjs';
 import { captureOrderedScroll,surfacePalette,sampleChoreography } from '../src/ordered-scroll.mjs';
 import { summarizeOrderedScroll,compareOrderedScroll,analyzeOrderedScroll,appendOrderedScroll } from '../src/ordered-scroll-analysis.mjs';
+import { sampleStationaryPaint } from '../src/stationary-paint.mjs';
+import { promptFor } from '../src/style.mjs';
 const {PNG}=pngjs;
 const row=(id,group,box,color,extra={})=>({id,group,kind:'text',box,color,fontSize:42,opacity:1,position:'static',clip:'none',translate:'none',scale:'none',...extra});
 const frame=(id,y,phase,rows)=>({id,y,max:1800,viewport:[1440,900],root:'nested',phase,rows,regions:[]});
@@ -100,4 +102,110 @@ test('central paint samples preserve comparable positions and reject drift',()=>
  const prompt=appendOrderedScroll('base',{profiles:{desktop:{status:'observed',measurements:summary,groups:[]}}});
  assert.match(prompt,/multi-viewport/);
  assert.match(prompt,/release opacity and transform/);
+});
+
+test('idle library markers and marker-free canvas and SVG changes stay separate in both prompts', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ordered-graphics-'));
+  t.after(() => rm(directory, {recursive:true, force:true}));
+  const browser = await chromium.launch({channel:'chromium'});
+  t.after(() => browser.close());
+  const runs = {};
+  for (const profile of ['desktop', 'mobile']) {
+    const page = await browser.newPage({viewport:{width:240, height:120}});
+    await page.setContent(`<style>body{margin:0;display:flex;align-items:start}</style>
+      <canvas width="90" height="90"></canvas><svg width="90" height="90"><rect x="30" y="30" width="30" height="30"/></svg>`);
+    if (profile === 'desktop') await page.evaluate(() => {
+      window.THREE = window.gsap = window.Lenis = {privateName:'private-marker'};
+    });
+    const frames = [];
+    for (const phase of ['settled', 'hold']) {
+      if (phase === 'hold' && profile === 'mobile') await page.evaluate(() => {
+        document.querySelector('canvas').getContext('2d').fillRect(0, 0, 30, 30);
+        document.querySelector('rect').setAttribute('fill', 'white');
+      });
+      const id = frames.length, image = `${profile}-ordered-scroll-00${id}.png`;
+      const sample = await page.evaluate(sampleChoreography);
+      await page.screenshot({path:join(directory, image)});
+      frames.push({...sample, id, phase, image, afterY:await page.evaluate(() => scrollY)});
+    }
+    runs[profile] = {orderedScroll:{...trace(frames), stationaryPaint:await sampleStationaryPaint(frames, directory, profile)}};
+    await page.close();
+  }
+  const orderedScroll = Object.fromEntries(Object.entries(runs).map(([p,run]) => [p, summarizeOrderedScroll(run.orderedScroll)]));
+  const idle = orderedScroll.desktop.architecture.complexGraphics;
+  assert.deepEqual(idle.technicalSignals.runtimeMarkers, ['THREE','GSAP','Lenis']);
+  assert.equal(idle.visibleEffects.status, 'no-change-sampled');
+  assert.deepEqual(idle.mechanismHypotheses, []);
+  assert.match(idle.alternative.visualCheck, /original still/);
+  const active = orderedScroll.mobile.architecture.complexGraphics;
+  assert.deepEqual(active.technicalSignals, {elements:['canvas','svg'], runtimeMarkers:[]});
+  assert.equal(active.visibleEffects.status, 'changed');
+  assert.deepEqual(active.visibleEffects.samples.map(s => [s.role, s.frames, s.changedPct, s.changedRegions]), [
+    ['canvas', [0,1], 11, ['top-left']], ['svg', [0,1], 11, ['center']],
+  ]);
+  assert.deepEqual(active.visibleEffects.samples.map(s => s.cropViewportPct), [[0,0,37.5,75],[37.5,0,37.5,75]]);
+  assert.ok(active.visibleEffects.samples.every(s => s.sampleIntervalMs > 0));
+  assert.match(active.mechanismHypotheses.join(' '), /overlapping layer/);
+  const report = await analyzeOrderedScroll({capture:{runs}, directory, model:'offline/test', run:async ({prompt}) => {
+    if (prompt.includes('animation architecture specialist')) assert.match(prompt, /alternative is not an observation/);
+    return JSON.stringify({sections:[], palette:[], motion:[], details:[], limitations:[]});
+  }});
+  for (const result of Object.values(report.profiles)) assert.equal(result.architecture.status, 'observed');
+  const basic = promptFor({profiles:{}, orderedScroll});
+  const analyzed = appendOrderedScroll('base', report);
+  for (const prompt of [basic, analyzed]) {
+    const data = JSON.parse(prompt.split('```json\n')[1].split('```')[0]);
+    assert.deepEqual((data.orderedScroll?.desktop ?? data.desktop.measurements).architecture.complexGraphics, idle);
+    assert.deepEqual((data.orderedScroll?.mobile ?? data.mobile.measurements).architecture.complexGraphics, active);
+    assert.match(prompt, /Original SVG or Canvas 2D layers/);
+    assert.match(prompt, /sample interval.*changed regions/);
+    assert.match(prompt, /no claim of 3D parity/);
+    assert.doesNotMatch(prompt, /private-marker/);
+  }
+});
+
+test('missing, unrelated or invalid paint pairs do not establish graphics motion or stillness', () => {
+  const frames = ['settled','hold'].map((phase,id) => ({
+    ...frame(id, 100, phase, [row(4, 1, [0,0,90,90], null, {kind:'media', tag:'canvas', parent:1})]),
+    clock:id * 612.5, afterY:100, runtimeHints:{three:'private-marker', custom:true},
+  }));
+  const sample = {node:4, role:'canvas', frames:[0,1], changedPct:0, tiles:[0,0,0,0,1,0,0,0,0], source:'private-marker'};
+  const capture = {...trace(frames), stationaryPaint:{status:'sampled', samples:[sample]}};
+  const graphics = input => summarizeOrderedScroll(input).architecture.complexGraphics;
+  const valid = graphics(capture);
+  assert.equal(valid.visibleEffects.status, 'changed', 'a small local change can round to zero over the full crop');
+  assert.equal(valid.visibleEffects.samples[0].sampleIntervalMs, 612.5);
+  assert.equal(valid.visibleEffects.samples[0].scrollScreens, .111);
+  assert.deepEqual(valid.technicalSignals.runtimeMarkers, []);
+  assert.doesNotMatch(JSON.stringify(valid), /private-marker/);
+  assert.equal(graphics().visibleEffects.status, 'unverified');
+  const markerOnly = graphics(trace([{...frames[0], rows:[], runtimeHints:{three:true}}]));
+  assert.deepEqual(markerOnly.technicalSignals, {elements:[], runtimeMarkers:['THREE']});
+  assert.equal(markerOnly.alternative, undefined);
+  assert.equal(markerOnly.visibleEffects.status, 'unverified');
+  for (const mutate of [
+    t => delete t.stationaryPaint,
+    t => t.stationaryPaint.samples = [null, {...sample, tiles:'untrusted'}],
+    t => t.stationaryPaint.samples[0].frames = [0, 2],
+    t => t.stationaryPaint.samples[0].status = 'incomparable',
+    t => t.stationaryPaint.samples[0].role = 'video',
+    t => t.stationaryPaint.samples[0].node = 5,
+    t => delete t.frames[0].clock,
+    t => t.frames[1].clock = 0,
+    t => t.frames[0].clock = -1,
+    t => t.frames[0].afterClock = 700,
+    t => t.frames[1].afterClock = 100,
+    t => t.frames[1].afterY = 120,
+    t => t.frames[1].phase = 'forward',
+    t => t.frames[1].rows[0].box[0] = 40,
+    t => t.frames.forEach(f => f.rows[0].box[0] = -120),
+    t => t.frames[1].rows[0].parent = 2,
+  ]) {
+    const input = structuredClone(capture);
+    mutate(input);
+    const result = graphics(input);
+    assert.deepEqual(result.visibleEffects, {status:'unverified', samples:[]}, String(mutate));
+    assert.deepEqual(result.mechanismHypotheses, []);
+    assert.match(result.alternative.visualCheck, /Do not add motion/);
+  }
 });

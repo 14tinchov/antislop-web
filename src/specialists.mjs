@@ -289,6 +289,9 @@ function roleInstructions(role, question, facts, ids, host = false) {
     ] : []),
     ...(role === 'details' ? [navigationObservation,
       'Distribute header findings across fineTypography, rulesAndBorders and smallControls. Keep citations.'] : []),
+    ...(role === 'motion' && Object.values(facts.profiles).some(p => p.complexGraphics) ? [
+      'For experimental canvas and SVG effects, cite facts for measured changes during a hold. Describe the affected regions and timing in trajectory. Treat the mechanism as unknown. Library markers do not identify a renderer. Overlays can change the same pixels. Do not claim WebGL or exact 3D reconstruction.',
+    ] : []),
     ...(heroPhase ? [
       'Inspect the opening sequence even if the DOM stays unchanged. Canvas and SVG can paint moving objects. Cite intermediate frames and returns where available.',
       `Cite at least two distinct ${heroPhase} frames. Hold frames are for context only. Do not cite them.`,
@@ -345,7 +348,8 @@ function roleFacts(role, facts, measured, attached) {
     const { wheel, touch, interactions, hover, reducedMotion, opening, videos, videoScenes, openingAnimation } = profile;
     if (role === 'behavior') return [name, { ...base, wheel, touch, interactions, scrollY: profile.scenes.map(scene => scene.y) }];
     const scenes = profile.scenes.filter(scene => attached.some(item => item.id === scene.id));
-    if (role === 'motion') return [name, { ...base, wheel, touch, hover, reducedMotion, videos, videoScenes, openingAnimation, scenes: scenes.map(
+    if (role === 'motion') return [name, { ...base, wheel, touch, hover, reducedMotion, videos, videoScenes, openingAnimation,
+      complexGraphics: profile.complexGraphics, scenes: scenes.map(
       ({ id, y, tMs, changes, earlyAnimation, lateAnimation }) => ({ id, y, tMs, changes, earlyAnimation, lateAnimation })) }];
     if (role === 'art') {
       const style = measured.profiles?.[name];
@@ -379,6 +383,7 @@ export function specialistPrompt(brief, report) {
       : 'not-tested';
     return [[name, { viewport: style.viewport, screens: profile.pageHeightInScreens, tone, colors, typography, openingTypography,
       ...(style.layout && { layout: style.layout }),
+      complexGraphics: profile.complexGraphics,
       ...(profile.singleScreen && {singleScreen:true}),
       consent: profile.consent, compositing: profile.compositing, paintedContrast: profile.paintedContrast, navigation: profile.navigation,
       wheel: input(profile.wheel), touch: input(profile.touch),

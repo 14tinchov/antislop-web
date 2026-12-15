@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 import { loadSkillLibrary } from '../src/skill-library.mjs';
-import { runSpecialists, seedSkills, specialistPrompt } from '../src/specialists.mjs';
+import { prepareSpecialists, runSpecialists, seedSkills, specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
@@ -26,6 +26,36 @@ function profile(name, viewport) {
     checkpoints: [{ action: 'initial', screenshot: `${name}-initial.png`, changes: [] }],
   };
 }
+
+test('motion packets include measured canvas changes without a library or DOM change', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'graphics-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const sample = { node: 7, role: 'canvas', frames: [1, 2], changedPct: 0, tiles: Array(9).fill(0) };
+  const viewport = [240, 160];
+  const desktop = profile('desktop', viewport);
+  const capture = { settings: { profiles: { desktop: viewport }, fullScroll: true }, runs: { desktop } };
+  await writeFile(join(directory, 'desktop-initial.png'), PNG.sync.write(new PNG({ width: 240, height: 160 })));
+  desktop.orderedScroll = {
+    status: 'captured', termination: 'bottom', expectedViewport: desktop.viewport,
+    frames: ['opening', 'settled', 'hold', 'end'].map((phase, id) => ({
+      id, phase, clock: id * 500, y: id ? 30 : 0, afterY: id ? 30 : 0, max: 30, root: 'document',
+      viewport, rows: [{ id: 7, tag: 'canvas', parent: 1, box: [0, 0, 90, 90] }],
+      runtimeHints: { gsap: true },
+    })),
+    stationaryPaint: { status: 'sampled', samples: [sample] },
+  };
+  const prepare = async () => (await prepareSpecialists({ directory, capture, measured: fingerprint(capture),
+    policy: { roles: ['motion'] } })).packets;
+  assert.equal((await prepare()).plan.roles.motion.reason, 'no-supported-change');
+  for (const frame of desktop.orderedScroll.frames) frame.runtimeHints = {};
+  sample.changedPct = 10;
+  sample.tiles[4] = 90;
+  const active = await prepare();
+  assert.deepEqual(active.plan.roles.motion.signals, ['desktop.stationary-paint-change']);
+  assert.match(active.roles.motion.hostPrompt, /"changedRegions":\["center"\]/);
+  desktop.orderedScroll.viewportDrift = true;
+  assert.equal((await prepare()).plan.roles.motion.reason, 'no-supported-change');
+});
 
 test('specialists use changes from the attached profile and phase, not timing or declarations alone', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'selection-'));
