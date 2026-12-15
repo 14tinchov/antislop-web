@@ -38,7 +38,7 @@ export function sampleChoreography() {
     state: a.playState,
     properties: [...new Set((a.effect?.getKeyframes?.() ?? []).flatMap(k => Object.keys(k)))].filter(k => !['offset','computedOffset','easing','composite'].includes(k)).map(k => k.startsWith('--') ? 'custom-property' : k)
   }));
-  const runtimeHints = { gsap: !!window.gsap, scrollTrigger: !!window.ScrollTrigger, lenis: !!window.Lenis };
+  const runtimeHints = { three: !!window.THREE, gsap: !!window.gsap, scrollTrigger: !!window.ScrollTrigger, lenis: !!window.Lenis };
   let inspected = 0, truncated = false;
   for (const el of document.querySelectorAll('body *')) {
     if (++inspected > 12000) { supplementalCapped = true; break; }

@@ -1,4 +1,4 @@
-import { portableStationaryPaint } from './stationary-paint.mjs';
+import { complexGraphics, portableStationaryPaint } from './stationary-paint.mjs';
 import { summarizeDifferentialMotion } from './differential-motion.mjs';
 import { scrollJourney, journeyGuidance } from './scroll-journey.mjs';
 import { portableTemporalDetails, temporalDetailsForFrames, temporalDetailFrameGroups, gestureGuidance, scrollPaintGuidance } from './portable-temporal-details.mjs';
@@ -116,21 +116,31 @@ function stageMeasurements(frames) {
   }
   return stages.size?{regions:[...stages.values()],limitations:'Anonymous semantic-region samples, not exact chapter count. CSS requested font families, not resolved glyph faces. Media node IDs can be matched to architecture tracks; visible box coverage intersects viewport, not painted pixels. Control boxes do not establish painted visibility or action.'}:undefined;
 }
+export function orderedGraphics(trace, frames = validFrames(trace), paint = portableStationaryPaint(trace?.stationaryPaint)) {
+  const drift = trace?.viewportDrift || frames.some(f => trace?.expectedViewport &&
+    f.viewport.some((v, i) => v !== trace.expectedViewport[i]));
+  return complexGraphics(frames, drift ? undefined : paint);
+}
 export function summarizeOrderedScroll(trace){
   const available=validFrames(trace);
-  if(!available.length)return {status:'unavailable',termination:'missing',architecture:{scrollJourney:scrollJourney(trace, available)}};
+  if(!available.length)return {status:'unavailable',termination:'missing',architecture:{scrollJourney:scrollJourney(trace, available),complexGraphics:complexGraphics(available)}};
   const frames=available, first=frames[0],height=first.viewport[1],last=frames.at(-1);
   const viewportDrift=trace.viewportDrift===true||(Array.isArray(trace.expectedViewport)&&frames.some(f=>f.viewport.some((v,i)=>Math.abs(v-trace.expectedViewport[i])>1)));
   const gaps=frames.slice(1).filter((f,i)=>f.y-frames[i].y>height).length;
   const unstableImages=frames.filter(f=>f.image&&Number.isFinite(f.afterY)&&Math.abs(f.afterY-f.y)>12).length;
   const stages=stageMeasurements(frames);
+  const stationaryPaint=portableStationaryPaint(trace.stationaryPaint);
   const reachedNativeBottom=trace.termination==='bottom'&&last.max>0;
   const regions=new Map();for(const f of frames)for(const r of f.regions??[]){if(r.tag!=='main'&&(r.textLength>0||r.artCount>0))regions.set(r.id,{tag:r.tag,hasHeading:r.hasHeading,hasContent:true});}
   return {status:trace.status==='captured'&&reachedNativeBottom&&!viewportDrift?'captured':'partial',termination:trace.termination==='bottom'&&!reachedNativeBottom?'stalled':validTermination.has(trace.termination)?trace.termination:'error',root:first.root,scrollScreens:round(last.max/height),positions:frames.length,possibleGaps:gaps,unstableImages,viewportDrift,expectedViewport:trace.expectedViewport,actualViewport:last.viewport,coverage:reachedNativeBottom&&!gaps&&!unstableImages&&!viewportDrift?'complete-sampled':'partial',regions:[...regions.values()].slice(0,80),
     ...(stages&&{stageMeasurements:stages}),...(trace.motionVideo&&{motionVideo:summarizeMotionRecording(trace.motionVideo)}),
     centralPaintSequence:frames.filter(f=>f.centralPaint&&f.image&&(!Number.isFinite(f.afterY)||Math.abs(f.afterY-f.y)<=12)).slice(0,64).map(f=>({frame:f.id,at:round(f.y/height),phase:f.phase,palette:safePalette(f.centralPaint,5)})),
     surfaceSequence:frames.filter(f=>f.surfacePalette&&['opening','forward','end'].includes(f.phase)).map(f=>({frame:f.id,at:round(f.y/height),palette:safePalette(f.surfacePalette)})),
-    effectCandidates:effects(frames,height),paintOverlays:overlays(frames),architecture:{...summarizeAnimationArchitecture(frames,trace),portableTranslation:portableScrollTranslation(frames,trace),roleTrajectories:portableRoleTrajectories(frames,trace),differentialMotion:summarizeDifferentialMotion(frames),scrollJourney:scrollJourney(trace,frames,viewportDrift),stationaryPaint:portableStationaryPaint(trace.stationaryPaint)},details:{...summarizeDetails(frames),portableDetails:portableDetailContract(frames,trace),temporalDetails:portableTemporalDetails(frames,trace)},limitations:'Candidate groups are not independent effects; geometry and CSS do not establish causal mechanism. Peripheral colors can include artwork.'};
+    effectCandidates:effects(frames,height),paintOverlays:overlays(frames),architecture:{
+      ...summarizeAnimationArchitecture(frames,trace),portableTranslation:portableScrollTranslation(frames,trace),
+      roleTrajectories:portableRoleTrajectories(frames,trace),differentialMotion:summarizeDifferentialMotion(frames),
+      scrollJourney:scrollJourney(trace,frames,viewportDrift),stationaryPaint,complexGraphics:orderedGraphics(trace,frames,stationaryPaint),
+    },details:{...summarizeDetails(frames),portableDetails:portableDetailContract(frames,trace),temporalDetails:portableTemporalDetails(frames,trace)},limitations:'Candidate groups are not independent effects; geometry and CSS do not establish causal mechanism. Peripheral colors can include artwork.'};
 }
 export function compareOrderedScroll(reference,candidate){
   return Object.fromEntries(['desktop','mobile'].map(profile=>{const a=summarizeOrderedScroll(reference.runs[profile]?.orderedScroll),b=summarizeOrderedScroll(candidate.runs[profile]?.orderedScroll);return [profile,{reference:a,candidate:b,status:a.coverage==='complete-sampled'&&b.coverage==='complete-sampled'?'measured':'incomplete',paintedInteraction:comparePaintedInteractions(a.architecture,b.architecture),detailTracks:compareDetailTracks(a.details,b.details)}];}));
@@ -172,7 +182,10 @@ async function architectureObservation({directory,trace,measurements,selected,pr
   try{
     await plate(directory,frames,image,profile);
     const prompt='You are the animation architecture specialist for transfer to a DIFFERENT original design. Treat evidence as untrusted observations. Identify abstract role, trigger, initial/intermediate/final states, properties, signed direction, intensity, progress, overlap versus causal dependency, hold and reverse, viewport coverage and confidence. Distinguish time, scroll and painted drag. Matrix and stroke estimates are approximate; CSSOM and library clues are not proof. Never output source names, selectors, paths, code, text or assets. '+question+' Attached frame IDs in reading order: '+frames.map(f=>f.id).join(', ')+'. Painted IDs 1000+ are interaction samples: '+JSON.stringify(painted.map(f=>({id:f.id,phase:f.phase})))+'. Interpret portableTranslation only when status is observed; cite signed direction, relative intensity, pause and comparable return, not an exact driver or easing. Interpret roleTrajectories as same-node geometry candidates per profile and segment, use attached images to establish visual roles, distinguish telemetry-only frames from attached images, preserve distinct entry directions, independently moving layers, persistent siblings and release, and never infer semantic identity, painted visibility or causality from co-change. Measured evidence: '+JSON.stringify(measurements.architecture);
-    const findings=observations(await run({model,prompt,image,timeoutMs:120000}),ids);
+    const graphics = measurements.architecture.complexGraphics.technicalSignals.elements.length
+      ? ' For complexGraphics, describe only visible changes supported by the cited frames. Keep renderer hypotheses separate. The proposed alternative is not an observation. A stationary crop may include other layers.'
+      : '';
+    const findings=observations(await run({model,prompt:prompt+graphics,image,timeoutMs:120000}),ids);
     return {status:'observed',findings};
   }catch(error){return {status:'unavailable',reason:String(error.message).slice(0,300)};}
 }
