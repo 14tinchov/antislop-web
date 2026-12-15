@@ -24,11 +24,18 @@ export async function sceneTarget(page, x, y) {
     }
     if (!fixedRoot) return doc;
     const surface = fixedRoot.getBoundingClientRect();
+    function continuesBehind(el, bottom = 0) {
+      const style = getComputedStyle(el);
+      if (style.position === 'fixed' || style.display === 'none') return false;
+      const box = el.getBoundingClientRect();
+      bottom = Math.max(bottom, box.bottom);
+      if (!el.childElementCount || style.overflowY !== 'visible')
+        return box.right > surface.left && box.left < surface.right && bottom > innerHeight;
+      return [...el.children].some(child => continuesBehind(child, bottom));
+    }
     for (let branch = layer; branch && branch !== document.body; branch = branch.parentElement) {
       for (const sibling of branch.parentElement.children) {
-        if (sibling === branch || getComputedStyle(sibling).position === 'fixed') continue;
-        const box = sibling.getBoundingClientRect();
-        if (box.right > surface.left && box.left < surface.right && box.bottom > innerHeight) return doc;
+        if (sibling !== branch && continuesBehind(sibling)) return doc;
       }
     }
     return fixedRoot;
