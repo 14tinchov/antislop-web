@@ -117,6 +117,7 @@ test('extract resumes interrupted captures into a new directory', async t => {
         if (${loader === 'delayed' || loader === 'fading'}) {
           cover.style.pointerEvents = 'none';
           const fading = ${loader === 'fading'};
+          if (!fading) cover.style.zIndex = 'auto';
           cover.animate([{ opacity: 1 }, { opacity: fading ? 0 : 0.85 }], 26000);
           setTimeout(() => cover.remove(), fading ? 26000 : 20700);
         }
@@ -278,6 +279,9 @@ test('extract resumes interrupted captures into a new directory', async t => {
     const result = await recovery(recovered);
     assert.equal(result.termination, 'recovered');
     assert.deepEqual(result.attempts.map(a => a.status), ['unresolved', 'available-candidate']);
+    const availability = JSON.parse(await readFile(join(recovered, 'mobile-availability.json')));
+    assert.equal(availability.sawCover, false);
+    assert.ok(availability.samples[0].before.paintTransition > 0);
     assert.equal((await opening(recovered)).status, 'measured');
     const current = await manifest(recovered);
     assert.equal(current.previousAttemptId, (await manifest(blocked)).attemptId);

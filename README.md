@@ -94,7 +94,8 @@ second command. Repeat the original capture flags, such as `--full-scroll`,
 to keep the same scope. Start a separate authorized extraction to add a
 capture mode or to refresh a page that changed at the same URL.
 
-If a loader hides the opening, allow another observation on the same page:
+If a loader or a large paint transition hides the opening, allow another
+observation on the same page:
 
 ```sh
 npm run style -- extract "$URL" --resume runs/original --opening-attempts 2 --out runs/recovered
