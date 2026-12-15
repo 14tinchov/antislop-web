@@ -225,7 +225,16 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
         if (!await open.evaluate(e => e === document.activeElement)) return {status:'inconclusive'};
         await page.keyboard.press('Enter');
         opened = 'keyboard';
-      } else await open.click({timeout:650});
+      } else {
+        await open.hover({timeout:650});
+        await page.waitForTimeout(280);
+        const hovered = await navigationState(page, {controlled});
+        if (!comparable(before, hovered) || hovered.controls !== before.controls ||
+            hovered.navigationChoices !== before.navigationChoices || hovered.fullViewportPanel !== before.fullViewportPanel ||
+            await close.count() || await open.count() !== 1 || !await open.evaluate(safeMenuButton) ||
+            await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
+        await open.click({timeout:650});
+      }
     }
     const samples = [];
     const frames = [];
@@ -265,7 +274,11 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       if (touch) {
         await closing.tap({timeout:650});
         closed = 'tap';
-      } else await closing.click({timeout:650});
+      } else {
+        await closing.hover({timeout:650});
+        if (await closing.count() !== 1 || !await closing.evaluate(safeMenuButton)) return {status:'inconclusive', before, samples};
+        await closing.click({timeout:650});
+      }
     }
     let returned = await navigationState(page, {controlled});
     const restored = () => returned.controls===before.controls && returned.navigationChoices===before.navigationChoices &&
