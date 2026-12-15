@@ -51,22 +51,26 @@ test('native journeys around a fixed panel', async t => {
     ['wheel retry', content],
     ['viewport overflow', content, 'body {overflow-x:hidden;overscroll-behavior:contain}'],
     ['native chaining', content, 'section:first-child {overflow:auto} h1 {height:401px}'],
-    ['fixed main', content, 'body {margin:8px;height:100vh} main {position:fixed;inset:0;overflow:auto}'],
-    ['nested', content + panel, scroller],
+    ['fixed main', content, 'body {margin:8px;height:100vh} main {position:fixed;inset:0;overflow:auto}', 'nested'],
+    ['nested', content + panel, scroller, 'nested'],
     ['scrollable panel', content + panel, 'aside div::after {content:"";display:block;height:200vh}'],
-    ['fixed app', `<div id="app">${sections}</div>`, '#app {position:fixed;inset:0;overflow:auto}'],
+    ['short page', content + panel,
+      'section:last-child {height:90px} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
+    ['fixed app', `<div id="app">${sections}</div>`, '#app {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['fixed app with margins', `<div id="app">${sections}</div>`,
-      'body {margin:8px;height:100vh} #app {position:fixed;inset:0;overflow:auto}'],
+      'body {margin:8px;height:100vh} #app {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['app below header', `<header>Title</header><div id="app">${sections}</div>`,
-      'body {min-height:100vh;padding-top:48px} #app {position:fixed;inset:48px 0 0;overflow:auto}'],
+      'body {min-height:100vh;padding-top:48px} #app {position:fixed;inset:48px 0 0;overflow:auto}', 'nested', 448],
+    ['locked viewport', `<header>Title</header><div id="app">${sections}</div>`,
+      'body {min-height:100vh;padding-top:112px;overflow:hidden} #app {position:fixed;inset:112px 0 0;overflow:auto}', 'nested', 512],
     ['dialog', `<main>${sections}<section>Footer</section></main><div role="dialog">${sections}</div>`,
-      `${scroller} [role=dialog] {position:fixed;inset:0;overflow:auto}`],
+      `${scroller} [role=dialog] {position:fixed;inset:0;overflow:auto}`, 'nested', 800],
     ['wrapped panel', `<main>${sections}<div id="layer">${panel}</div></main>`, `${scroller}
       #layer {position:fixed;inset:0;pointer-events:none}
       aside {position:absolute;pointer-events:auto}
-      aside div::after {content:"";display:block;height:200vh}`],
+      aside div::after {content:"";display:block;height:200vh}`, 'nested'],
   ];
-  for (const [name, markup, css = ''] of cases) {
+  for (const [name, markup, css = '', root = 'document', max = 400] of cases) {
     await t.test(name, async t => {
       const mobile = name === 'mobile', narrative = name === 'desktop narrative';
       const context = await browser.newContext({
@@ -104,12 +108,9 @@ test('native journeys around a fixed panel', async t => {
       const last = samples.at(-1);
       assert.deepEqual(errors, []);
       assert.ok(last, result.reason);
-      const ranges = { 'app below header': 448, dialog: 800 };
-      assert.equal(last.max, ranges[name] ?? 400);
-      if (['fixed main', 'fixed app with margins', 'app below header'].includes(name)) assert.ok(samples.every(s => s.root === 'nested'));
-      else if (['nested', 'fixed app', 'wrapped panel', 'dialog'].includes(name))
-        assert.ok(samples.every(s => s.root === 'nested' && s.documentY === 0));
-      else assert.ok(samples.every(s => s.root === 'document'));
+      assert.equal(last.max, max);
+      assert.ok(samples.every(s => s.root === root));
+      if (name === 'nested' || name === 'wrapped panel') assert.ok(samples.every(s => s.documentY === 0));
       if (name === 'blocked' || name === 'dialog') {
         assert.equal(result.status, 'partial');
         assert.equal(result.termination, 'stalled');

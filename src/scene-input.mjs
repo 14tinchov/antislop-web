@@ -3,14 +3,16 @@ export const stalledInput = 'Native input could not advance the scroll surface. 
 export async function sceneTarget(page, x, y) {
   const root = await page.evaluateHandle(({ x, y }) => {
     const doc = document.scrollingElement ?? document.documentElement;
-    const hasTravel = el => el.scrollHeight > el.clientHeight + innerHeight * .25;
+    const html = getComputedStyle(document.documentElement);
+    const viewport = html.overflow === 'visible' ? getComputedStyle(document.body) : html;
+    const documentScrolls = !['hidden', 'clip'].includes(viewport.overflowY) && doc.scrollHeight > doc.clientHeight;
     let fixedRoot;
     for (const hit of document.elementsFromPoint(x, y)) {
       if (hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) continue;
       let nested, fixed = false;
       for (let el = hit; el && el !== doc; el = el.parentElement) {
         const style = getComputedStyle(el);
-        if (!nested && /^(auto|scroll)$/.test(style.overflowY) && hasTravel(el))
+        if (!nested && /^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25)
           nested = el;
         if (style.position === 'fixed') { fixed = true; break; }
       }
@@ -19,9 +21,14 @@ export async function sceneTarget(page, x, y) {
         continue;
       }
       if (nested) return nested;
-      if (hasTravel(doc)) return doc;
+      if (documentScrolls && !fixedRoot) return doc;
     }
-    return fixedRoot ?? doc;
+    if (!fixedRoot || !documentScrolls) return fixedRoot ?? doc;
+    const box = fixedRoot.getBoundingClientRect();
+    const spansPage = box.left <= 0 && box.right >= doc.clientWidth && box.bottom >= doc.clientHeight;
+    const body = getComputedStyle(document.body);
+    const insets = box.top + parseFloat(body.marginTop) + parseFloat(body.marginBottom);
+    return spansPage && doc.scrollHeight - doc.clientHeight <= insets ? fixedRoot : doc;
   }, { x, y });
 
   let index = 0;
