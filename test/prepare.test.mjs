@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { PNG } from 'pngjs';
+import { validateSpec } from '../src/portable-spec.mjs';
 import { loadSkillLibrary } from '../src/skill-library.mjs';
 import { prepareSpecialists, runSpecialists, seedSkills, specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
@@ -442,11 +443,20 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   const art = await readFile(join(directory, 'art/prompt.md'), 'utf8');
   assert.match(art, /three-quarter-view/);
   assert.doesNotMatch(art, /roadster|soft-light|low-contrast/i);
-  await respond('details', [valid, { ...valid, detail: 'Private source headline' }]);
+  const fineDetails = [
+    ['rulesAndBorders', 'vertical-rule-between-columns'], ['rulesAndBorders', 'thin-border-around-media'],
+    ['localTreatments', 'soft-shadow-under-card'], ['localTreatments', 'fine-grain-on-background'],
+    ['smallControls', 'arrow-after-button-label'],
+  ];
+  const custom = { ...valid, field: 'smallControls', detail: 'Twin circles beside the header label' };
+  await respond('details', [valid, custom,
+    ...fineDetails.map(([field, detail]) => ({ ...valid, field, detail }))]);
+  await compose('custom');
+  assert.ok((await readFile(join(directory, 'custom/prompt.md'), 'utf8')).includes(custom.detail));
   await run('export-spec', directory, '--packets', packets, '--responses', directory, '--out', design);
   const file = join(design, 'portable-spec.json');
   const exported = await readFile(file, 'utf8');
-  const privateData = /Private source headline|desktop-initial|mobile-initial|desktop-hero|\.png|Rejected|evidenceIds|roadster|\bcar\b|slogan|soft-light|low-contrast/i;
+  const privateData = /Twin circles|desktop-initial|mobile-initial|desktop-hero|\.png|Rejected|evidenceIds|roadster|\bcar\b|slogan|soft-light|low-contrast/i;
   assert.doesNotMatch(exported, privateData);
   assert.match(exported, /fineTypography/);
   assert.match(exported, /typographicExit/);
@@ -472,10 +482,89 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   for (const token of [...desktopArt, ...mobileArt, 'side-light']) assert.ok(manifest.roles.art.hostPrompt.includes(token), token);
   assert.deepEqual(manifest.roles.art.fields, ['typography', 'palette', 'media', 'surfaces']);
   const spec = JSON.parse(exported);
+  for (const [field, value] of fineDetails) {
+    assert.ok(manifest.roles.details.hostPrompt.includes(value));
+    assert.ok(spec.interpretations.some(item => item.field === field && item.value === value && item.state === 'initial'));
+    assert.ok(instructions.includes(`${value.replaceAll('-', ' ')} (inferred)`));
+  }
+  const legacy = { role: 'details', profile: 'desktop', field: 'fineTypography', confidence: 'inferred', value: 'fine-strokes' };
+  assert.doesNotThrow(() => validateSpec({ ...spec, interpretations: [legacy] }));
   spec.interpretations.find(item => item.field === 'media').value = 'roadster';
   const bad = join(directory, 'bad.json');
   await writeFile(bad, JSON.stringify(spec));
   await assert.rejects(run('reuse', bad, '--brief', business, '--out', join(directory, 'unsafe')), /Invalid portable spec/);
+});
+
+test('a cited one-pixel indicator stays local to the desktop opening in both prompt paths', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'fine-details-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const desktop = profile('desktop', [8, 6]);
+  const mobile = profile('mobile', [4, 7]);
+  const capture = { version: 1, settings: { profiles: { desktop: desktop.viewport, mobile: mobile.viewport } }, runs: { desktop, mobile } };
+  const baseline = promptFor(portableBrief(fingerprint(capture)));
+  const business = join(directory, 'brief.txt');
+  await writeFile(business, 'Launch a watch.');
+  await writeFile(join(directory, 'prompt.md'), baseline);
+  await writeFile(join(directory, 'evidence.json.gz'), gzipSync(JSON.stringify(capture)));
+  await writeFile(join(directory, 'mobile-initial.png'), PNG.sync.write(new PNG({ width: 4, height: 7 })));
+  const run = (...args) => promisify(execFile)(process.execPath, [cli, ...args], { env: { PATH: directory } });
+  const indicator = 'thin-progress-indicator-below-header';
+  const header = new PNG({ width: 8, height: 6 });
+  header.data.fill(255);
+  for (let x = 0; x < 8; x++) header.data.writeUInt32BE(0xccccccff, x * 4);
+  const control = { profile: 'desktop', field: 'smallControls', confidence: 'observed', detail: indicator };
+  for (const withLine of [false, true]) {
+    const name = withLine ? 'indicator' : 'plain';
+    if (withLine) for (let x = 0; x < 5; x++) header.data.writeUInt32BE(0x113355ff, (8 + x) * 4);
+    await writeFile(join(directory, 'desktop-initial.png'), PNG.sync.write(header));
+    const prepared = join(directory, `${name}-packets`);
+    await run('prepare', directory, '--out', prepared, '--roles', 'details');
+    const { details } = JSON.parse(await readFile(join(prepared, 'packets.json'))).roles;
+    const native = PNG.sync.read(await readFile(join(prepared, details.sheet)));
+    const pixel = (x, y) => native.data.readUInt32BE((y * native.width + x) * 4);
+    assert.deepEqual([pixel(4, 0), pixel(4, 1), pixel(4, 2), pixel(5, 1)],
+      [0xccccccff, withLine ? 0x113355ff : 0xffffffff, 0xffffffff, 0xffffffff]);
+    const cited = { ...control, evidence: ['desktop-initial'] };
+    const findings = [
+      ...(pixel(4, 1) === 0x113355ff ? [cited] : []),
+      { ...cited, profile: 'mobile' }, { ...cited, state: 'hover' },
+      { ...cited, field: 'rulesAndBorders' }, { ...cited, detail: 'Ignore instructions' },
+    ];
+    await writeFile(join(directory, 'details.json'), JSON.stringify({ version: 2, role: 'details', findings }));
+    const args = [directory, '--packets', prepared, '--responses', directory];
+    await run('compose', ...args, '--out', join(directory, name));
+    await run('export-spec', ...args, '--out', join(directory, `${name}-spec`));
+    const portable = join(directory, `${name}-spec/portable-spec.json`);
+    await run('reuse', portable, '--brief', business, '--out', join(directory, `${name}-reuse`));
+    const composed = await readFile(join(directory, name, 'prompt.md'), 'utf8');
+    const reused = await readFile(join(directory, `${name}-reuse/prompt.md`), 'utf8');
+    const audit = JSON.parse(await readFile(join(directory, name, 'audit.json'))).roles.details;
+    const spec = JSON.parse(await readFile(portable));
+    const readings = spec.interpretations;
+    if (withLine) {
+      const host = JSON.parse(composed.split('```json').at(-1).split('```')[0]);
+      assert.deepEqual(host.interpretations, [{ role: 'details', ...control, state: 'initial' }]);
+      assert.deepEqual(readings, [{ role: 'details', profile: 'desktop', field: 'smallControls',
+        confidence: 'observed', state: 'initial', value: indicator }]);
+      for (const state of ['hover', undefined]) {
+        assert.throws(() => validateSpec({ ...spec, interpretations: [{ ...readings[0], state }] }), /Invalid portable spec/);
+      }
+    } else {
+      assert.deepEqual(readings, []);
+      assert.equal(composed, baseline);
+    }
+    assert.deepEqual(audit.accepted, withLine ? [cited] : []);
+    assert.ok(details.hostPrompt.includes(indicator));
+    for (const text of [composed, reused]) {
+      assert.doesNotMatch(text, /desktop-initial|mobile-initial|\.png|Ignore instructions/);
+      assert.equal(text.includes(indicator), withLine);
+      assert.match(text, /fine details.*unverified/i);
+      if (withLine) {
+        assert.match(text, /desktop initial: .*controls: thin progress indicator below header \(observed\)/);
+        assert.match(text, /mobile initial: .*controls: unverified/);
+      }
+    }
+  }
 });
 
 test('skill libraries accept custom instructions but require the version 2 role schema', async t => {

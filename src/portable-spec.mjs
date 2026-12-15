@@ -68,26 +68,51 @@ export const mediaTraits = {
   'text clearance': ['clear-left', 'clear-right', 'clear-above', 'clear-below', 'clear-center', 'text-overlay'],
 };
 
+export const detailTraits = {
+  typography: { field: 'fineTypography', labels: ['fine-strokes-on-captions', 'wide-tracking-on-header-labels'],
+    legacy: ['fine-strokes', 'thin-strokes'] },
+  rules: { field: 'rulesAndBorders', labels: ['hairline-rule-below-header', 'vertical-rule-between-columns'],
+    legacy: ['hairline', 'hairline-rule'] },
+  borders: { field: 'rulesAndBorders', labels: ['thin-border-around-header-action', 'thin-border-around-media'],
+    legacy: ['rounded', 'square'] },
+  shadows: { field: 'localTreatments', labels: ['soft-shadow-below-header', 'soft-shadow-under-card'] },
+  textures: { field: 'localTreatments', labels: ['fine-grain-on-background', 'striped-texture-on-panel'] },
+  controls: { field: 'smallControls', labels: ['thin-progress-indicator-below-header', 'small-button-at-header-right'] },
+  iconography: { field: 'smallControls', labels: ['arrow-after-button-label', 'menu-icon-at-header-right'] },
+};
+
 const observations = {
   structure: { opening: ['one-column', 'two-column', 'centered', 'asymmetric', 'centered-headline', 'aligned-groups'] },
   art: { typography: ['serif', 'sans-serif', 'monospace'], media: Object.values(mediaTraits).flat() },
   typography: { classification: ['serif', 'sans-serif', 'monospace'] },
-  details: { fineTypography: ['fine-strokes', 'thin-strokes'], rulesAndBorders: ['hairline', 'hairline-rule', 'rounded', 'square'] },
   openingReveal: { visualReveal: ['fade-in', 'scale-up', 'scale-down'] },
   openingScroll: { typographicExit: ['text-moves-left', 'text-moves-right', 'text-moves-up', 'text-moves-down'] },
 };
 const phaseFor = role => role === 'openingReveal' ? 'entry' : role === 'openingScroll' ? 'scroll' : undefined;
 
-const label = detail => detail.trim().toLowerCase().replace(/\.$/, '').replaceAll(' ', '-');
-export const isMediaDetail = detail => observations.art.media.includes(label(detail));
+export const observationLabel = detail => detail.trim().toLowerCase().replace(/\.$/, '').replaceAll(' ', '-');
+export const isMediaDetail = detail => observations.art.media.includes(observationLabel(detail));
+
+function validDetail(field, value, state) {
+  if (state !== undefined && state !== 'initial') return false;
+  return Object.values(detailTraits).some(trait => trait.field === field &&
+    (trait.legacy?.includes(value) || (state === 'initial' && trait.labels.includes(value))));
+}
+
+export function misplacedDetail(field, detail) {
+  const value = observationLabel(detail);
+  return Object.values(detailTraits).some(trait => trait.field !== field && trait.labels.includes(value));
+}
 
 function validObservation(item, measured) {
   if (!record(item)) return false;
-  const { role, field, profile, phase, confidence, value } = item;
-  return only(item, ['role', 'field', 'profile', 'confidence', 'value', ...(phaseFor(role) ? ['phase'] : [])]) &&
-    profiles.includes(profile) && measured[profile]?.status === 'observed' &&
-    ['observed', 'inferred'].includes(confidence) && phase === phaseFor(role) &&
-    typeof role === 'string' && Object.hasOwn(observations, role) &&
+  const { role, field, profile, phase, confidence, value, state } = item;
+  const scope = role === 'details' ? ['state'] : phaseFor(role) ? ['phase'] : [];
+  if (!only(item, ['role', 'field', 'profile', 'confidence', 'value', ...scope]) ||
+      !profiles.includes(profile) || measured[profile]?.status !== 'observed' ||
+      !['observed', 'inferred'].includes(confidence) || phase !== phaseFor(role)) return false;
+  if (role === 'details') return validDetail(field, value, state);
+  return typeof role === 'string' && Object.hasOwn(observations, role) &&
     typeof field === 'string' && Object.hasOwn(observations[role], field) && observations[role][field].includes(value);
 }
 
@@ -155,10 +180,11 @@ export function buildSpec(brief, interpretations = []) {
   if (!only(brief.profiles, profiles)) throw new Error('Invalid portable brief profiles.');
   const measured = Object.fromEntries(Object.entries(brief.profiles).map(([name, run]) =>
     [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture?.scrollJourney)]));
-  const readings = interpretations.flatMap(({ role, field, profile, phase, confidence, detail }) => {
+  const readings = interpretations.flatMap(({ role, field, profile, phase, state, confidence, detail }) => {
     if (typeof detail !== 'string') return [];
-    const value = label(detail);
-    const item = { role, field, profile, confidence, value, ...(phase !== undefined && { phase }) };
+    const value = observationLabel(detail);
+    const item = { role, field, profile, confidence, value, ...(phase !== undefined && { phase }),
+      ...(state !== undefined && { state }) };
     return validObservation(item, measured) ? [item] : [];
   });
   return validateSpec(structuredClone({ version: 1, profiles: measured, interpretations: readings }));
