@@ -5,7 +5,8 @@ import { parseArgs } from 'node:util';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
-import { compare, fingerprint, portableBrief, promptFor } from './style.mjs';
+import { captureGaps, profilesFor, startAttempt } from './attempt.mjs';
+import { compare, fingerprint, portableBrief } from './style.mjs';
 
 const usage = `Uso:
   npm run --silent style -- visual-plan <reference extraction>
@@ -13,7 +14,7 @@ const usage = `Uso:
   npm run --silent style -- coverage <directorio extraído>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
   npm run style -- prepare <directorio extraído> --out <directorio privado nuevo>
-  npm run style -- extract <URL pública> --out <directorio nuevo> [--settle-ms <0-30000>]
+  npm run style -- extract <URL pública> --out <directorio nuevo> [--resume <extracción anterior>] [--viewport mobile=400x860] [--settle-ms <0-30000>]
   npm run style -- compare <URL o HTML local> --reference <directorio extraído> --out <directorio nuevo> [--settle-ms <0-30000>]
   npm run style -- analyze <directorio extraído> --out <directorio nuevo> [--model <proveedor/modelo>] [--agents|--media-layers|--opening-map] [--skill-library <directorio>]
   npm run style -- plan <directorio extraído> --out <directorio nuevo> [--model <proveedor/modelo>] [--checks <checks.json>]
@@ -147,11 +148,14 @@ async function main() {
     options: { packets: { type: 'string' }, responses: { type: 'string' }, out: { type: 'string' }, reference: { type: 'string' }, 'settle-ms': { type: 'string' }, model: { type: 'string' },
       plan: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
+      resume: { type: 'string' }, viewport: { type: 'string', multiple: true },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' } },
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  if ((command !== 'extract' && (values.resume !== undefined || values.viewport)) ||
+      (values.resume !== undefined && !values.resume.trim()) || values.viewport?.length > 1) throw new Error(usage);
   if (command === 'visual-plan' || command === 'visual-check') {
     const checking = command === 'visual-check';
     if (positionals.length !== 2 || Object.keys(values).length !== Number(checking) ||
@@ -209,25 +213,32 @@ async function main() {
   }
   const target = captures ? await location(input, command === 'compare') : null;
   const reference = command === 'compare' ? await readEvidence(values.reference) : null;
+  const profiles = reference ? profilesFor(reference.settings?.profiles) : undefined;
   const referenceWait = reference?.settings?.firstViewWaitMs;
   const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
-  await mkdir(resolve(values.out, '..'), { recursive: true });
-  await mkdir(values.out);
+  if (command === 'extract') {
+    values.out = resolve(values.out);
+  } else {
+    await mkdir(resolve(values.out, '..'), { recursive: true });
+    await mkdir(values.out);
+  }
   if (command === 'analyze') return analyze(input, values.out, values.model, values);
   if (!captures) return planOrReview(command, input, values);
-  const evidence = await capture(target, values.out, { settleMs: wait === undefined ? inheritedWait : Number(wait),
+  const options = { profiles, settleMs: wait === undefined ? inheritedWait : Number(wait),
     screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
     gestureFrames: values['gesture-frames'] === true, fullScroll: values['full-scroll'] === true || reference?.settings?.fullScroll === true,
-    motionVideo: values['motion-video'] === true || reference?.settings?.motionVideo === true });
-  const measured = fingerprint(evidence);
-  await writeFile(join(values.out, 'evidence.json.gz'), await promisify(gzip)(JSON.stringify(evidence)));
-  await writeFile(join(values.out, 'style.json'), JSON.stringify(measured, null, 2) + '\n');
-  if (evidence.settings.fullScroll) {
-    const { motionGrammar } = await import('./motion-grammar.mjs');
-    await writeFile(join(values.out, 'motion-grammar.json'), JSON.stringify(motionGrammar(evidence), null, 2) + '\n', { mode: 0o600 });
-  }
+    motionVideo: values['motion-video'] === true || reference?.settings?.motionVideo === true };
+  const attempt = reference ? null : await startAttempt(target.href, values.out, options, values.resume, values.viewport?.[0]);
+  const evidence = await capture(target, values.out, attempt?.options ?? options, attempt);
   const output = reference ? 'comparison.json' : 'prompt.md';
   if (reference) {
+    const measured = fingerprint(evidence);
+    await writeFile(join(values.out, 'evidence.json.gz'), await promisify(gzip)(JSON.stringify(evidence)));
+    await writeFile(join(values.out, 'style.json'), JSON.stringify(measured, null, 2) + '\n');
+    if (evidence.settings.fullScroll) {
+      const { motionGrammar } = await import('./motion-grammar.mjs');
+      await writeFile(join(values.out, 'motion-grammar.json'), JSON.stringify(motionGrammar(evidence), null, 2) + '\n', { mode: 0o600 });
+    }
     const comparison = compare(reference, evidence);
     if (evidence.settings.fullScroll || reference.settings?.fullScroll) {
       const { compareOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
@@ -239,24 +250,17 @@ async function main() {
     }
     await writeFile(join(values.out, output), JSON.stringify(comparison, null, 2) + '\n');
   } else {
-    const brief = portableBrief(measured);
-    if (evidence.settings.fullScroll) {
-      const { summarizeOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
-      brief.orderedScroll = Object.fromEntries(['desktop', 'mobile'].map(name => [name, summarizeOrderedScroll(evidence.runs[name]?.orderedScroll)]));
-    }
-    await writeFile(join(values.out, 'brief.json'), JSON.stringify(brief, null, 2) + '\n');
-    await writeFile(join(values.out, output), promptFor(brief));
+    await attempt.finish(evidence);
   }
-  const failed = Object.entries(evidence.runs).filter(([, run]) => run.status !== 'captured');
-  console.log(`${join(values.out, output)} (${3 - failed.length}/3 perfiles capturados)`);
-  for (const [name, run] of failed) console.error(`${name}: ${run.reason}`);
-  const incompleteScroll = evidence.settings.fullScroll ? ['desktop','mobile'].filter(name => evidence.runs[name]?.orderedScroll?.status !== 'captured') : [];
-  for (const name of incompleteScroll) console.error(`${name}: recorrido completo ${evidence.runs[name]?.orderedScroll?.termination ?? 'no disponible'}`);
-  const incompleteVideo=evidence.settings.motionVideo?['desktop','mobile'].filter(name=>evidence.runs[name]?.orderedScroll?.motionVideo?.status!=='captured'):[];
-  for(const name of incompleteVideo)console.error(`${name}: video temporal ${evidence.runs[name]?.orderedScroll?.motionVideo?.status??'no disponible'}`);
-  const incompleteNarrative = evidence.settings.narrativeVideo && evidence.runs.desktop?.narrativeVideo?.status !== 'captured';
-  if (incompleteNarrative) console.error('desktop: video narrativo ' + (evidence.runs.desktop?.narrativeVideo?.termination ?? 'no disponible'));
-  if (failed.length || incompleteScroll.length || incompleteVideo.length || incompleteNarrative) process.exitCode = 2;
+  const runs = Object.entries(evidence.runs);
+  let complete = 0;
+  for (const [name, run] of runs) {
+    const gaps = captureGaps(name, run, evidence.settings);
+    if (!gaps.length) complete++;
+    for (const gap of gaps) console.error(`${name}: ${gap}`);
+  }
+  console.log(`${join(values.out, output)} (${complete}/${runs.length} perfiles capturados)`);
+  if (complete < runs.length) process.exitCode = 2;
 }
 
 main().catch(error => {
