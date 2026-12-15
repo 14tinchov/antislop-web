@@ -21,7 +21,7 @@ test('the CLI explains usage and invalid arguments in English', async () => {
   assert.equal(stdout.split('\n')[0], 'Usage:');
   assert.match(stdout, /prepare <extraction> --out <new private directory>/);
   await assert.rejects(run(process.execPath, [
-    cli, 'extract', 'https://example.invalid', '--out', 'unused', '--settle-ms', 'invalid',
+    cli, 'extract', 'http://127.0.0.1', '--out', 'unused', '--settle-ms', 'invalid',
   ]), { code: 1, stderr: /--settle-ms must be an integer.*0.*30000/ });
 });
 

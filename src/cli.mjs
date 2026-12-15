@@ -7,24 +7,24 @@ import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
 import { compare, fingerprint, portableBrief, promptFor } from './style.mjs';
 
-const usage = `Uso:
+const usage = `Usage:
   npm run --silent style -- visual-plan <reference extraction>
   npm run --silent style -- visual-check <candidate extraction> --plan <visual-plan.json>
-  npm run --silent style -- coverage <directorio extraído>
+  npm run --silent style -- coverage <extraction>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
-  npm run style -- prepare <directorio extraído> --out <directorio privado nuevo>
-  npm run style -- extract <URL pública> --out <directorio nuevo> [--settle-ms <0-30000>]
-  npm run style -- compare <URL o HTML local> --reference <directorio extraído> --out <directorio nuevo> [--settle-ms <0-30000>]
-  npm run style -- analyze <directorio extraído> --out <directorio nuevo> [--model <proveedor/modelo>] [--agents|--media-layers|--opening-map] [--skill-library <directorio>]
-  npm run style -- plan <directorio extraído> --out <directorio nuevo> [--model <proveedor/modelo>] [--checks <checks.json>]
-  npm run style -- review <captura candidata> --reference <directorio extraído> --plan <validation-plan.json> --out <directorio nuevo> [--model <proveedor/modelo>]
+  npm run style -- prepare <extraction> --out <new private directory>
+  npm run style -- extract <public URL> --out <new directory> [--settle-ms <0-30000>]
+  npm run style -- compare <URL or local HTML file> --reference <extraction> --out <new directory> [--settle-ms <0-30000>]
+  npm run style -- analyze <extraction> --out <new directory> [--model <provider/model>] [--agents|--media-layers|--opening-map] [--skill-library <directory>]
+  npm run style -- plan <extraction> --out <new directory> [--model <provider/model>] [--checks <checks.json>]
+  npm run style -- review <candidate capture> --reference <extraction> --plan <validation-plan.json> --out <new directory> [--model <provider/model>]
 
-  extract y compare admiten --screenshot-timeout-ms <8000-120000> y --gesture-frames; --full-scroll recorre escritorio y móvil. --motion-video añade video y muestras temporales en ambos perfiles e implica --full-scroll. El análisis usa automáticamente esa evidencia.`;
+  extract and compare accept --screenshot-timeout-ms <8000-120000> and --gesture-frames. Use --full-scroll to scroll through the page on desktop and mobile. --motion-video enables --full-scroll and adds video and timed samples for both profiles. The analysis uses this evidence automatically.`;
 
 async function readEvidence(directory) {
   const raw = await readFile(join(directory, 'evidence.json.gz'));
   const evidence = JSON.parse(await promisify(gunzip)(raw));
-  if (evidence.version !== 1 || !evidence.runs) throw new Error('Versión de evidencia no compatible.');
+  if (evidence.version !== 1 || !evidence.runs) throw new Error('Unsupported evidence version.');
   return evidence;
 }
 
@@ -33,12 +33,12 @@ async function reportCoverage(directory) {
   const evidence = await readEvidence(directory);
   const profiles = evidence.settings?.profiles;
   if (!profiles || !Object.keys(profiles).length || Array.isArray(evidence.runs) || typeof evidence.runs !== 'object') {
-    throw new Error('Se requiere evidencia de extracción con perfiles y capturas.');
+    throw new Error('Extraction evidence must include profiles and captures.');
   }
   for (const [name, size] of Object.entries(profiles)) {
     if (!['desktop', 'tablet', 'mobile'].includes(name) || !Array.isArray(size) ||
         size.length !== 2 || !size.every(n => Number.isInteger(n) && n > 0)) {
-      throw new Error('Perfil de extracción no compatible.');
+      throw new Error('Unsupported extraction profile.');
     }
     const run = evidence.runs[name];
     if (run?.status !== 'failed' || run.entryAvailability) continue;
@@ -46,7 +46,7 @@ async function reportCoverage(directory) {
       const entry = JSON.parse(await readFile(join(directory, `${name}-availability.json`), 'utf8'));
       if (entry?.status === 'unresolved') run.entryAvailability = entry;
     } catch (error) {
-      if (error.code !== 'ENOENT') throw new Error(`No se pudo leer la disponibilidad de ${name}.`);
+      if (error.code !== 'ENOENT') throw new Error(`Could not read availability for ${name}.`);
     }
   }
   console.log(JSON.stringify(assessCoverage(evidence), null, 2));
@@ -105,7 +105,7 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
   await writeFile(join(out, 'prompt.md'), prompt);
   const roles = Object.entries(report.roles);
   const done = roles.filter(([, result]) => result.status === 'observed').length;
-  console.log(`${join(out, 'prompt.md')} (${done}/${roles.length} agentes con observaciones)`);
+  console.log(`${join(out, 'prompt.md')} (${done}/${roles.length} agents with observations)`);
   for (const [role, result] of roles) if (result.status !== 'observed') console.error(`${role}: ${result.reason}`);
   for (const [role, result] of agentFailures) console.error(`${role}: ${result.reason ?? result.status}`);
   if (done < roles.length || agentFailures.length) process.exitCode = 2;
@@ -134,10 +134,10 @@ async function planOrReview(command, input, values) {
 async function location(input, local) {
   if (/^https?:\/\//i.test(input)) {
     const url = new URL(input);
-    if (url.username || url.password) throw new Error('No incluyas credenciales en la URL.');
+    if (url.username || url.password) throw new Error('Do not include credentials in the URL.');
     return url;
   }
-  if (!local || !/\.html?$/i.test(input) || !(await stat(input)).isFile()) throw new Error('URL HTTP(S) o archivo HTML no válido.');
+  if (!local || !/\.html?$/i.test(input) || !(await stat(input)).isFile()) throw new Error('Invalid HTTP(S) URL or HTML file.');
   return pathToFileURL(resolve(input));
 }
 
@@ -200,12 +200,12 @@ async function main() {
         values['gesture-frames'] !== undefined || values['full-scroll'] !== undefined || values['motion-video'] !== undefined))) throw new Error(usage);
   const wait = values['settle-ms'];
   if (wait !== undefined && (!/^\d+$/.test(wait) || Number(wait) > 30_000)) {
-    throw new Error('--settle-ms debe ser un entero de 0 a 30000.');
+    throw new Error('--settle-ms must be an integer between 0 and 30000.');
   }
   const screenshotTimeout = values['screenshot-timeout-ms'];
   if (screenshotTimeout !== undefined &&
       (!/^\d+$/.test(screenshotTimeout) || Number(screenshotTimeout) < 8000 || Number(screenshotTimeout) > 120_000)) {
-    throw new Error('--screenshot-timeout-ms debe ser un entero de 8000 a 120000.');
+    throw new Error('--screenshot-timeout-ms must be an integer between 8000 and 120000.');
   }
   const target = captures ? await location(input, command === 'compare') : null;
   const reference = command === 'compare' ? await readEvidence(values.reference) : null;
@@ -248,14 +248,14 @@ async function main() {
     await writeFile(join(values.out, output), promptFor(brief));
   }
   const failed = Object.entries(evidence.runs).filter(([, run]) => run.status !== 'captured');
-  console.log(`${join(values.out, output)} (${3 - failed.length}/3 perfiles capturados)`);
+  console.log(`${join(values.out, output)} (${3 - failed.length}/3 profiles captured)`);
   for (const [name, run] of failed) console.error(`${name}: ${run.reason}`);
   const incompleteScroll = evidence.settings.fullScroll ? ['desktop','mobile'].filter(name => evidence.runs[name]?.orderedScroll?.status !== 'captured') : [];
-  for (const name of incompleteScroll) console.error(`${name}: recorrido completo ${evidence.runs[name]?.orderedScroll?.termination ?? 'no disponible'}`);
+  for (const name of incompleteScroll) console.error(`${name}: full scroll ${evidence.runs[name]?.orderedScroll?.termination ?? 'unavailable'}`);
   const incompleteVideo=evidence.settings.motionVideo?['desktop','mobile'].filter(name=>evidence.runs[name]?.orderedScroll?.motionVideo?.status!=='captured'):[];
-  for(const name of incompleteVideo)console.error(`${name}: video temporal ${evidence.runs[name]?.orderedScroll?.motionVideo?.status??'no disponible'}`);
+  for(const name of incompleteVideo)console.error(`${name}: motion video ${evidence.runs[name]?.orderedScroll?.motionVideo?.status??'unavailable'}`);
   const incompleteNarrative = evidence.settings.narrativeVideo && evidence.runs.desktop?.narrativeVideo?.status !== 'captured';
-  if (incompleteNarrative) console.error('desktop: video narrativo ' + (evidence.runs.desktop?.narrativeVideo?.termination ?? 'no disponible'));
+  if (incompleteNarrative) console.error('desktop: narrative video ' + (evidence.runs.desktop?.narrativeVideo?.termination ?? 'unavailable'));
   if (failed.length || incompleteScroll.length || incompleteVideo.length || incompleteNarrative) process.exitCode = 2;
 }
 

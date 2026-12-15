@@ -63,6 +63,8 @@ test('the portable opening follows painted stagger and keeps incomplete timing u
   assert.equal(brief.profiles.mobile.openingSequence, undefined);
   const facts = { profiles: { desktop: { status: 'captured' } }, libraries: { entries: [] } };
   for (const prompt of [promptFor(brief), specialistPrompt(brief, { roles: {}, facts })]) {
+    assert.match(prompt, /openingSequence records DOM changes before scrolling/);
+    assert.match(prompt, /start time, duration and offset are estimates/);
     const data = JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]);
     assert.deepEqual((data.profiles ?? data.measurements).desktop.openingSequence, sequence);
     assert.doesNotMatch(prompt, /PRIVATE/);

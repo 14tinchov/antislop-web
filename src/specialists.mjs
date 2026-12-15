@@ -209,7 +209,7 @@ export function parseSpecialist(text, fields, sceneIds) {
     if (!evidence.length) continue;
     report[key] = { confidence: entry.confidence, detail: entry.detail.trim(), evidence };
   }
-  if (!Object.keys(report).length) throw new Error('Sin observaciones válidas enlazadas a la evidencia');
+  if (!Object.keys(report).length) throw new Error('No valid observations linked to the evidence');
   return report;
 }
 
@@ -310,7 +310,7 @@ export async function runSpecialists({ capture, measured, directory, model = spe
           for (const key of Object.keys(findings)) {
             if (findings[key].evidence.filter(id => ids.has(id)).length < limits.minCitations) delete findings[key];
           }
-          if (!Object.keys(findings).length) throw Error('Sin observaciones de movimiento respaldadas');
+          if (!Object.keys(findings).length) throw Error('No motion observations supported by the evidence');
         }
         return [role, { status: 'observed', findings }];
       } catch (error) {
