@@ -30,10 +30,13 @@ function scopedResults(report, anchors) {
 
 function passedAnchors(report) {
   const passed = new Map();
+  const outcomes = new Map();
   for (const row of [...report.checks, ...report.journeys]) {
-    if (row.status !== 'passed') continue;
     const { profile, state, phase, dimension, role, property, expected } = row;
     const key = JSON.stringify([profile, state, phase, dimension, role, property, expected]);
+    if (outcomes.has(key) && outcomes.get(key) !== row.status) return null;
+    outcomes.set(key, row.status);
+    if (row.status !== 'passed') continue;
     passed.set(key, (passed.get(key) ?? 0) + 1);
   }
   return passed;
@@ -94,7 +97,7 @@ export async function repair({ plan, baseline, budget, out, anchors, stages, obs
     const results = scopedResults(report, snapshot.anchors);
     let status;
     const passed = results && passedAnchors(report);
-    if (failure || !valid || !results) status = 'insufficient-evidence';
+    if (failure || !valid || !passed) status = 'insufficient-evidence';
     else if ([...previous].some(([key, count]) => (passed.get(key) ?? 0) < count)) status = 'regression';
     else if (results.every(row => row.status === 'passed')) status = 'needs-human-review';
     else if (attempts === budget) status = 'budget-exhausted';

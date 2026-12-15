@@ -470,8 +470,7 @@ returns the updated pair. Supply the functions for the affected stage and
 all later stages. In this example, `composition` rebuilds the prompt,
 `generation` produces HTML, and `rendering` renders the page. `observe`
 must return fresh evidence with a new `captureId` per profile, as `compare`
-does. The caller
-supplies these functions and controls any capture or model costs.
+does. You supply these functions and control any capture or model costs.
 
 The budget counts correction rounds after the baseline. Use a new private
 directory for each run. Keep `000.json` (the baseline), the numbered
@@ -481,7 +480,9 @@ Label a manual page edit `manual-demo`. It cannot establish an extractor
 improvement. Stop on `regression`, `insufficient-evidence`, or
 `budget-exhausted`. For `needs-human-review`, compare the saved pages and
 reports before you approve a candidate. The runner protects previously
-passing checks even outside the selected anchors. Review any other failed
+passing checks even outside the selected anchors. If indistinguishable
+targets have different outcomes, the runner stops for insufficient evidence.
+Review any other failed
 or unverified checks separately. The runner never promotes a candidate.
 
 In a checkout with Chromium installed, run `node --test test/repair.test.mjs`
