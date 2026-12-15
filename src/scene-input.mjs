@@ -3,13 +3,14 @@ export const stalledInput = 'Native input could not advance the scroll surface. 
 export async function sceneTarget(page, x, y) {
   const root = await page.evaluateHandle(({ x, y }) => {
     const doc = document.scrollingElement ?? document.documentElement;
+    const hasTravel = el => el.scrollHeight > el.clientHeight + innerHeight * .25;
     let fixedRoot;
     for (const hit of document.elementsFromPoint(x, y)) {
       if (hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) continue;
       let nested, fixed = false;
       for (let el = hit; el && el !== doc; el = el.parentElement) {
         const style = getComputedStyle(el);
-        if (!nested && /^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25)
+        if (!nested && /^(auto|scroll)$/.test(style.overflowY) && hasTravel(el))
           nested = el;
         if (style.position === 'fixed') { fixed = true; break; }
       }
@@ -18,10 +19,9 @@ export async function sceneTarget(page, x, y) {
         continue;
       }
       if (nested) return nested;
-      if (!fixedRoot && doc.scrollHeight > doc.clientHeight + 2) return doc;
+      if (hasTravel(doc)) return doc;
     }
-    if (fixedRoot && document.body.scrollHeight <= doc.clientHeight) return fixedRoot;
-    return doc;
+    return fixedRoot ?? doc;
   }, { x, y });
 
   let index = 0;

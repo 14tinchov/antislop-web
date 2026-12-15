@@ -58,7 +58,7 @@ test('native journeys around a fixed panel', async t => {
     ['fixed app with margins', `<div id="app">${sections}</div>`,
       'body {margin:8px;height:100vh} #app {position:fixed;inset:0;overflow:auto}'],
     ['app below header', `<header>Title</header><div id="app">${sections}</div>`,
-      '#app {position:fixed;inset:48px 0 0;overflow:auto}'],
+      'body {min-height:100vh;padding-top:48px} #app {position:fixed;inset:48px 0 0;overflow:auto}'],
     ['dialog', `<main>${sections}<section>Footer</section></main><div role="dialog">${sections}</div>`,
       `${scroller} [role=dialog] {position:fixed;inset:0;overflow:auto}`],
     ['wrapped panel', `<main>${sections}<div id="layer">${panel}</div></main>`, `${scroller}
@@ -106,8 +106,8 @@ test('native journeys around a fixed panel', async t => {
       assert.ok(last, result.reason);
       const ranges = { 'app below header': 448, dialog: 800 };
       assert.equal(last.max, ranges[name] ?? 400);
-      if (['fixed main', 'fixed app with margins'].includes(name)) assert.ok(samples.every(s => s.root === 'nested'));
-      else if (['nested', 'fixed app', 'wrapped panel', 'dialog', 'app below header'].includes(name))
+      if (['fixed main', 'fixed app with margins', 'app below header'].includes(name)) assert.ok(samples.every(s => s.root === 'nested'));
+      else if (['nested', 'fixed app', 'wrapped panel', 'dialog'].includes(name))
         assert.ok(samples.every(s => s.root === 'nested' && s.documentY === 0));
       else assert.ok(samples.every(s => s.root === 'document'));
       if (name === 'blocked' || name === 'dialog') {
