@@ -81,6 +81,25 @@ test('an unrelated button with the same treatment is not a matched focus target'
   assert.ok(rows.length && rows.every(row => row.status === 'unverified'));
 });
 
+test('popup expansion is functional evidence and does not prove visible disclosure', () => {
+  const reference = fixture();
+  const hover = reference.interactions.hover;
+  for (const state of [hover.before, ...hover.samples, hover.returned]) {
+    state.popup = true;
+    state.expanded = state.hovered;
+  }
+  const candidate = structuredClone(reference);
+  for (const sample of candidate.interactions.hover.samples) sample.expanded = false;
+  const checks = compare(candidate, reference);
+  assert.deepEqual(checks.filter(row => row.status === 'failed').map(row => row.property),
+    ['hover.early.expanded', 'hover.held.expanded']);
+  const equivalent = compare(reference, reference);
+  assert.ok(equivalent.some(row => row.property === 'hover.held.expanded' && row.dimension === 'functional' &&
+    row.status === 'passed'));
+  assert.ok(equivalent.some(row => row.property === 'hover.held.disclosure' && row.dimension === 'visual' &&
+    row.status === 'unverified'));
+});
+
 test('an extra focus zoom fails even with matching paint, outline and return', () => {
   const run = fixture();
   run.interactions.focus.samples[1].styles.transform = 'matrix(2, 0, 0, 2, 0, 0)';

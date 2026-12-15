@@ -50,6 +50,11 @@ function interaction(row, kind) {
   };
   const states = { early: row.samples[0], held: row.samples[1], returned: row.returned };
   const { visual, unchanged } = measuredStyles({ before: row.before, ...states });
+  for (const key of ['expanded', 'controlledVisible', 'popup']) {
+    if (typeof row.before[key] !== 'boolean') continue;
+    functional[`before.${key}`] = row.before[key];
+    for (const [phase, state] of Object.entries(states)) functional[`${phase}.${key}`] = boolean(state?.[key]);
+  }
   for (const [phase, state] of Object.entries(states)) {
     functional[`${phase}.${flag}`] = boolean(state?.[flag]);
     if (!hover && typeof row.before.focusVisible === 'boolean') {
@@ -60,11 +65,12 @@ function interaction(row, kind) {
     if (hover && cursorKeywords.includes(row.before.cursor)) {
       visual[`${phase}.cursor`] = keyword(state?.cursor, cursorKeywords);
     }
-    if (row.before.controlledVisible === false) {
-      functional[`${phase}.controlledVisible`] = boolean(state?.controlledVisible);
-    }
   }
-  if (typeof row.disclosureRestored === 'boolean') visual['returned.disclosure'] = row.disclosureRestored;
+  if (row.before.popup || row.samples.some(s => s.expanded || s.controlledVisible) ||
+      typeof row.disclosureRestored === 'boolean') {
+    visual['held.disclosure'] = typeof row.disclosureRestored === 'boolean' ? true : null;
+    visual['returned.disclosure'] = boolean(row.disclosureRestored);
+  }
 
   const position = stablePosition(row.before.position, Object.values(states).map(state => state?.position));
   const { x, y, width, height } = row.box ?? {};
