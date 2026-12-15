@@ -5,6 +5,7 @@ import { PNG } from 'pngjs';
 import { installHeroMotion, readHeroMotion, sampleHeroScroll } from '../src/hero-motion.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
+import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 
 function briefFor(opening, scroll = []) {
   const desktop = {
@@ -61,6 +62,11 @@ test('the portable opening follows painted stagger and keeps incomplete timing u
   assert.equal(late.easing, 'linear-like');
   assert.ok(late.durationMs[0] <= 400 && late.durationMs[1] >= 400);
   assert.equal(brief.profiles.mobile.openingSequence, undefined);
+  const exported = validateSpec(JSON.parse(JSON.stringify(buildSpec(brief))));
+  const tracks = exported.profiles.desktop.channels;
+  assert.deepEqual(tracks.map(track => track.samples), opacity.map(track => track.samples));
+  contains(tracks[1].staggerMs, 200);
+  assert.equal(exported.profiles.mobile?.channels, undefined);
   const facts = { profiles: { desktop: { status: 'captured' } }, libraries: { entries: [] } };
   for (const prompt of [promptFor(brief), specialistPrompt(brief, { version: 2, roles: {}, facts })]) {
     assert.match(prompt, /openingSequence records DOM changes before scrolling/);

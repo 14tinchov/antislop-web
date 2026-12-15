@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import { sampleChoreography } from '../src/ordered-scroll.mjs';
 import { appendOrderedScroll, summarizeOrderedScroll } from '../src/ordered-scroll-analysis.mjs';
 import { promptFor } from '../src/style.mjs';
+import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 
 function capture(rate = 1) {
   const samples = [['opening',0], ['forward',200], ['settled',200], ['hold',200], ['reverse',0], ['return',200], ['forward',400], ['end',400]];
@@ -31,6 +32,12 @@ test('both prompts distinguish a 50px vertical residual from native 200px displa
   const journey = measured.architecture.scrollJourney;
   assert.equal(journey.inputMethod, 'wheel');
   assert.equal(journey.status, 'observed');
+  const design = buildSpec({ version: 1, profiles: { desktop: { viewport: [800, 600] } }, orderedScroll: { desktop: measured } });
+  const [track] = validateSpec(JSON.parse(JSON.stringify(design))).profiles.desktop.scroll;
+  assert.deepEqual(track.intervals, [{
+    kinds: ['vertical-parallax'], progress: [0, .5], dx: 0, screenDy: -150, scrollDy: 200, residual: 50,
+  }]);
+  assert.ok(!('node' in track));
   const individual = capture(.75);
   for (const {rows,y} of individual.frames) {
     rows[0].transform = 'none';

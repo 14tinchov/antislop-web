@@ -1,0 +1,219 @@
+const profiles = ['desktop', 'tablet', 'mobile'];
+const typeRoles = ['display', 'heading', 'body', 'control'];
+const regionRoles = ['headline', 'media', 'control'];
+const record = value => value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+const only = (value, keys) => record(value) && Object.keys(value).every(key => keys.includes(key));
+const oneOf = (...values) => value => values.includes(value);
+const finite = Number.isFinite;
+const nonnegative = value => finite(value) && value >= 0;
+const ratio = value => nonnegative(value) && value <= 1;
+const positive = value => finite(value) && value > 0;
+const pair = (value, valid) => Array.isArray(value) && value.length === 2 && valid(value[0]) && valid(value[1]);
+const box = value => Array.isArray(value) && value.length === 4 &&
+  finite(value[0]) && finite(value[1]) && positive(value[2]) && positive(value[3]);
+const tracks = value => Array.isArray(value) && value.length > 0 && value.length <= 12 && value.every(nonnegative);
+const px = value => typeof value === 'string' && /^-?\d+(?:\.\d+)?px$/.test(value) ? Number(value.slice(0, -2)) : null;
+
+function color(value) {
+  if (typeof value !== 'string') return false;
+  if (/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)) return true;
+  const match = /^rgb(a?)\((\d{1,3}), *(\d{1,3}), *(\d{1,3})(?:, *(0(?:\.\d+)?|1))?\)$/.exec(value);
+  return !!match && !!match[1] === !!match[5] && match.slice(2, 5).every(n => Number(n) <= 255);
+}
+
+const type = {
+  genericFamily: ['keyword', oneOf('serif', 'sans-serif', 'monospace', 'system-ui', 'cursive', 'fantasy')],
+  fontSize: ['px', nonnegative], lineHeight: ['px', nonnegative], letterSpacing: ['px', finite],
+  fontWeight: ['number', value => positive(value) && value <= 1000],
+  fontStyle: ['keyword', oneOf('normal', 'italic', 'oblique')],
+  textTransform: ['keyword', oneOf('none', 'uppercase', 'lowercase', 'capitalize', 'full-width', 'full-size-kana')],
+  color: ['css-color', color], backgroundColor: ['css-color', color],
+};
+const region = {
+  box: ['px', box], clipped: ['px', box], viewportPct: ['%', box],
+  textAlign: ['keyword', oneOf('left', 'right', 'center', 'start', 'end', 'justify')],
+  candidates: ['count', value => Number.isSafeInteger(value) && value > 1],
+};
+const properties = {
+  display: type, heading: type, body: type, control: { ...type, ...region }, headline: { ...region, ...type },
+  media: { box: region.box, clipped: region.clipped, viewportPct: region.viewportPct,
+    candidates: region.candidates, sharedWith: ['role', oneOf('headline', 'control')] },
+  grid: { box: region.box, columns: ['px', tracks], rows: ['px', tracks], rowGap: ['px', nonnegative], columnGap: ['px', nonnegative] },
+  page: { gap: ['px', nonnegative], radius: ['px', nonnegative], backgroundColor: type.backgroundColor },
+  surface: { backgroundColor: type.backgroundColor }, text: { color: type.color },
+};
+const changed = { propertyChanged: ['keyword', oneOf('transform', 'opacity', 'clipPath', 'borderRadius', 'backgroundPosition')] };
+
+function measurementSchema(role, state) {
+  if (state === 'checkpoints' && role === 'page') return changed;
+  if (state === 'sampled' && typeRoles.includes(role)) return type;
+  if (state === 'initial' && typeof role === 'string' && Object.hasOwn(properties, role)) return properties[role];
+}
+
+const motion = {
+  x: ['px', finite], y: ['px', finite], width: ['px', nonnegative], height: ['px', nonnegative],
+  opacity: ['ratio', ratio],
+};
+for (const side of ['top', 'right', 'bottom', 'left']) {
+  for (const unit of ['px', '%']) motion[`inset-${side}-${unit}`] = [unit, finite];
+}
+
+const observations = {
+  structure: { opening: ['one-column', 'two-column', 'centered', 'asymmetric', 'centered-headline', 'aligned-groups'] },
+  art: { typography: ['serif', 'sans-serif', 'monospace'], media: ['small', 'partial', 'dominant'] },
+  typography: { classification: ['serif', 'sans-serif', 'monospace'] },
+  details: { fineTypography: ['fine-strokes', 'thin-strokes'], rulesAndBorders: ['hairline', 'hairline-rule', 'rounded', 'square'] },
+  openingReveal: { visualReveal: ['fade-in', 'scale-up', 'scale-down'] },
+  openingScroll: { typographicExit: ['text-moves-left', 'text-moves-right', 'text-moves-up', 'text-moves-down'] },
+};
+const phaseFor = role => role === 'openingReveal' ? 'entry' : role === 'openingScroll' ? 'scroll' : undefined;
+
+function validObservation(item, measured) {
+  if (!record(item)) return false;
+  const { role, field, profile, phase, confidence, value } = item;
+  return only(item, ['role', 'field', 'profile', 'confidence', 'value', ...(phaseFor(role) ? ['phase'] : [])]) &&
+    profiles.includes(profile) && measured[profile]?.status === 'observed' &&
+    ['observed', 'inferred'].includes(confidence) && phase === phaseFor(role) &&
+    typeof role === 'string' && Object.hasOwn(observations, role) &&
+    typeof field === 'string' && Object.hasOwn(observations[role], field) && observations[role][field].includes(value);
+}
+
+function projectProfile(run, journey) {
+  if (run.status === 'unavailable') return { status: 'unavailable' };
+  const measurements = [];
+  function add(role, values, state = 'initial') {
+    const schema = measurementSchema(role, state);
+    const entries = Object.entries(schema).flatMap(([key, [unit, valid]]) => {
+      const value = values[key];
+      return valid(value) ? [[key, { value, unit }]] : [];
+    });
+    if (entries.length) measurements.push({ role, state, properties: Object.fromEntries(entries) });
+  }
+  for (const role of regionRoles) {
+    if (run.layout?.roles?.[role]) add(role, run.layout.roles[role]);
+  }
+  for (const grid of run.layout?.grids ?? []) add('grid', grid);
+  for (const role of typeRoles) {
+    for (const style of run.typography?.[role] ?? []) {
+      add(role, {
+        fontSize: px(style.size), lineHeight: px(style.lineHeight), letterSpacing: px(style.tracking),
+        fontWeight: typeof style.weight === 'string' && /^\d+(?:\.\d+)?$/.test(style.weight) ? Number(style.weight) : null,
+        fontStyle: style.fontStyle, textTransform: style.transform, color: style.color, backgroundColor: style.backgroundColor,
+      }, 'sampled');
+    }
+  }
+  for (const role of ['headline', 'body', 'control']) {
+    for (const style of run.openingTypography?.roles?.[role]?.samples ?? []) {
+      add(role, { fontSize: style.sizePx, lineHeight: style.lineHeightPx, letterSpacing: style.trackingPx,
+        fontWeight: style.weight, fontStyle: style.style, textTransform: style.caseTransform, genericFamily: style.genericHint });
+    }
+  }
+  for (const backgroundColor of run.colors?.page ?? []) add('page', { backgroundColor });
+  for (const backgroundColor of run.colors?.surfaces ?? []) add('surface', { backgroundColor });
+  for (const color of run.colors?.text ?? []) add('text', { color });
+  for (const gap of run.gaps ?? []) add('page', { gap: px(gap) });
+  for (const radius of run.radii ?? []) add('page', { radius: px(radius) });
+  for (const propertyChanged of run.observedMotionProperties ?? []) add('page', { propertyChanged }, 'checkpoints');
+
+  const targets = new Map();
+  const channels = (run.openingSequence?.tracks ?? []).map(track => {
+    const { role, id, property, samples, onsetMs, durationMs, staggerMs, easing } = track;
+    if (!targets.has(id)) targets.set(id, targets.size + 1);
+    return { role, target: targets.get(id), state: 'entry', coverage: run.openingSequence.status,
+      property, unit: motion[property]?.[0], timeUnit: 'ms', samples,
+      ...(onsetMs && { onsetMs }), ...(durationMs && { durationMs }), ...(staggerMs && { staggerMs }), ...(easing && { easing }) };
+  });
+  const result = { status: 'observed', viewport: { unit: 'px', value: run.viewport }, measurements };
+  if (channels.length) result.channels = channels;
+  if (journey?.status === 'observed') {
+    result.scroll = journey.tracks.map(({ role, intervals }) => ({
+      role, state: 'scroll', input: journey.inputMethod, unit: 'px',
+      intervals: intervals.map(({ kinds, progress, dx, screenDy, scrollDy, residual, opacity, positioning }) => ({
+        kinds, progress, dx, screenDy, scrollDy, residual,
+        ...(opacity && { opacity }), ...(positioning && { positioning }),
+      })),
+    }));
+  }
+  return result;
+}
+
+export function buildSpec(brief, interpretations = []) {
+  if (brief?.version !== 1) throw new Error('Unsupported portable brief version. Expected version 1.');
+  if (!only(brief.profiles, profiles)) throw new Error('Invalid portable brief profiles.');
+  const measured = Object.fromEntries(Object.entries(brief.profiles).map(([name, run]) =>
+    [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture?.scrollJourney)]));
+  const readings = interpretations.flatMap(({ role, field, profile, phase, confidence, detail }) => {
+    if (typeof detail !== 'string') return [];
+    const value = detail.trim().toLowerCase().replace(/\.$/, '').replaceAll(' ', '-');
+    const item = { role, field, profile, confidence, value, ...(phase !== undefined && { phase }) };
+    return validObservation(item, measured) ? [item] : [];
+  });
+  return validateSpec(structuredClone({ version: 1, profiles: measured, interpretations: readings }));
+}
+
+function validMeasurement(item) {
+  if (!only(item, ['role', 'state', 'properties'])) return false;
+  const { role, state, properties: values } = item;
+  const schema = measurementSchema(role, state);
+  return schema && record(values) && Object.keys(values).length > 0 && Object.entries(values).every(([key, entry]) => {
+    if (!Object.hasOwn(schema, key) || !only(entry, ['unit', 'value'])) return false;
+    const [unit, valid] = schema[key];
+    return entry.unit === unit && valid(entry.value);
+  });
+}
+
+function validChannel(channel) {
+  if (!only(channel, ['role', 'target', 'state', 'coverage', 'property', 'unit', 'timeUnit', 'samples',
+    'onsetMs', 'durationMs', 'staggerMs', 'easing'])) return false;
+  const { role, target, state, property, unit, timeUnit, samples } = channel;
+  if (!['text', 'visual'].includes(role) || !Number.isSafeInteger(target) || target < 1 || state !== 'entry' ||
+      !['sampled', 'partial'].includes(channel.coverage) ||
+      typeof property !== 'string' || !Object.hasOwn(motion, property) || unit !== motion[property][0] || timeUnit !== 'ms' ||
+      !Array.isArray(samples) || samples.length < 2 || samples.length > 34) return false;
+  const valid = motion[property][1];
+  for (const [index, sample] of samples.entries()) {
+    if (!Array.isArray(sample) || sample.length !== 2 || !nonnegative(sample[0]) || !valid(sample[1]) ||
+        (index > 0 && sample[0] <= samples[index - 1][0])) return false;
+  }
+  for (const key of ['onsetMs', 'durationMs', 'staggerMs']) {
+    if (key in channel && (!pair(channel[key], nonnegative) || channel[key][0] > channel[key][1])) return false;
+  }
+  return samples.some(([, value]) => value !== samples[0][1]) &&
+    (!('easing' in channel) || ['linear-like', 'ease-in-like', 'ease-out-like'].includes(channel.easing));
+}
+
+function validInterval(interval) {
+  if (!only(interval, ['kinds', 'progress', 'dx', 'screenDy', 'scrollDy', 'residual', 'opacity', 'positioning'])) return false;
+  const { kinds, progress, dx, screenDy, scrollDy, residual } = interval;
+  return Array.isArray(kinds) && kinds.length > 0 && kinds.every(oneOf('horizontal', 'opacity', 'pin', 'vertical-parallax')) &&
+    pair(progress, ratio) && progress[0] <= progress[1] && finite(dx) && finite(screenDy) && positive(scrollDy) && finite(residual) &&
+    (kinds.includes('opacity') ? pair(interval.opacity, ratio) : !('opacity' in interval)) &&
+    (kinds.includes('pin') ? ['sticky', 'transformed'].includes(interval.positioning) : !('positioning' in interval));
+}
+
+function validScroll(track) {
+  return only(track, ['role', 'state', 'input', 'unit', 'intervals']) && track.state === 'scroll' &&
+    ['text', 'media', 'layer'].includes(track.role) && ['wheel', 'touch', 'unknown'].includes(track.input) &&
+    track.unit === 'px' && Array.isArray(track.intervals) && track.intervals.length > 0 &&
+    track.intervals.length <= 6 && track.intervals.every(validInterval);
+}
+
+function validProfile(run) {
+  if (run?.status === 'unavailable') return only(run, ['status']);
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll']) && run.status === 'observed' &&
+    only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
+    Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&
+    (!('scroll' in run) || (Array.isArray(run.scroll) && run.scroll.length > 0 && run.scroll.length <= 24 && run.scroll.every(validScroll))) &&
+    (!('channels' in run) || (Array.isArray(run.channels) && run.channels.length > 0 &&
+      run.channels.length <= 32 && run.channels.every(validChannel)));
+}
+
+export function validateSpec(spec) {
+  if (spec?.version !== 1) throw new Error('Unsupported portable spec version. Expected version 1.');
+  if (!only(spec, ['version', 'profiles', 'interpretations']) || !only(spec.profiles, profiles) ||
+      !Object.values(spec.profiles).every(validProfile) || !Object.values(spec.profiles).some(run => run.status === 'observed') ||
+      !Array.isArray(spec.interpretations) || !spec.interpretations.every(item => validObservation(item, spec.profiles))) {
+    throw new Error('Invalid portable spec. Expected closed profiles, measurements, channels and interpretations.');
+  }
+  return spec;
+}

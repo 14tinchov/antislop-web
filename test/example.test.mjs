@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -370,5 +370,49 @@ test('the local example preserves responsive heading sizes without exporting sou
     }
     assert.equal(profiles.desktop.narrativeVideo.status, 'unverified');
     assert.equal(profiles.mobile.narrativeVideo.status, 'not-applicable');
+  });
+
+  await t.test('one exported design supports two isolated briefs without the extraction', async () => {
+    const run = (...args) => promisify(execFile)(process.execPath, [cli, ...args], {
+      cwd: root, env: { PATH: root, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
+    });
+    await run('export-spec', output, '--out', 'design');
+    const file = join(root, 'design', 'portable-spec.json');
+    const original = await readFile(file, 'utf8');
+    assert.doesNotMatch(original, /SentinelFND01|127\.0\.0\.1|private-line|data:image|\.png|evidence\.json/);
+    const spec = JSON.parse(original);
+    for (const [name, size, box] of [
+      ['desktop', 72, [96, 72, 560, 120]],
+      ['mobile', 32, [20, 220, 300, 80]],
+    ]) {
+      const { measurements } = spec.profiles[name];
+      const heading = measurements.find(row => row.role === 'heading' && row.state === 'sampled');
+      const region = measurements.find(row => row.role === 'headline' && row.properties.box);
+      assert.deepEqual(heading.properties.fontSize, { value: size, unit: 'px' });
+      assert.deepEqual(region.properties.box, { value: box, unit: 'px' });
+    }
+    await rename(output, join(root, 'disconnected'));
+    for (const [subject, other] of [['Watches', 'Furniture'], ['Furniture', 'Watches']]) {
+      await writeFile(join(root, 'business.txt'), `Sell ${subject}`);
+      await run('reuse', file, '--brief', 'business.txt', '--out', subject);
+      const text = await readFile(join(root, subject, 'prompt.md'), 'utf8');
+      assert.ok(text.includes(`Sell ${subject}`));
+      assert.ok(!text.includes(other));
+      assert.deepEqual(JSON.parse(text.match(/```json([\s\S]*?)```/)[1]), spec);
+    }
+    assert.equal(await readFile(file, 'utf8'), original);
+    assert.equal((await readdir(root)).includes('opencode.called'), false);
+    const poisoned = structuredClone(spec.profiles);
+    poisoned.desktop.measurements.find(row => row.properties.box).properties.box.value[0] = 'SentinelFND01';
+    for (const [change, reason] of [
+      [{ version: 999 }, /version/i],
+      [{ evidence: 'private-line.png' }, /invalid|unsafe|unexpected/i],
+      [{ profiles: poisoned }, /invalid|unsafe|unexpected/i],
+    ]) {
+      await writeFile(join(root, 'bad.json'), JSON.stringify({ ...spec, ...change }));
+      await assert.rejects(run('reuse', 'bad.json', '--brief', 'business.txt', '--out', 'rejected'),
+        { code: 1, stderr: reason });
+      assert.ok(!(await readdir(root)).includes('rejected'));
+    }
   });
 });
