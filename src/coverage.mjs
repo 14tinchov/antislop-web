@@ -21,7 +21,7 @@ const matches = (pair, expected) => list(pair).length === 2 && pair.every((n, i)
 const increasing = (a, b) => Number.isFinite(a) && Number.isFinite(b) && b > a;
 const paired = (rows, read) => list(rows).some((row, i, all) => i > 0 && increasing(read(all[i - 1]), read(row)));
 
-function motionPair(early, late) {
+export function motionPair(early, late) {
   return increasing(early?.time, late?.time) && [early, late].every(frame =>
     Number.isFinite(frame.scrollY) && Array.isArray(frame.animations));
 }

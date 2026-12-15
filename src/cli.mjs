@@ -13,10 +13,10 @@ const usage = `Usage:
   npm run --silent style -- visual-check <candidate extraction> --plan <visual-plan.json>
   npm run --silent style -- coverage <extraction>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
-  npm run style -- prepare <extraction> --out <new private directory>
+  npm run style -- prepare <extraction> --out <new private directory> [--roles <id,id>] [--max-calls <n>] [--no-model]
   npm run style -- extract <public URL> --out <new directory> [--resume <previous extraction>] [--viewport mobile=400x860] [--settle-ms <0-30000>] [--opening-attempts <1-3>]
   npm run style -- compare <URL or local HTML file> --reference <extraction> --out <new directory> [--settle-ms <0-30000>]
-  npm run style -- analyze <extraction> --out <new directory> [--model <provider/model>] [--agents|--media-layers|--opening-map] [--skill-library <directory>]
+  npm run style -- analyze <extraction> --out <new directory> [--model <provider/model>] [--roles <id,id>] [--max-calls <n>] [--no-model] [--agents|--media-layers|--opening-map] [--skill-library <directory>]
   npm run style -- plan <extraction> --out <new directory> [--model <provider/model>] [--checks <checks.json>]
   npm run style -- review <candidate capture> --reference <extraction> --plan <validation-plan.json> --out <new directory> [--model <provider/model>]
 
@@ -53,12 +53,14 @@ async function reportCoverage(directory) {
   console.log(JSON.stringify(assessCoverage(evidence), null, 2));
 }
 
-async function analyze(directory, out, model, { agents, 'media-layers': mediaLayers, 'opening-map': openingMap, 'skill-library': skillLibrary }) {
+async function analyze(directory, out, model, { agents, 'media-layers': mediaLayers, 'opening-map': openingMap, 'skill-library': skillLibrary }, policy) {
   const { runSpecialists, specialistPrompt } = await import('./specialists.mjs');
   const capture = await readEvidence(directory);
   const measured = fingerprint(capture);
   const skills = skillLibrary ? await (await import('./skill-library.mjs')).loadSkillLibrary(skillLibrary) : undefined;
-  const report = await runSpecialists({ capture, measured, directory, model, skills });
+  const report = await runSpecialists({ capture, measured, directory, model, skills, policy,
+    onPlan: plan => writeFile(join(out, 'specialist-plan.json'), JSON.stringify(plan, null, 2) + '\n', { mode: 0o600 }) });
+  const allowExtras = !policy;
   let agentFailures = [];
   await writeFile(join(out, 'specialists.json'), JSON.stringify(report, null, 2) + '\n');
   const baseline = specialistPrompt(portableBrief(measured), report);
@@ -84,7 +86,7 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
     prompt = result.prompt;
     if (result.audit.status === 'unavailable') agentFailures.push(['opening-map', result.audit]);
   }
-  if (capture.settings?.fullScroll || Object.values(capture.runs).some(run => run.orderedScroll)) {
+  if (allowExtras && (capture.settings?.fullScroll || Object.values(capture.runs).some(run => run.orderedScroll))) {
     const { analyzeOrderedScroll, appendOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
     const ordered = await analyzeOrderedScroll({ capture, directory, model: report.model });
     await writeFile(join(out, 'ordered-scroll.json'), JSON.stringify(ordered, null, 2) + '\n');
@@ -94,7 +96,7 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
   if (Object.values(capture.runs).some(r => r.heroVisual?.openingPaint?.status === 'transient-dominant-paint-candidate')) {
     prompt += '\n\nA temporary layer dominates the opening frames. Do not use it as the lasting palette or layout. Compare later frames at the same scroll position. A timeout does not prove that the opening has finished.';
   }
-  if (capture.runs.desktop?.narrativeVideo) {
+  if (allowExtras && capture.runs.desktop?.narrativeVideo) {
     const { analyzeNarrativeWindows } = await import('./narrative-windows.mjs');
     const narrative = await analyzeNarrativeWindows(capture.runs.desktop.narrativeVideo,resolve(directory));
     await writeFile(join(out,'narrative-windows.json'),JSON.stringify(narrative,null,2)+'\n');
@@ -108,7 +110,7 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
     if (scenes.status !== 'observed') agentFailures.push(['narrative-scenes',scenes]);
   }
   await writeFile(join(out, 'prompt.md'), prompt);
-  const roles = Object.entries(report.roles);
+  const roles = Object.entries(report.roles).filter(([, result]) => result.status !== 'skipped');
   const done = roles.filter(([, result]) => result.status === 'observed').length;
   console.log(`${join(out, 'prompt.md')} (${done}/${roles.length} agents with observations)`);
   for (const [role, result] of roles) if (result.status !== 'observed') console.error(`${role}: ${result.reason}`);
@@ -152,12 +154,22 @@ async function main() {
     options: { packets: { type: 'string' }, responses: { type: 'string' }, out: { type: 'string' }, reference: { type: 'string' }, 'settle-ms': { type: 'string' }, model: { type: 'string' },
       plan: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
+      roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
       resume: { type: 'string' }, viewport: { type: 'string', multiple: true }, 'opening-attempts': { type: 'string', multiple: true },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' } },
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  const policyFlags = ['roles', 'max-calls', 'no-model'].filter(key => values[key] !== undefined);
+  if (policyFlags.length && !['prepare', 'analyze'].includes(command)) throw new Error(usage);
+  const limit = values['max-calls'];
+  if (limit !== undefined && !/^\d+$/.test(limit)) throw new Error('--max-calls must be a nonnegative integer.');
+  const policy = policyFlags.length ? {
+    ...(values.roles !== undefined && { roles: values.roles.split(',').map(role => role.trim()) }),
+    ...(limit !== undefined && { maxCalls: Number(limit) }),
+    ...(values['no-model'] && { noModel: true }),
+  } : undefined;
   const openingAttempts = values['opening-attempts'];
   if ((command !== 'extract' && (values.resume !== undefined || values.viewport || openingAttempts)) ||
       (values.resume !== undefined && !values.resume.trim()) || values.viewport?.length > 1) throw new Error(usage);
@@ -188,13 +200,13 @@ async function main() {
     return reportCoverage(input);
   }
   if (command === 'prepare') {
-    if (positionals.length !== 2 || !values.out || Object.keys(values).length !== 1) throw new Error(usage);
+    if (positionals.length !== 2 || !values.out || Object.keys(values).length !== 1 + policyFlags.length) throw new Error(usage);
     const { prepareSpecialists } = await import('./specialists.mjs');
     const capture = await readEvidence(input);
     const measured = fingerprint(capture);
     await mkdir(resolve(values.out, '..'), { recursive: true });
     await mkdir(values.out, { mode: 0o700 });
-    const { packets } = await prepareSpecialists({ capture, measured, directory: input, out: values.out });
+    const { packets } = await prepareSpecialists({ capture, measured, directory: input, out: values.out, policy });
     const file = join(values.out, 'packets.json');
     await writeFile(file, JSON.stringify(packets, null, 2) + '\n', { mode: 0o600 });
     return console.log(file);
@@ -204,7 +216,7 @@ async function main() {
   const experiments = ['agents', 'media-layers', 'opening-map'].filter(flag => values[flag]);
   if (positionals.length !== 2 || !['extract', 'compare', 'analyze', 'plan', 'review'].includes(command) || !values.out ||
       referenceRequired !== !!values.reference || (command === 'review') !== !!values.plan ||
-      experiments.length > (command === 'analyze' ? 1 : 0) ||
+      experiments.length > (command === 'analyze' && !policy ? 1 : 0) ||
       (values['skill-library'] !== undefined && (command !== 'analyze' || !values['skill-library'].trim() || experiments.length > 0)) ||
       (values.checks !== undefined && (command !== 'plan' || !values.checks.trim())) ||
       (captures && values.model) ||
@@ -230,7 +242,7 @@ async function main() {
     await mkdir(resolve(values.out, '..'), { recursive: true });
     await mkdir(values.out);
   }
-  if (command === 'analyze') return analyze(input, values.out, values.model, values);
+  if (command === 'analyze') return analyze(input, values.out, values.model, values, policy);
   if (!captures) return planOrReview(command, input, values);
   const options = { profiles, settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),

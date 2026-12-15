@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import pngjs from 'pngjs';
 import { runVisualAgent } from './agent-runner.mjs';
 import { specialistFacts } from './specialist-facts.mjs';
+import { specialistPlanner } from './specialist-plan.mjs';
 import { portableTypography } from './typography.mjs';
 import { heroVisualFacts } from './hero-visual.mjs';
 import { openingInstructions, styleInstructions } from './style.mjs';
@@ -181,8 +182,13 @@ const detailLimit = 550;
 const maxCitations = 5;
 function capturedScreens(capture) {
   const screens = new Set();
+  const missing = new Set();
   for (const [profile, run] of Object.entries(capture.runs)) {
     if (!views.includes(profile) || run.status !== 'captured') continue;
+    for (const checkpoint of run.checkpoints) {
+      if (!checkpoint.screenshot) missing.add(`${profile}-${checkpoint.action}`);
+    }
+    if (run.arrival && !run.arrival.screenshot) missing.add(`${profile}-arrival`);
     for (const source of [run.arrival, ...run.checkpoints, run.hover, run.reduced, run.wheel, run.touch,
       ...Object.values(run.interactions ?? {}), ...(run.navigation?.samples ?? []), {screenshot:run.navigation?.returnScreenshot}]) {
       const file = source?.screenshot;
@@ -191,7 +197,7 @@ function capturedScreens(capture) {
       }
     }
   }
-  return screens;
+  return { screens, missing };
 }
 
 export function parseSpecialist(text, fields, sceneIds, minCitations = 1) {
@@ -215,21 +221,26 @@ export function parseSpecialist(text, fields, sceneIds, minCitations = 1) {
   return report;
 }
 
-export async function prepareSpecialists({ capture, measured, directory, out, skills = seedSkills() }) {
+export async function prepareSpecialists({ capture, measured, directory, out, skills = seedSkills(), policy }) {
   validateSkills(skills);
+  const desktop = capture.runs.desktop;
+  const hero = desktop?.status === 'captured' ? heroVisualFacts(desktop, 'desktop') : undefined;
+  const { plan, consider } = specialistPlanner(capture, skills, policy, hero);
   const facts = specialistFacts(capture, measured);
   facts.typography = { profiles: Object.fromEntries(views.map(name =>
     [name, portableTypography(capture.runs[name])])) };
-  const available = capturedScreens(capture);
-  const desktop = capture.runs.desktop;
-  const frames = desktop?.status === 'captured' ? heroVisualFacts(desktop, 'desktop')?.frames ?? [] : [];
-  const packets = { version: specialistVersion, roles: {} };
+  const { screens, missing } = capturedScreens(capture);
+  const frames = hero?.frames ?? [];
+  const packets = { version: specialistVersion, roles: {}, plan };
   for (const { id: role, instructions: question } of skills) {
     const { image, fields, compose = gridSheet, sceneOnly, heroPhase } = roles[role];
     const timeline = heroPhase ? frames.filter(frame => frame.phase === heroPhase ||
       (heroPhase === 'scroll' && frame.phase === 'hold')) : [];
-    const candidates = heroPhase ? timeline.map(frame => frame.id) : image.filter(id => available.has(id));
+    const candidates = heroPhase ? timeline.map(frame => frame.id) : image.filter(id => screens.has(id));
     const { images, omissions } = await decodeScenes(directory, candidates);
+    if (!heroPhase) for (const id of image) {
+      if (missing.has(id) && !screens.has(id)) omissions.push({ id, reason: 'missing' });
+    }
     const decoded = [...images.keys()];
     const ids = role === 'typography' ? typographyStage(capture, decoded) : decoded;
     const sequence = timeline.filter(frame => images.has(frame.id));
@@ -241,6 +252,7 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
       packets.roles[role] = { ...packet, status: heroPhase && !desktop?.heroVisual ? 'not-applicable' : 'unavailable',
         scenes: [], evidenceIds: [],
         reason: heroPhase ? 'insufficient-phase-frames' : 'no-usable-images' };
+      consider(role, packets.roles[role], images);
       continue;
     }
     const sheet = `${role}.png`;
@@ -260,6 +272,7 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
     const prompt = [instructions, ...context].join('\n');
     const hostPrompt = [roleInstructions(role, question, facts, ids, true), JSON.stringify(scenes), ...context].join('\n');
     packets.roles[role] = { ...packet, status: 'ready', scenes, evidenceIds, sheet, instructions, prompt, hostPrompt, measurements };
+    consider(role, packets.roles[role], images);
   }
   return { facts, packets };
 }
@@ -297,13 +310,15 @@ function roleInstructions(role, question, facts, ids, host = false) {
   ].join('\n');
 }
 
-export async function runSpecialists({ capture, measured, directory, model = specialistModel, run = runVisualAgent, skills }) {
+export async function runSpecialists({ capture, measured, directory, model = specialistModel, run = runVisualAgent, skills, policy, onPlan }) {
   const scratch = await mkdtemp(join(tmpdir(), 'style-evidence-'));
   try {
-    const { facts, packets } = await prepareSpecialists({ capture, measured, directory, out: scratch, skills });
-    const applicable = Object.entries(packets.roles).filter(([, packet]) => packet.status !== 'not-applicable');
-    const results = await Promise.all(applicable.map(async ([role, packet]) => {
-      if (packet.status !== 'ready') return [role, { status: 'unavailable', reason: packet.reason }];
+    const { facts, packets } = await prepareSpecialists({ capture, measured, directory, out: scratch, skills, policy });
+    const { plan } = packets;
+    if (onPlan) await onPlan(structuredClone(plan));
+    const results = await Promise.all(Object.entries(packets.roles).map(async ([role, packet]) => {
+      const decision = plan.roles[role];
+      if (decision.status === 'skipped') return [role, { status: 'skipped', reason: decision.reason }];
       const { prompt, sheet, fields, evidenceIds, limits } = packet;
       try {
         const answer = await run({ prompt, image: join(scratch, sheet), model, timeoutMs: 105_000 });
@@ -313,7 +328,7 @@ export async function runSpecialists({ capture, measured, directory, model = spe
         return [role, { status: 'unavailable', reason: error.message.slice(0, 400) }];
       }
     }));
-    return { version: specialistVersion, model, facts, librarySpecialist: { method: 'allowlisted-browser-signals', ...facts.libraries },
+    return { version: specialistVersion, model, plan, facts, librarySpecialist: { method: 'allowlisted-browser-signals', ...facts.libraries },
       roles: Object.fromEntries(results) };
   } finally {
     await rm(scratch, { recursive: true, force: true });

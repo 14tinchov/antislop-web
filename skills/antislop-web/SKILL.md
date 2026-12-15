@@ -63,13 +63,21 @@ CLI. If the model cannot view images, say that visual analysis is unavailable,
 return the basic prompt path and stop.
 
 Set `PACKETS`, `RESPONSES` and `COMPOSED` to separate new private directories.
+Pass the requested roles and call limit to `prepare`. For example, append
+`--roles details,typography --max-calls 1` if the user allows one of those
+two analyses. For a model-free plan, append `--no-model`.
 
 ```sh
 node "$ENGINE/src/cli.mjs" prepare "$OUT" --out "$PACKETS"
 mkdir -m 700 "$RESPONSES"
 ```
 
-Select relevant `ready` roles in `$PACKETS/packets.json`. For each role,
+Read `plan` in `$PACKETS/packets.json` before opening any image. Explain
+which roles the plan selects or skips, why, which sheets it uses, and what
+limits apply. Report missing samples as gaps. A single still cannot rule
+out motion. If the user requested a plan only or no models, stop here.
+
+Use only selected roles within the user's scope and budget. For each role,
 open its `sheet` relative to `PACKETS` as an image. If it fails to open,
 report the failure and skip that role. If you cannot view any selected
 sheet, return the basic prompt path and stop. Never infer appearance from
