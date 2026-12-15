@@ -7,11 +7,16 @@
     body { margin: 0; min-height: 180vh; background: #f2efe8; }
     main { margin: 72px 96px; display: grid; grid-template-columns: [private-line] 456px 760px; gap: 20px 32px; }
     h1 { grid-area: 1 / 1; margin: 0; width: 560px; height: 120px; z-index: 1;
-      font: 72px Georgia; text-align: right; background: #f2efe8; }
+      font: 700 72px/1.25 "Missing VIS01", Georgia, serif; letter-spacing: -1px; color: #183050;
+      overflow-wrap: anywhere; text-align: right; background: #f2efe8; }
     img { grid-area: 1 / 2; width: 100%; height: 450px; }
     @media (max-width: 1000px) {
       main { margin: 40px; grid-template-columns: 280px 376px; }
     }
+    p { color: #243040; }
+    span, div { color: #604030; }
+    div { background: #fff; }
+    button { color: #fff; background: #204080; }
     @media (max-width: 600px) {
       main { margin: 20px; grid-template-columns: 350px; gap: 20px; }
       img { grid-area: 1 / 1; height: 240px; }
@@ -22,4 +27,8 @@
     <h1>SentinelFND01</h1>
     <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Crect width='100' height='100' fill='teal'/%3E%3C/svg%3E">
   </main>
+  <p>First sample</p>
+  <span>Second sample</span>
+  <div>Third sample</div>
+  <button>Action</button>
 </html>

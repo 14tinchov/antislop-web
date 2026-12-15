@@ -9,7 +9,7 @@ import { marked } from 'marked';
 
 const checkout = fileURLToPath(new URL('../', import.meta.url));
 const fixture = 'examples/synthetic.html';
-const fixtureDigest = '72da9cff2374cab0a89a16c28c52f3a167af0c10894653810c294415a047a2b3';
+const fixtureDigest = '7faf8bc2c206fc1b58791765e340e9a182f92daa1558fcf59787c78631b7ff68';
 const reviewedLicenses = {
   'node_modules/playwright@1.58.2': 'Apache-2.0',
   'node_modules/playwright-core@1.58.2': 'Apache-2.0',

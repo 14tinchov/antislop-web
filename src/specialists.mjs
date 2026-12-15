@@ -6,7 +6,7 @@ import { runVisualAgent } from './agent-runner.mjs';
 import { specialistFacts } from './specialist-facts.mjs';
 import { portableTypography } from './typography.mjs';
 import { heroVisualFacts } from './hero-visual.mjs';
-import { openingInstructions } from './style.mjs';
+import { openingInstructions, styleInstructions } from './style.mjs';
 import { navigationObservation } from './navigation-observation.mjs';
 import { navigationInstructions } from './editorial-state.mjs';
 
@@ -354,25 +354,22 @@ export function specialistPrompt(brief, report) {
     .filter(([, role]) => role.status === 'observed').map(([name, role]) => [name,
       Object.fromEntries(Object.entries(role.findings).map(([key, finding]) => [key,
         `${finding.confidence === 'inferido' ? 'Inferencia: ' : ''}${finding.detail}`]))]));
-  const measurements = Object.fromEntries(['desktop', 'tablet', 'mobile'].flatMap(name => {
+  const measurements = Object.fromEntries(Object.entries(brief.profiles).flatMap(([name, style]) => {
     const profile = report.facts.profiles[name];
-    const style = brief.profiles[name];
     if (profile?.status !== 'captured' || !style?.viewport) return [];
-    const { visual, typography, colors } = style;
+    const { visual, typography, colors, openingTypography } = style;
     const tone = Object.fromEntries(Object.entries(visual ?? {}).map(([key, scene]) => [key, {
       tone: scene.rendered?.tonePct, swatches: scene.rendered?.swatches?.slice(0, 3),
       ...(key === 'initial' && { composition: scene.composition, focal: scene.rendered?.contrastAgainstGround }),
     }]));
-    const type = Object.fromEntries(Object.entries(typography ?? {}).map(([role, styles]) =>
-      [role, styles.slice(0, 1).map(({ family, size, lineHeight, weight, tracking }) => [family, size, lineHeight, weight, tracking])[0]]));
     const input = action => action?.status === 'sampled'
       ? { inputPx: action.inputPx, prevented: action.event?.defaultPrevented, ...action.trace.at(-1) }
       : 'not-tested';
-    return [[name, { viewport: style.viewport, screens: profile.pageHeightInScreens, tone, type,
+    return [[name, { viewport: style.viewport, screens: profile.pageHeightInScreens, tone, colors, typography, openingTypography,
       ...(style.layout && { layout: style.layout }),
       ...(profile.singleScreen && {singleScreen:true}),
       consent: profile.consent, compositing: profile.compositing, paintedContrast: profile.paintedContrast, navigation: profile.navigation,
-      textColors: colors?.text?.slice(0, 3), wheel: input(profile.wheel), touch: input(profile.touch),
+      wheel: input(profile.wheel), touch: input(profile.touch),
       ...(profile.videos?.length && { videos: profile.videos }),
       ...(profile.videoScenes?.length && { videoScenes: profile.videoScenes }),
       ...(style.openingSequence && { openingSequence: style.openingSequence }),
@@ -380,7 +377,7 @@ export function specialistPrompt(brief, report) {
   }));
   return [
     'Construye la landing pedida. Conserva con la mayor fidelidad posible la composición observable, la escala del arte, el carácter del tipo y la secuencia de estados. Cambia contenido, marca y recursos: diseña medios nuevos con el mismo peso, encuadre y contraste. No copies ni busques la referencia.',
-    'Conserva las familias cromáticas observadas por rol: fondo dominante, tinta principal e inversa, superficies oscuras, acentos de acción y cierre. Elige valores propios cercanos en matiz, luminosidad y saturación, con contraste legible; no sustituyas una familia por otra al cambiar la identidad. Separa colores de medios e interfaz; usa las mediciones de píxeles como anclas, no como código CSS copiado. Declara tokens por rol y sección y comprueba sus muestras renderizadas en escritorio y móvil.',
+    ...styleInstructions,
     'Prioriza estructura y dirección de arte de la apertura en escritorio y móvil. Si la apertura original es muy vacía, no la llenes con tarjetas, encabezados accesorios ni llamadas a la acción grandes. Si la imagen domina, un adorno pequeño no la sustituye.',
     'Traduce la jerarquía observada a HTML semántico y CSS responsive: identifica roles, eje de alineación, orden, anclaje, proporciones relativas, espacios vacíos y capas independientes. Conserva las relaciones generales respaldadas: si el titular es centrado y el arte inferior subordinado, no los conviertas en dos columnas de igual peso; si se observaron columnas, no las conviertas arbitrariamente en una pila. Usa identidad, arte y texto propios; adapta con flujo, grid o flex, tamaños fluidos y recorte local de decoración. Comprueba que el mensaje y el arte contextual sean reconocibles en el primer viewport de cada perfil, cuando se observaron allí.',
     ...(Object.values(measurements).some(item => item.consent?.status === 'dismissed-comparable') ? [

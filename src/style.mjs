@@ -2,14 +2,15 @@ import { portablePaintedContrast } from './painted-text-contrast.mjs';
 import { consentFact, navigationFact, navigationInstructions, singleScreenFact } from './editorial-state.mjs';
 import { compositingFacts } from './optical-compositing.mjs';
 import { compareActionFacts, compareSceneGeometry, openingAnimationFacts, openingVideoFacts, videoCheckpoints } from './specialist-facts.mjs';
-import { compareTypography } from './typography.mjs';
+import { compareTypography, portableTypography } from './typography.mjs';
 import { compareVisual, firstViewComposition, openingLayout } from './visual.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { journeyGuidance } from './scroll-journey.mjs';
 
 const profileNames = ['desktop', 'tablet', 'mobile'];
 const roles = ['display', 'heading', 'body', 'control'];
-const ignoredPaint = new Set(['transparent', 'rgba(0, 0, 0, 0)']);
+const paletteLimit = 8;
+const visibleColor = value => value && value !== 'transparent' && !/^rgba\(.*,\s*0(?:\.0+)?\)$/.test(value);
 
 function top(values, limit) {
   const counts = new Map();
@@ -19,7 +20,7 @@ function top(values, limit) {
 }
 
 function palette(values) {
-  return top(values.filter(value => value && !ignoredPaint.has(value) && !/^rgba\(.*, 0(?:\.0+)?\)$/.test(value)), 8);
+  return top(values.filter(visibleColor), paletteLimit);
 }
 
 function librarySignals(assets) {
@@ -49,15 +50,25 @@ function profile(run, name) {
   const { samples } = run;
   const typography = Object.fromEntries(roles.flatMap(role => {
     const nodes = samples.filter(s => s.kind === role && s.text);
-    const recipes = nodes.map(({ type }) => JSON.stringify([
-      type.fontFamily.split(',')[0].replace(/^["']|["']$/g, ''), type.fontSize, type.lineHeight,
-      type.fontWeight, type.letterSpacing, type.textTransform, type.fontStyle,
-    ]));
-    if (!recipes.length) return [];
-    const styles = top(recipes, 5).map(({ value, count }) => {
-      const [family, size, lineHeight, weight, tracking, transform, fontStyle] = JSON.parse(value);
-      return { family, size, lineHeight, weight, tracking, transform, fontStyle, count };
-    });
+    if (!nodes.length) return [];
+    const paintsByType = new Map();
+    for (const { type, paint } of nodes) {
+      const recipe = JSON.stringify({
+        family: type.fontFamily.split(',')[0].replace(/^["']|["']$/g, ''),
+        size: type.fontSize, lineHeight: type.lineHeight, weight: type.fontWeight,
+        tracking: type.letterSpacing, transform: type.textTransform, fontStyle: type.fontStyle,
+      });
+      if (!paintsByType.has(recipe)) paintsByType.set(recipe, []);
+      paintsByType.get(recipe).push(JSON.stringify({
+        color: type.color,
+        ...(visibleColor(paint?.backgroundColor) && { backgroundColor: paint.backgroundColor }),
+      }));
+    }
+    const styles = [...paintsByType].sort((a, b) => b[1].length - a[1].length).slice(0, 5)
+      .map(([recipe, paints]) => ({
+        ...JSON.parse(recipe), count: paints.length,
+        paints: top(paints, paletteLimit).map(({ value }) => JSON.parse(value)),
+      }));
     return [[role, { medianPx: median(nodes.map(s => parseFloat(s.type.fontSize))), styles }]];
   }));
   const structural = samples.filter(s => s.kind === 'surface' || s.kind === 'media');
@@ -76,6 +87,7 @@ function profile(run, name) {
     status: 'observed',
     viewport: run.viewport,
     typography,
+    openingTypography: portableTypography(run),
     editorialState: { consent:consentFact(run.consent), compositing:compositingFacts(run), paintedContrast:portablePaintedContrast(run.paintedContrast), navigation:navigationFact(run.navigation), ...(singleScreen && {singleScreen}) },
     colors: {
       page: palette(run.background),
@@ -115,11 +127,12 @@ export function portableBrief(measured) {
   const data = Object.fromEntries(Object.entries(measured.profiles).map(([name, run]) => {
     if (run.status !== 'observed') return [name, { status: 'unavailable' }];
     const typography = Object.fromEntries(Object.entries(run.typography).map(([role, { styles }]) =>
-      [role, styles.slice(0, 2).map(({ count, family, ...style }) => ({
-        family: /^[\p{L}\p{M}\p{N} _-]{1,80}$/u.test(family) ? family : 'unspecified', ...style,
-      }))]));
+      [role, styles.flatMap(({ count, family, paints, ...style }) => {
+        const safeFamily = /^[\p{L}\p{M}\p{N} _-]{1,80}$/u.test(family) ? family : 'unspecified';
+        return paints.map(paint => ({ family: safeFamily, ...style, ...paint }));
+      })]));
     return [name, {
-      typography, viewport: run.viewport,
+      typography, openingTypography: run.openingTypography, viewport: run.viewport,
       ...(run.layout && { layout: run.layout }),
       ...(run.editorialState && { editorialState: run.editorialState }),
       colors: Object.fromEntries(Object.entries(run.colors).map(([role, list]) => [role, list.map(x => x.value)])),
@@ -148,12 +161,17 @@ export function openingInstructions(profiles) {
   return instructions;
 }
 
+export const styleInstructions = [
+  'Por perfil y rol, conserva los colores CSS exactos de colors y de cada variante de typography (color y backgroundColor). Distingue fondo de página, superficies, tinta y acentos. No deduzcas CSS de los píxeles de imágenes, videos o canvas.',
+  'Conserva por perfil los valores medidos de tamaño, peso, interlínea, espaciado entre letras, estilo y transformación del texto. family y stack indican familias solicitadas. openingTypography registra por separado las caras observadas en la apertura (rendered.faces). No supongas correspondencias entre muestras ni inventes datos ausentes.',
+  'Usa la cara observada si está disponible y autorizada. Si no, elige una alternativa autorizada de proporciones equivalentes. Identifica la sustitución como una decisión de adaptación y comprueba las métricas y los saltos de línea. No descargues recursos de la referencia.',
+];
+
 export function promptFor(brief) {
   return [
     'Crea un HTML para el tema, contenido y estructura nuevos del encargo. Usa los datos siguientes como referencia de estilo, no como plantilla.',
     'Conserva la jerarquía de tipos, la relación entre fondos y texto, el ritmo de espaciado y la intensidad de los efectos.',
-    'Conserva las familias cromáticas observadas por rol, con valores propios cercanos en matiz, luminosidad y saturación. Distingue fondos, tinta, acentos y colores de medios; no cambies de familia arbitrariamente al crear una identidad original.',
-    'Las familias indican el carácter tipográfico. Si no tienes una licencia para usarlas, elige sustitutas y ajusta sus proporciones.',
+    ...styleInstructions,
     'Adapta la composición al contenido nuevo. Conserva las relaciones de escala, posición y peso visual observadas.',
     ...openingInstructions(brief.profiles),
     ...journeyGuidance(Object.values(brief.orderedScroll ?? {})),
