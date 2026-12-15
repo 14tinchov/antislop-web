@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { createHash } from 'node:crypto';
 import { compositionSources, firstViewComposition } from './visual.mjs';
 import { entryPlan, compareEntry } from './entry-checks.mjs';
 import { scrollPlan, compareScroll } from './scroll-checks.mjs';
@@ -45,6 +46,11 @@ function journey(run, profile) {
   };
 }
 
+function provenance(run) {
+  const source = run.captureId ?? [run.heroVisual?.dom?.opening, run.orderedScroll?.frames, run.interactions, run.navigation];
+  return createHash('sha256').update(JSON.stringify(source)).digest('hex');
+}
+
 function reserveJourneys(reference, holdout, contexts) {
   if (!reference.target || reference.target !== holdout.target ||
       !reference.capturedAt || !holdout.capturedAt || reference.capturedAt === holdout.capturedAt) {
@@ -53,10 +59,9 @@ function reserveJourneys(reference, holdout, contexts) {
   const profiles = {};
   for (const [profile, context] of Object.entries(contexts)) {
     const run = holdout.runs[profile];
-    if (context && isDeepStrictEqual(context, conditions(holdout, profile)) &&
-        !isDeepStrictEqual(run, reference.runs[profile])) {
-      profiles[profile] = journey(run, profile);
-    }
+    if (!context || !isDeepStrictEqual(context, conditions(holdout, profile))) continue;
+    const sources = [provenance(reference.runs[profile]), provenance(run)];
+    if (sources[0] !== sources[1]) profiles[profile] = { sources, ...journey(run, profile) };
   }
   return { referenceTimes: [reference.capturedAt, holdout.capturedAt], profiles };
 }
@@ -69,6 +74,7 @@ function compareJourneys(plan, evidence, contexts) {
     if (!expected) reason = 'Missing, reused or incompatible holdout';
     else if (!evidence.capturedAt || plan.journeys.referenceTimes.includes(evidence.capturedAt)) reason = 'No independent candidate capture';
     else if (!context || !isDeepStrictEqual(context, contexts[profile])) reason = 'Capture conditions differ';
+    else if (expected.sources.includes(provenance(evidence.runs[profile]))) reason = 'Reused reference profile';
     if (reason) {
       for (const phase of ['entry', 'scroll', 'focus', 'controls']) {
         rows.push({ profile, phase, status: 'unverified', reason });

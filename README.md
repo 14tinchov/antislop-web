@@ -422,6 +422,8 @@ Inspect `journeys` separately from `checks`. Each result names a profile and
 phase. Check the entry order and timing, scroll reversal and return, focus,
 and controls. A functional pass does not establish a visual match. A missing
 sample or incompatible capture leaves the affected check `unverified`.
+If you resume an extraction, only newly captured profiles can serve as
+independent evidence. A new run timestamp does not make reused samples new.
 Tablet has no full scroll or entry recording. Without `--holdout`, the plan
 and report cover static checks only.
 

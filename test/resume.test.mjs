@@ -196,6 +196,11 @@ test('extract resumes interrupted captures into a new directory', async t => {
     await resume(out, { args: ['--viewport', 'mobile=400x860'] });
     assert.deepEqual([...visits], [400]);
     await checkOutput(out, [400, 860]);
+    const previous = JSON.parse(gunzipSync(await readFile(join(resumed, 'evidence.json.gz'))));
+    const resized = JSON.parse(gunzipSync(await readFile(join(out, 'evidence.json.gz'))));
+    assert.ok(previous.runs.desktop.captureId);
+    assert.equal(resized.runs.desktop.captureId, previous.runs.desktop.captureId);
+    assert.notEqual(resized.runs.mobile.captureId, previous.runs.mobile.captureId);
     const next = join(root, 'same-size');
     await resume(next, { from: out, browser: false });
     await checkOutput(next, [400, 860]);

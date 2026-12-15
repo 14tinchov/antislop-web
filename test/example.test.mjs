@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -299,6 +300,8 @@ test('the local example preserves responsive heading sizes without exporting sou
     reserved.capturedAt = '2025-01-01T00:00:00Z';
     for (const profile of ['mobile', 'desktop']) {
       const run = reserved.runs[profile];
+      assert.ok(run.captureId);
+      run.captureId = randomUUID();
       const opening = Array.from({ length: 18 }, (_, i) => ({
         ms: i * 100, x: 0, y: 0, viewport: run.viewport,
         targets: ['text', 'visual'].map((role, j) => ({
@@ -316,6 +319,13 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.ok((await review()).journeys.every(row => row.status === 'unverified'));
     const replay = structuredClone(reserved);
     replay.capturedAt = '2025-01-02T00:00:00Z';
+    replay.runs.mobile.captureId = randomUUID();
+    replay.runs.desktop.pageErrors = ['unrelated metadata'];
+    await save(replay);
+    const resumed = (await review()).journeys;
+    assert.ok(resumed.some(row => row.profile === 'mobile' && row.phase === 'entry' && row.status === 'passed'));
+    assert.ok(resumed.filter(row => row.profile === 'desktop').every(row => row.status === 'unverified'));
+    replay.runs.desktop.captureId = randomUUID();
     const frames = replay.runs.mobile.heroVisual.dom.opening;
     for (const { targets: [a, b] } of frames) [a.opacity, b.opacity] = [b.opacity, a.opacity];
     assert.deepEqual(frames.at(-1), reserved.runs.mobile.heroVisual.dom.opening.at(-1));

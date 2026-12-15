@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -473,7 +473,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         let timer;
         await Promise.race([Promise.allSettled(pending), new Promise(resolve => { timer = setTimeout(resolve, 1500); })]);
         clearTimeout(timer);
-        runs[name] = { status: 'captured', finalUrl, fontsReady, entryAvailability, ...evidence, typography, consent, paintedContrast, navigation,
+        runs[name] = { status: 'captured', captureId: randomUUID(), finalUrl, fontsReady, entryAvailability, ...evidence, typography, consent, paintedContrast, navigation,
           arrival: { ...arrival, screenshot: intro }, checkpoints, hover, reduced, visual, wheel, touch, interactions, runtimeSignals,
           ...(heroVisual && { heroVisual }), ...(orderedScroll && { orderedScroll }), ...(narrativeVideo && { narrativeVideo }),
           assets: [...assets.values()], failures: [...failures], pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
