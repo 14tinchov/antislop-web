@@ -60,16 +60,27 @@ test('extract resumes interrupted captures into a new directory', async t => {
   const html = await readFile(new URL('../examples/synthetic.html', import.meta.url), 'utf8');
   const visits = new Set();
   let failTouchProbe = false;
+  let loader = 'none';
+  let mobileVisits = 0;
   const server = createServer((req, res) => {
     if (failTouchProbe && req.url === '/' && visits.has(400)) return res.writeHead(503).end();
     if (req.url.startsWith('/visit/')) {
       const width = Number(req.url.slice('/visit/'.length));
       visits.add(width);
+      if (width === 390) mobileVisits++;
       return res.writeHead(204).end();
     }
     if (req.url === '/favicon.ico') return res.writeHead(204).end();
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(html.replace('</html>', `<script>fetch('/visit/' + innerWidth)</script></html>`));
+    res.end(html.replace('</html>', `<script>
+      fetch('/visit/' + innerWidth);
+      if (innerWidth === 390 && ${loader !== 'none' && mobileVisits === 0}) {
+        const cover = document.createElement('div');
+        cover.style = 'position:fixed;inset:0;background:red;z-index:999999';
+        document.body.append(cover);
+        if (${loader === 'delayed'}) setTimeout(() => cover.remove(), 20700);
+      }
+    </script></html>`));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -88,6 +99,7 @@ test('extract resumes interrupted captures into a new directory', async t => {
 
   async function resume(out, { from = source, target = url, args = [], browser = true } = {}) {
     visits.clear();
+    mobileVisits = 0;
     await run(process.execPath, [cli, 'extract', target, '--resume', from, '--out', out, ...args],
       { env: browser ? env : offline });
   }
@@ -116,10 +128,20 @@ test('extract resumes interrupted captures into a new directory', async t => {
   });
 
   await t.test('rejects a different target or expanded capture before navigating', async () => {
-    await assert.rejects(resume(join(root, 'other'), { target: `${url}other` }), { code: 1 });
+    const args = ['--opening-attempts', '2'];
+    await assert.rejects(resume(join(root, 'other'), { target: `${url}other`, args }), { code: 1, stderr: /same URL/ });
     assert.equal(visits.size, 0);
-    await assert.rejects(resume(join(root, 'expanded'), { args: ['--full-scroll'] }), { code: 1 });
+    await assert.rejects(resume(join(root, 'expanded'), { args: [...args, '--full-scroll'] }),
+      { code: 1, stderr: /cannot expand capture permissions/ });
     assert.equal(visits.size, 0);
+  });
+
+  await t.test('an invalid opening budget fails before capture', async () => {
+    for (const limit of ['0', '4', '1.5']) {
+      await assert.rejects(resume(join(root, 'invalid'), { args: ['--opening-attempts', limit] }),
+        { code: 1, stderr: /opening-attempts.*1.*3/ });
+      assert.equal(visits.size, 0);
+    }
   });
 
   await t.test('a viewport override recaptures only mobile', async () => {
@@ -156,6 +178,66 @@ test('extract resumes interrupted captures into a new directory', async t => {
     assert.deepEqual([...visits], [390]);
     assert.deepEqual(await hashes(resumed), damaged);
     await checkOutput(out);
+  });
+
+  await t.test('only the missing mobile opening consumes retries', async () => {
+    const blocked = join(root, 'blocked');
+    const recovered = join(root, 'delayed');
+    const manifest = async dir => JSON.parse(await readFile(join(dir, 'manifest.json')));
+    const opening = async dir => {
+      const { stdout } = await run(process.execPath, [cli, 'coverage', dir], { env: offline });
+      return JSON.parse(stdout).profiles.mobile.opening;
+    };
+    const recovery = async dir => {
+      const { runs } = JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
+      return runs.mobile.entryAvailability.recovery;
+    };
+    const args = ['--opening-attempts', '2'];
+    const stale = join(root, 'stale-opening');
+    await resume(stale, { browser: false });
+    const saved = await manifest(stale);
+    const file = 'mobile-run.json';
+    const snapshot = JSON.parse(await readFile(join(stale, file)));
+    const entry = snapshot.run.entryAvailability;
+    entry.samples[entry.selected].after.viewport = [844, 390];
+    const bytes = JSON.stringify(snapshot);
+    await writeFile(join(stale, file), bytes);
+    saved.profiles.mobile.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
+    await writeFile(join(stale, 'manifest.json'), JSON.stringify(saved));
+    loader = 'permanent';
+    await assert.rejects(resume(blocked, { from: stale, args }), { code: 2, stderr: /mobile: .*2/ });
+    assert.deepEqual([...visits], [390]);
+    assert.equal(mobileVisits, 1);
+    const exhausted = await recovery(blocked);
+    assert.equal(exhausted.termination, 'exhausted');
+    assert.equal(exhausted.maxAttempts, 2);
+    assert.deepEqual(exhausted.attempts.map(a => a.status), ['unresolved', 'unresolved']);
+    assert.equal((await manifest(blocked)).state, 'partial');
+    assert.equal((await opening(blocked)).status, 'unverified');
+    const original = await hashes(blocked);
+
+    loader = 'delayed';
+    await resume(recovered, { from: blocked, args: ['--opening-attempts', '3'] });
+    assert.deepEqual([...visits], [390]);
+    assert.equal(mobileVisits, 2, 'one opening and the scheduled touch probe');
+    const result = await recovery(recovered);
+    assert.equal(result.termination, 'recovered');
+    assert.deepEqual(result.attempts.map(a => a.status), ['unresolved', 'available-candidate']);
+    assert.equal((await opening(recovered)).status, 'measured');
+    const current = await manifest(recovered);
+    assert.equal(current.previousAttemptId, (await manifest(blocked)).attemptId);
+    assert.equal(current.state, 'complete');
+    const files = await hashes(recovered);
+    for (const name of ['desktop', 'tablet']) {
+      assert.equal(current.profiles[name].provenance, 'reused');
+      for (const file of Object.keys(saved.profiles[name].artifacts)) {
+        assert.equal(files[join(recovered, file)], before[join(source, file)], file);
+      }
+    }
+    assert.deepEqual(await hashes(blocked), original);
+    await checkOutput(recovered);
+    await resume(join(root, 'offline'), { from: recovered, browser: false, args });
+    assert.equal(visits.size, 0);
   });
   assert.deepEqual(await hashes(source), before);
 });

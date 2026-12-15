@@ -46,7 +46,7 @@ export function entryGeometry() {
     if(!Number.isFinite(timing.endTime)||intersection<area*.65||!['absolute','fixed'].includes(s.position)||s.pointerEvents!=='none')return false;
     return animation.effect.getKeyframes().some(frame=>['opacity','visibility','clipPath','backgroundColor'].some(key=>key in frame));
   }).length;
-  return {paintedCover,paintTransition,clock:performance.now(),viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],ready:document.readyState,cover,exposed:exposed.length,height:(document.scrollingElement??document.documentElement).scrollHeight};
+  return {paintedCover,paintTransition,clock:performance.now(),timeOrigin:performance.timeOrigin,viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],ready:document.readyState,cover,exposed:exposed.length,height:(document.scrollingElement??document.documentElement).scrollHeight};
 }
 
 function visualDelta(a,b) {
@@ -60,13 +60,15 @@ function visualDelta(a,b) {
   return changed/total;
 }
 
-export async function observeEntry(page, {save=async()=>{}, maxMs=18000, intervalMs=300}={}) {
-  const start=performance.now(), samples=[];
+export async function observeEntry(page, {save=async()=>{}, maxMs=18000, intervalMs=300, samples=[], compatible=()=>true}={}) {
+  const start=performance.now();
   let previous, stable=0, sawCover=false;
   while(performance.now()-start<maxMs){
     const before=await page.evaluate(entryGeometry);
+    if (!compatible(before)) return {status:'incompatible',sawCover,samples,selected:null};
     const png=await page.screenshot({timeout:2500});
     const after=await page.evaluate(entryGeometry);
+    if (!compatible(after)) return {status:'incompatible',sawCover,samples,selected:null};
     const pixel=PNG.sync.read(png), delta=visualDelta(previous,pixel);
     const comparable=JSON.stringify(before.viewport)===JSON.stringify(after.viewport)&&JSON.stringify(before.scroll)===JSON.stringify(after.scroll);
     const blocked=before.cover>0||after.cover>0||before.paintedCover>0||after.paintedCover>0;
@@ -82,6 +84,38 @@ export async function observeEntry(page, {save=async()=>{}, maxMs=18000, interva
     await page.waitForTimeout(intervalMs);
   }
   return {status:'unresolved',sawCover,samples,selected:null};
+}
+
+export async function observeProfileOpening(page, { url, viewport, maxAttempts = 1, save }) {
+  const samples = [], attempts = [];
+  let timeOrigin;
+  function compatible(frame) {
+    timeOrigin ??= frame.timeOrigin;
+    return page.url() === url && frame.timeOrigin === timeOrigin &&
+      frame.viewport.every((n, i) => n === viewport[i]) && frame.scroll.every(n => n === 0);
+  }
+  let sawCover = false;
+  while (true) {
+    const firstSample = samples.length;
+    const maxMs = attempts.length ? 6000 : 18000;
+    let entry;
+    try {
+      entry = await observeEntry(page, { save, maxMs, samples, compatible });
+    } catch (error) {
+      entry = { status: page.url() === url ? 'failed' : 'incompatible', reason: error.message, selected: null };
+    }
+    const { status, selected } = entry;
+    sawCover ||= entry.sawCover === true;
+    attempts.push({ status, maxMs, firstSample, sampleCount: samples.length - firstSample, selected });
+    let termination = status;
+    if (status === 'available-candidate') termination = attempts.length === 1 ? 'ready' : 'recovered';
+    if (status === 'unresolved' && samples.slice(firstSample).some(s => s.phase === 'loading-candidate')) {
+      if (attempts.length < maxAttempts) continue;
+      termination = 'exhausted';
+    }
+    return { status, sawCover, samples, selected, ...(entry.reason && { reason: entry.reason }),
+      recovery: { maxAttempts, attempts, termination } };
+  }
 }
 
 export function classifyViewportRecovery(portrait, landscape, returned) {

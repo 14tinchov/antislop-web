@@ -11,7 +11,7 @@ import { captureOrderedScroll } from './ordered-scroll.mjs';
 import { captureNarrativeVideo } from './narrative-recording.mjs';
 import { observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
-import { observeEntry, probeViewportRecovery } from './entry-availability.mjs';
+import { observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
@@ -216,7 +216,7 @@ async function observeOpening(context, target, settleMs) {
 }
 
 export async function capture(target, out, { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false,
-  fullScroll = false, motionVideo = false, profiles = defaultProfiles } = {}, attempt) {
+  fullScroll = false, motionVideo = false, profiles = defaultProfiles, openingAttempts } = {}, attempt) {
   fullScroll ||= motionVideo;
   const channel = browserChannel;
   let browser;
@@ -250,6 +250,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
       const pending = [];
       const checkpoints = [];
       const visual = {};
+      let entryAvailability;
       try {
         await isolateLocal(context);
         const page = await context.newPage();
@@ -272,21 +273,23 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         });
         const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 25000 });
         if (response && !response.ok()) throw new Error(`HTTP ${response.status()}`);
+        const openingUrl = page.url();
         const arrival = await page.evaluate(frame, true);
         const intro = `${name}-arrival.png`;
         await page.screenshot({ path: join(out, intro), timeout: screenshotTimeoutMs });
         const openedAt = Date.now();
         const fontsReady = await settle(page);
         await page.waitForTimeout(Math.max(0, settleMs - (Date.now() - openedAt)));
-        const entryAvailability = await observeEntry(page, {
-          save: async (sample, png) => {
-            sample.image = `${name}-availability-${sample.id}.png`;
-            await writeFile(join(out, sample.image), png);
-          },
-        });
+        const save = async (sample, png) => {
+          sample.image = `${name}-availability-${sample.id}.png`;
+          await writeFile(join(out, sample.image), png);
+        };
+        entryAvailability = attempt || openingAttempts !== undefined
+          ? await observeProfileOpening(page, { url: openingUrl, viewport: profiles[name], maxAttempts: openingAttempts, save })
+          : await observeEntry(page, { save });
         await writeFile(join(out, `${name}-availability.json`), JSON.stringify(entryAvailability, null, 2));
         if (entryAvailability.status !== 'available-candidate') {
-          if (name === 'tablet') {
+          if (name === 'tablet' && openingAttempts === undefined && entryAvailability.status === 'unresolved') {
             const recovery = await probeViewportRecovery(page, { initial: entryAvailability, save: async (phase, sample, png) => {
               sample.image = `${name}-viewport-${phase}-${sample.id}.png`;
               await writeFile(join(out, sample.image), png);
@@ -297,7 +300,8 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
               continue;
             }
           }
-          throw new Error('Entry availability unresolved');
+          if (entryAvailability.status === 'incompatible') throw new Error('Opening URL, viewport or scroll position changed.');
+          throw new Error(entryAvailability.reason ?? 'Entry availability unresolved');
         }
         const consent = await observeConsent(page, async label => {
           const screenshot = `${name}-${label}.png`;
@@ -453,7 +457,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           ...(heroVisual && { heroVisual }), ...(orderedScroll && { orderedScroll }), ...(narrativeVideo && { narrativeVideo }),
           assets: [...assets.values()], failures: [...failures], pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } catch (e) {
-        runs[name] = { status: 'failed', reason: e.message, checkpoints, failures: [...failures],
+        runs[name] = { status: 'failed', reason: e.message, entryAvailability, checkpoints, failures: [...failures],
           pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } finally {
         await attempt?.checkpoint(name, runs[name], browser.version());

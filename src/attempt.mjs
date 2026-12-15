@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
+import { openingGap } from './coverage.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
@@ -93,10 +94,16 @@ function profileSettings(name, options) {
   return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
 }
 
-export function captureGaps(name, run, options) {
-  if (run.status !== 'captured') return [run.reason];
-  if (name === 'tablet') return [];
-  const gaps = [];
+export function captureGaps(name, run, options, { checkOpening = true } = {}) {
+  if (run.status !== 'captured') {
+    const recovery = run.entryAvailability?.recovery;
+    return [recovery?.termination === 'exhausted'
+      ? `${run.reason}. Opening attempts exhausted (${recovery.attempts.length}/${recovery.maxAttempts}).`
+      : run.reason];
+  }
+  const opening = checkOpening && openingGap(run, options.profiles[name]);
+  const gaps = opening ? [opening] : [];
+  if (name === 'tablet') return gaps;
   const gesture = name === 'mobile' ? run.touch : run.wheel;
   if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) gaps.push('Missing gesture frames');
   if (options.fullScroll && run.orderedScroll?.status !== 'captured') {
