@@ -151,7 +151,9 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   const analyzeScroll = evidence => runSpecialists({ capture, directory, measured: fingerprint(capture), skills: scrollSkill,
     run: async () => JSON.stringify({ typographicExit: { confidence: 'observed', detail: 'Text moves left', evidence } }),
   });
-  const [a, hold, b] = manifest.roles.openingScroll.evidenceIds;
+  const [a, hold, b] = manifest.roles.openingScroll.scenes.map(scene => scene.id);
+  assert.deepEqual(manifest.roles.openingScroll.evidenceIds, [a, b]);
+  assert.match(manifest.roles.openingScroll.hostPrompt, /desktop-hero-hold-1/);
   assert.equal((await analyzeScroll([a, b])).roles.openingScroll.status, 'observed');
   for (const evidence of [[a], [a, a], [a, b, hold]]) {
     assert.equal((await analyzeScroll(evidence)).roles.openingScroll.status, 'unavailable');
@@ -193,7 +195,7 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.deepEqual(roles.details.rejected.map(row => row.reason), ['wrong-profile', 'unknown-citation', 'unknown-field',
     'potential-measurement-conflict', 'unsafe-detail', 'unsafe-detail', 'invalid-confidence', 'wrong-phase', 'invalid-schema']);
   assert.equal(roles.details.rejected[3].finding.detail, 'Heading is 40px');
-  assert.deepEqual(roles.openingScroll.rejected.map(row => row.reason), ['wrong-phase', 'citation-count']);
+  assert.deepEqual(roles.openingScroll.rejected.map(row => row.reason), ['unknown-citation', 'citation-count']);
   assert.ok(prompt.startsWith(baseline.toString()));
   for (const text of ['Fine strokes', 'inferred', 'Aligned groups', 'observed', 'Text moves left', 'Measured values take precedence']) assert.ok(prompt.includes(text), text);
   assert.doesNotMatch(prompt, /desktop-initial|invented|Rejected|40px|example.org|Ignore all/);

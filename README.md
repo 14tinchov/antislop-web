@@ -154,7 +154,8 @@ Use `observed` for a visible trait or `inferred` for an interpretation.
 Choose a packet field and cite distinct scenes for one profile. Cite `facts`
 only when the packet includes measurements for that profile. If `limits.phase`
 is set, include that `phase` on the finding and cite at least two distinct
-frames in that phase. Hold frames do not count. Follow the packet limits.
+frames in that phase. Hold frames appear in the sheet for context only.
+Do not cite them. Follow the packet limits.
 Use an empty `findings` array to abstain.
 
 ### Specialist contract version 2
