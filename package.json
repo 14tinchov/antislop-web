@@ -47,6 +47,7 @@
     "src/portable-detail-contract.mjs",
     "src/portable-role-trajectories.mjs",
     "src/portable-scroll-translation.mjs",
+    "src/portable-spec.mjs",
     "src/portable-temporal-details.mjs",
     "src/probe.mjs",
     "src/scene-input.mjs",

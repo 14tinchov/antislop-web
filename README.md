@@ -279,6 +279,43 @@ A successful exit means the files were written, not that coverage is complete.
 Check the descriptions against the images before sharing. Citation checks
 cannot establish visual truth or detect every contradiction or unsafe phrase.
 
+## Reuse a design without the reference
+
+Export the design once from a saved extraction:
+
+```sh
+npm run style -- export-spec runs/first --out runs/design
+```
+
+To include host findings, add `--packets runs/packets --responses runs/responses`
+to the export command. The engine checks the findings against the extraction
+as it does for `compose`. Keep the packets, responses and audit private.
+
+Copy only `portable-spec.json` to the new workspace. Save each business brief
+as a separate UTF-8 text file. Give each prompt a new output directory:
+
+```sh
+npm run style -- reuse portable-spec.json --brief watches.txt --out runs/watches
+npm run style -- reuse portable-spec.json --brief furniture.txt --out runs/furniture
+```
+
+Each `prompt.md` contains the same design and only the requested business
+brief. The command needs no browser, model, extraction directory or images.
+If the engine rejects the version, export the design again with the installed
+engine. Changing the version number does not convert the file.
+
+Version 1 groups measurements by viewport profile, role and state. Each
+property has a value and a unit. `initial` describes the opening, `sampled`
+describes styles across samples and `checkpoints` records observed changes.
+Optional `channels` contain opening samples in milliseconds. `scroll` contains
+verified intervals at normalized scroll positions, with displacements in CSS
+pixels. Missing channels do not establish that the page was static.
+
+The export keeps generic font categories and supported CSS measurements.
+It converts recognized findings such as "Fine strokes" to fixed labels.
+It omits other prose, custom font names, citations, source copy and assets.
+Use the private audit from `compose` to inspect the original findings.
+
 ## Extract and compare
 
 To compare the local example against the first capture, run:

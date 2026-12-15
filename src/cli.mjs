@@ -13,6 +13,8 @@ const usage = `Usage:
   npm run --silent style -- visual-check <candidate extraction> --plan <visual-plan.json>
   npm run --silent style -- coverage <extraction>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
+  npm run style -- export-spec <extraction> [--packets <directory> --responses <directory>] --out <new directory>
+  npm run style -- reuse <portable-spec.json> --brief <text file> --out <new directory>
   npm run style -- prepare <extraction> --out <new private directory> [--roles <id,id>] [--max-calls <n>] [--no-model]
   npm run style -- extract <public URL> --out <new directory> [--resume <previous extraction>] [--viewport mobile=400x860] [--settle-ms <0-30000>] [--opening-attempts <1-3>]
   npm run style -- compare <URL or local HTML file> --reference <extraction> --out <new directory> [--settle-ms <0-30000>]
@@ -25,8 +27,49 @@ const usage = `Usage:
 async function readEvidence(directory) {
   const raw = await readFile(join(directory, 'evidence.json.gz'));
   const evidence = JSON.parse(await promisify(gunzip)(raw));
-  if (evidence.version !== 1 || !evidence.runs) throw new Error('Unsupported evidence version.');
+  if (evidence?.version !== 1 || !evidence.runs) throw new Error('Unsupported evidence version.');
   return evidence;
+}
+
+function hasOrderedScroll(capture) {
+  return capture.settings?.fullScroll || Object.values(capture.runs).some(run => run.orderedScroll);
+}
+
+async function writeArtifact(out, name, content) {
+  await mkdir(resolve(out, '..'), { recursive: true });
+  await mkdir(out, { mode: 0o700 });
+  const file = join(out, name);
+  await writeFile(file, content, { flag: 'wx', mode: 0o600 });
+  return file;
+}
+
+async function exportSpec(directory, options) {
+  const { buildSpec } = await import('./portable-spec.mjs');
+  const capture = await readEvidence(directory);
+  const measured = fingerprint(capture);
+  const brief = portableBrief(measured);
+  if (hasOrderedScroll(capture)) {
+    const { summarizeOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
+    brief.orderedScroll = Object.fromEntries(['desktop', 'mobile'].map(name =>
+      [name, summarizeOrderedScroll(capture.runs[name]?.orderedScroll)]));
+  }
+  let interpretations = [];
+  if (options.packets) {
+    if (!(await stat(options.responses)).isDirectory()) throw new Error('--responses must be a directory.');
+    const { assessResponses } = await import('./compose.mjs');
+    interpretations = (await assessResponses(directory, capture, measured, options)).interpretations;
+  }
+  const spec = buildSpec(brief, interpretations);
+  return writeArtifact(options.out, 'portable-spec.json', JSON.stringify(spec, null, 2) + '\n');
+}
+
+async function reuse(input, { brief, out }) {
+  const { validateSpec } = await import('./portable-spec.mjs');
+  const { reusePrompt } = await import('./compose.mjs');
+  const spec = validateSpec(JSON.parse(await readFile(input, 'utf8')));
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(brief));
+  if (!text.trim() || text.includes('\0')) throw new Error('The business brief must contain nonempty text.');
+  return writeArtifact(out, 'prompt.md', reusePrompt(spec, text));
 }
 
 async function reportCoverage(directory) {
@@ -86,7 +129,7 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
     prompt = result.prompt;
     if (result.audit.status === 'unavailable') agentFailures.push(['opening-map', result.audit]);
   }
-  if (allowExtras && (capture.settings?.fullScroll || Object.values(capture.runs).some(run => run.orderedScroll))) {
+  if (allowExtras && hasOrderedScroll(capture)) {
     const { analyzeOrderedScroll, appendOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
     const ordered = await analyzeOrderedScroll({ capture, directory, model: report.model });
     await writeFile(join(out, 'ordered-scroll.json'), JSON.stringify(ordered, null, 2) + '\n');
@@ -149,9 +192,11 @@ async function location(input, local) {
 }
 
 async function main() {
-  const { positionals, values } = parseArgs({
+  const { positionals, values, tokens } = parseArgs({
     allowPositionals: true,
+    tokens: true,
     options: { packets: { type: 'string' }, responses: { type: 'string' }, out: { type: 'string' }, reference: { type: 'string' }, 'settle-ms': { type: 'string' }, model: { type: 'string' },
+      brief: { type: 'string' },
       plan: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
@@ -187,14 +232,18 @@ async function main() {
       : visualPlan(evidence);
     return console.log(JSON.stringify(result, null, 2));
   }
-  if (command === 'compose') {
-    if (positionals.length !== 2 || !values.out || !values.packets || !values.responses || Object.keys(values).length !== 3) {
-      throw new Error(usage);
-    }
+  if (['compose', 'export-spec', 'reuse'].includes(command)) {
+    const required = ['out'];
+    if (command === 'reuse') required.push('brief');
+    else if (command === 'compose' || values.packets !== undefined || values.responses !== undefined) required.push('packets', 'responses');
+    if (positionals.length !== 2 || !input.trim() || required.some(key => !values[key]?.trim()) ||
+        tokens.filter(({ kind }) => kind === 'option').length !== required.length) throw new Error(usage);
+    if (command === 'reuse') return console.log(await reuse(input, values));
+    if (command === 'export-spec') return console.log(await exportSpec(input, values));
     const { compose } = await import('./compose.mjs');
     return console.log(await compose(input, await readEvidence(input), values));
   }
-  if (values.packets !== undefined || values.responses !== undefined) throw new Error(usage);
+  if (values.packets !== undefined || values.responses !== undefined || values.brief !== undefined) throw new Error(usage);
   if (command === 'coverage') {
     if (positionals.length !== 2 || Object.keys(values).length) throw new Error(usage);
     return reportCoverage(input);
@@ -285,6 +334,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(error.message);
+  console.error(error instanceof SyntaxError ? 'Invalid JSON input.' : error.message);
   process.exitCode = 1;
 });

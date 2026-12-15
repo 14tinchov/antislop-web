@@ -392,6 +392,14 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.equal(limited.roles.structure.reason, 'outside-scope');
   assert.equal(limited.roles.typography.reason, 'call-limit');
   assert.doesNotMatch(await readFile(join(directory, 'limited/prompt.md'), 'utf8'), /Aligned groups|Text moves left/);
+
+  const design = join(directory, 'design');
+  await respond('details', [valid, { ...valid, detail: 'Private source headline' }]);
+  await run('export-spec', directory, '--packets', packets, '--responses', directory, '--out', design);
+  const exported = await readFile(join(design, 'portable-spec.json'), 'utf8');
+  assert.doesNotMatch(exported, /Private source headline|desktop-initial|desktop-hero|\.png|Rejected|evidenceIds/);
+  assert.match(exported, /fineTypography/);
+  assert.match(exported, /typographicExit/);
 });
 
 test('skill libraries accept custom instructions but require the version 2 role schema', async t => {
