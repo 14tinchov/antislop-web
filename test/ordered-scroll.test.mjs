@@ -50,6 +50,7 @@ test('native journeys around a fixed panel', async t => {
     ['blocked', content + panel + panel],
     ['wheel retry', content],
     ['viewport overflow', content, 'body {overflow-x:hidden;overscroll-behavior:contain}'],
+    ['native chaining', content, 'section:first-child {overflow:auto} h1 {height:401px}'],
     ['fixed main', content, 'body {margin:8px;height:100vh} main {position:fixed;inset:0;overflow:auto}'],
     ['nested', content + panel, scroller],
     ['scrollable panel', content + panel, 'aside div::after {content:"";display:block;height:200vh}'],

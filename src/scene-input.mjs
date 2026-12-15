@@ -35,17 +35,19 @@ export async function sceneTarget(page, x, y) {
         const index = (start + i) % points.length;
         const [x, center] = points[index], y = center + distance / 2;
         if (y <= 0 || y >= innerHeight || y - distance <= 0 || y - distance >= innerHeight) continue;
-        let el = document.elementFromPoint(x, y), fixed = false;
+        let el = document.elementFromPoint(x, y), indirect = false;
         while (el && el !== root) {
           const style = getComputedStyle(el);
           const viewportBody = el === document.body && getComputedStyle(document.documentElement).overflow === 'visible';
-          if (!viewportBody && /^(auto|scroll)$/.test(style.overflowY) &&
-            (style.overscrollBehaviorY !== 'auto' || el.scrollHeight > el.clientHeight)) break;
-          if (style.position === 'fixed') fixed = true;
+          if (!viewportBody && /^(auto|scroll)$/.test(style.overflowY)) {
+            if (style.overscrollBehaviorY !== 'auto') break;
+            if (el.scrollHeight > el.clientHeight) indirect = true;
+          }
+          if (style.position === 'fixed') indirect = true;
           el = el.parentElement;
         }
         if (el !== root) continue;
-        if (!fixed) return { x, y, index };
+        if (!indirect) return { x, y, index };
         fallback ??= { x, y, index };
       }
       return fallback;
