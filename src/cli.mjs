@@ -14,7 +14,7 @@ const usage = `Usage:
   npm run --silent style -- coverage <extraction>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
   npm run style -- export-spec <extraction> [--packets <directory> --responses <directory>] --out <new directory>
-  npm run style -- reuse <portable-spec.json> --brief <text file> --out <new directory>
+  npm run style -- reuse <portable-spec.json> --brief <text file> --out <new directory> [--stack <name> [--asset <basename> ...]]
   npm run style -- prepare <extraction> --out <new private directory> [--roles <id,id>] [--max-calls <n>] [--no-model]
   npm run style -- extract <public URL> --out <new directory> [--resume <previous extraction>] [--viewport mobile=400x860] [--settle-ms <0-30000>] [--opening-attempts <1-3>]
   npm run style -- compare <URL or local HTML file> --reference <extraction> --out <new directory> [--settle-ms <0-30000>]
@@ -63,13 +63,22 @@ async function exportSpec(directory, options) {
   return writeArtifact(options.out, 'portable-spec.json', JSON.stringify(spec, null, 2) + '\n');
 }
 
-async function reuse(input, { brief, out }) {
+async function reuse(input, { brief, out, stack, asset: assets = [] }) {
+  if (new Set(assets).size !== assets.length ||
+      assets.some(name => !/^[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_.@ -]*$/u.test(name) || name.endsWith(' '))) {
+    throw new Error('--asset requires unique local filenames, not paths or URLs.');
+  }
   const { validateSpec } = await import('./portable-spec.mjs');
   const { reusePrompt } = await import('./compose.mjs');
   const spec = validateSpec(JSON.parse(await readFile(input, 'utf8')));
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(brief));
   if (!text.trim() || text.includes('\0')) throw new Error('The business brief must contain nonempty text.');
-  return writeArtifact(out, 'prompt.md', reusePrompt(spec, text));
+  const prompt = await writeArtifact(out, 'prompt.md', reusePrompt(spec, text));
+  if (stack) {
+    const manifest = { stack, prompt: 'prompt.md', assets };
+    await writeFile(join(out, 'build.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  }
+  return prompt;
 }
 
 async function reportCoverage(directory) {
@@ -196,7 +205,7 @@ async function main() {
     allowPositionals: true,
     tokens: true,
     options: { packets: { type: 'string' }, responses: { type: 'string' }, out: { type: 'string' }, reference: { type: 'string' }, 'settle-ms': { type: 'string' }, model: { type: 'string' },
-      brief: { type: 'string' },
+      brief: { type: 'string' }, stack: { type: 'string' }, asset: { type: 'string', multiple: true },
       plan: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
@@ -206,6 +215,8 @@ async function main() {
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  const handoff = values.stack !== undefined || values.asset !== undefined;
+  if (handoff && command !== 'reuse') throw new Error(usage);
   const policyFlags = ['roles', 'max-calls', 'no-model'].filter(key => values[key] !== undefined);
   if (policyFlags.length && !['prepare', 'analyze'].includes(command)) throw new Error(usage);
   const limit = values['max-calls'];
@@ -236,8 +247,9 @@ async function main() {
     const required = ['out'];
     if (command === 'reuse') required.push('brief');
     else if (command === 'compose' || values.packets !== undefined || values.responses !== undefined) required.push('packets', 'responses');
+    if (handoff) required.push('stack');
     if (positionals.length !== 2 || !input.trim() || required.some(key => !values[key]?.trim()) ||
-        tokens.filter(({ kind }) => kind === 'option').length !== required.length) throw new Error(usage);
+        tokens.filter(({ kind, name }) => kind === 'option' && name !== 'asset').length !== required.length) throw new Error(usage);
     if (command === 'reuse') return console.log(await reuse(input, values));
     if (command === 'export-spec') return console.log(await exportSpec(input, values));
     const { compose } = await import('./compose.mjs');

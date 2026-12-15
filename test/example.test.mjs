@@ -392,14 +392,15 @@ test('the local example preserves responsive heading sizes without exporting sou
       assert.deepEqual(region.properties.box, { value: box, unit: 'px' });
     }
     await rename(output, join(root, 'disconnected'));
-    for (const [subject, other, count, headline] of [
-      ['Watches', 'Furniture', 3, 'On time.'],
-      ['Furniture', 'Watches', 12, 'Make room for family dinners, last-minute guests and the quiet mornings in between.'],
+    for (const [subject, other, count, headline, assets] of [
+      ['Watches', 'Furniture', 3, 'On time.', ['watch-face.webp', 'logo.svg']],
+      ['Furniture', 'Watches', 12, 'Make room for family dinners, last-minute guests and the quiet mornings in between.', []],
     ]) {
       const products = Array.from({ length: count }, (_, i) => `${subject} ${i + 1}`);
       const business = `Sell all ${count} products:\n${products.join('\n')}\nMandatory headline: "${headline}"\n`;
       await writeFile(join(root, 'business.txt'), business);
       await run('reuse', file, '--brief', 'business.txt', '--out', subject);
+      assert.deepEqual(await readdir(join(root, subject)), ['prompt.md']);
       const text = await readFile(join(root, subject, 'prompt.md'), 'utf8');
       const [instructions] = text.split('```json');
       assert.match(instructions, /preserve the observed section order and function/i);
@@ -411,6 +412,30 @@ test('the local example preserves responsive heading sizes without exporting sou
       assert.ok(!text.includes(other));
       const blocks = Array.from(text.matchAll(/```json([\s\S]*?)```/g), match => JSON.parse(match[1]));
       assert.deepEqual(blocks, [spec, { brief: business }]);
+
+      const handoff = join(root, `${subject}-handoff`);
+      await run('reuse', file, '--brief', 'business.txt', '--out', handoff,
+        '--stack', 'Astro', ...assets.flatMap(name => ['--asset', name]));
+      assert.deepEqual((await readdir(handoff)).sort(), ['build.json', 'prompt.md']);
+      assert.deepEqual(JSON.parse(await readFile(join(handoff, 'build.json'), 'utf8')),
+        { stack: 'Astro', prompt: 'prompt.md', assets });
+      const prompt = await readFile(join(handoff, 'prompt.md'), 'utf8');
+      assert.equal(prompt, text);
+      assert.doesNotMatch(prompt, /SentinelFND01|127\.0\.0\.1|private-line|evidence\.json|validation-plan\.json/);
+    }
+    for (const args of [
+      ['--asset', 'logo.svg'], ['--stack', ' '], ['--stack', 'Astro', '--stack', 'React'],
+      ['--stack', 'Astro', '--asset', 'logo.svg', '--asset', 'logo.svg'],
+      ['--stack', 'Astro', '--asset', 'logo.svg', '--model', 'unused'],
+      ...['', '.', '..', '../logo.svg', 'dir\\logo.svg', '/logo.svg', 'https://example.org/logo.svg', 'data:text/plain,test']
+        .map(name => ['--stack', 'Astro', '--asset', name]),
+    ]) {
+      await assert.rejects(run('reuse', file, '--brief', 'business.txt', '--out', 'rejected', ...args), { code: 1 });
+      assert.ok(!(await readdir(root)).includes('rejected'));
+    }
+    for (const flag of ['--stack', '--asset']) {
+      await assert.rejects(run('analyze', 'missing', '--out', 'rejected', flag, 'unused'), { code: 1, stderr: /Usage:/ });
+      assert.ok(!(await readdir(root)).includes('rejected'));
     }
     assert.equal(await readFile(file, 'utf8'), original);
     assert.equal((await readdir(root)).includes('opencode.called'), false);
