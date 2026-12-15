@@ -200,6 +200,12 @@ async function unchangedBeforeActivation(page, trigger, controlled, state, ident
 }
 
 export async function observeNamedNavigation(page, screenshot, touch = false) {
+  const result = await replayNavigation(page, screenshot, touch ? 'tap' : 'keyboard');
+  return result.status === 'keyboard-no-effect' ? replayNavigation(page, screenshot, 'click') : result;
+}
+
+async function replayNavigation(page, screenshot, method) {
+  const touch = method === 'tap';
   const open = page.getByRole('button', { name: openMenu }).filter({ visible: true });
   const close = page.getByRole('button',{name:closeMenu}).filter({visible:true});
   if (await open.count() !== 1 || await close.count() !== 0 || !await open.evaluate(safeMenuButton) ||
@@ -229,10 +235,12 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
       await open.tap({timeout:650});
       opened = 'tap';
     } else {
-      for (let i = 0; i < 20 && !(await open.evaluate(e => e === document.activeElement)); i++) await page.keyboard.press('Tab');
+      if (method === 'keyboard') {
+        for (let i = 0; i < 20 && !(await open.evaluate(e => e === document.activeElement)); i++) await page.keyboard.press('Tab');
+      }
       if (await open.count() !== 1 || !await open.evaluate(safeMenuButton) ||
           await open.getAttribute('aria-expanded') === 'true' || await close.count()) return {status:'inconclusive'};
-      const keyboard = await open.evaluate(e => e === document.activeElement);
+      const keyboard = method === 'keyboard' && await open.evaluate(e => e === document.activeElement);
       if (!keyboard) await open.hover({timeout:650});
       if (!await unchangedBeforeActivation(page, open, controlled, before, identity) ||
           await close.count() || await open.getAttribute('aria-expanded') === 'true') return {status:'inconclusive', before};
@@ -261,6 +269,17 @@ export async function observeNamedNavigation(page, screenshot, touch = false) {
     const expanded = page.getByRole('button',{name:/^(menu|menú)$/i}).and(page.locator('[aria-expanded="true"]')).filter({visible:true});
     const closeCount = await close.count();
     const closing = closeCount === 1 ? close : expanded;
+    if (opened === 'keyboard' && controlled && !closeCount && url === page.url() &&
+        samples.every(sample => comparable(before, sample) && sample.controls === before.controls &&
+          sample.navigationChoices === before.navigationChoices && sample.fullViewportPanel === before.fullViewportPanel) &&
+        await open.count() === 1 && await open.evaluate((el, id) => el === document.activeElement &&
+          el.matches('button[type="button"][aria-expanded="false"]') && el.getAttribute('aria-controls') === id &&
+          document.getElementById(id)?.matches('nav,[role="menu"],[role="navigation"],[role="menubar"]'), controlled)) {
+      const last = await page.screenshot({ scale:'css', timeout:1000 });
+      if ([...frames, last].every(frame => PNG.sync.read(frame).data.equals(activationBaseline.data))) {
+        return {status:'keyboard-no-effect'};
+      }
+    }
     if (url !== page.url() || !comparable(before,settled) || closeCount > 1 ||
         await closing.count() !== 1 || !await closing.evaluate(safeMenuButton)) {
       return {status:'inconclusive',before,samples};
@@ -405,7 +424,8 @@ export function controlResponses(interactions, profile) {
       };
     }
     if (kind === 'hover' && states.every(s => cursorKeywords.includes(s.cursor)) &&
-        row.samples.some(s => !['auto', 'default', row.before.cursor].includes(s.cursor))) {
+        row.samples.some(s => s.cursor !== row.before.cursor &&
+          ![s.cursor, row.before.cursor].every(cursor => ['auto', 'default'].includes(cursor)))) {
       responses.cursor = { ...action, before: row.before.cursor,
         samples: row.samples.map(({ phase, cursor }) => ({ phase, cursor })), returned: row.returned.cursor };
     }

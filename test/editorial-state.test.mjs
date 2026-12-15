@@ -424,6 +424,20 @@ test('a panel can open on focus or replace another choice on hover before activa
   for (const prompt of prompts('desktop', [1280, 720], { navigation: hiddenOnHover })) assert.ok(!prompt.includes(navigationClaim));
 });
 
+test('a focusable pointer-only navigation toggle gets a mouse replay after an inert Enter', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<button type="button" aria-expanded="false" aria-controls="panel"
+    onpointerdown="panel.hidden=!panel.hidden;this.ariaExpanded=String(!panel.hidden)">Menu</button>
+    <nav id="panel" hidden><a href="#item">Item</a></nav>`);
+  const navigation = await observeNamedNavigation(page, async () => null);
+  for (const { instructions } of promptStates('desktop', [1280, 720], { navigation })) {
+    assert.match(instructions, /mouse click.*mouse click/);
+    assert.doesNotMatch(instructions, /Enter on the focused trigger/);
+  }
+});
+
 test('first-view control feedback uses painted changes and separate cursor evidence in both prompts', async t => {
   const browser = await chromium.launch({ channel: 'chromium' });
   t.after(() => browser.close());
@@ -462,6 +476,11 @@ test('first-view control feedback uses painted changes and separate cursor evide
   for (const { instructions, state } of promptStates('desktop', viewport, { interactions: cursorOnly })) {
     assert.deepEqual(Object.keys(state.controlResponses), ['cursor']);
     assert.doesNotMatch(instructions, /hover feedback|focus treatment/);
+  }
+  const defaultCursor = await replay('html { cursor: grab } button { cursor: default }');
+  for (const { state } of promptStates('desktop', viewport, { interactions: defaultCursor })) {
+    const cursor = state.controlResponses.cursor;
+    assert.deepEqual([cursor.before, cursor.samples[1].cursor, cursor.returned], ['grab', 'default', 'grab']);
   }
   const covered = await replay(`
     button:focus, button:hover { background: red; cursor:url("data:,private-cursor"),pointer }
