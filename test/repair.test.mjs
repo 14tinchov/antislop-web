@@ -154,6 +154,24 @@ test('correct a late CSS entrance while protecting the original title width', as
     baseline: { ...baseline, evidence: stationary },
   });
   assert.equal(fade.status, 'needs-human-review');
+  const extra = structuredClone(baseline.evidence);
+  for (const { ms, targets } of extra.runs.desktop.heroVisual.dom.opening) {
+    targets[0].box = [...targets[0].box];
+    targets[0].box[0] += Math.min(60, Math.max(0, (ms - 600) / 5));
+  }
+  for (const end of [500, 1000]) {
+    const removed = await run(`extra-${end}`, 200, {
+      anchors: [anchors[0], { ...anchors[1], property: 'x' }],
+      baseline: { ...baseline, evidence: extra },
+      observe: async ({ artifact }) => {
+        const evidence = await capture(page, artifact);
+        const dom = evidence.runs.desktop.heroVisual.dom;
+        dom.opening = dom.opening.filter(frame => frame.ms <= end);
+        return evidence;
+      },
+    });
+    assert.equal(removed.status, end === 500 ? 'insufficient-evidence' : 'needs-human-review');
+  }
 
   function withScroll(evidence, excursion) {
     const copy = structuredClone(evidence);

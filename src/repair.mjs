@@ -45,7 +45,7 @@ function retainJourneyChecks(plan, report) {
         const { role, target, property } = row;
         const presence = expected.entry.presence ??= [];
         if (!presence.some(item => item.target === target && item.property === property)) {
-          presence.push({ role, target, property });
+          presence.push({ role, target, property, window: row.window });
         }
       }
       continue;
