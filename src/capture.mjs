@@ -27,6 +27,7 @@ export function inspect() {
   const read = s => Object.fromEntries(Object.entries(properties).map(([group, keys]) =>
     [group, Object.fromEntries(keys.split(' ').map(k => [k, s[k]]))]));
   const samples = [];
+  const hidden = [];
   const clipped = box => {
     const x = Math.max(0, box.left), y = Math.max(0, box.top);
     const w = Math.min(innerWidth, box.right) - x, h = Math.min(innerHeight, box.bottom) - y;
@@ -36,11 +37,19 @@ export function inspect() {
   for (const [index, el] of Array.from(elements).entries()) {
     if (!(el instanceof HTMLElement || el instanceof SVGSVGElement)) continue;
     const box = el.getBoundingClientRect();
-    if (box.width < 3 || box.height < 3) continue;
     const css = getComputedStyle(el);
+    const tag = el.localName;
+    if (css.display === 'none' || css.visibility === 'hidden') {
+      if (hidden.length < 1800 && el.matches('h1,h2,h3,h4,h5,h6,img,video,a,button,[role="button"]')) {
+        const asset = el.currentSrc || (tag === 'img' ? el.src : '');
+        const text = (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 500);
+        if (asset || text) hidden.push({ node: index, tag, asset, text });
+      }
+      continue;
+    }
+    if (box.width < 3 || box.height < 3) continue;
     if (css.visibility !== 'visible' || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
     const text = [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
-    const tag = el.localName;
     const role = el.getAttribute('role');
     const size = parseFloat(css.fontSize);
     const kind = /^(img|picture|video|svg|canvas)$/.test(tag) ? 'media'
@@ -112,6 +121,7 @@ export function inspect() {
     fonts: [...document.fonts].map(({ family, status, weight, style }) => ({ family, status, weight, style })),
     css: { media: [...declared.media], container: [...declared.container], keyframes: [...declared.keyframes], unreadable: declared.unreadable },
     samples,
+    ...(hidden.length && { hidden }),
     capped: samples.length === 1800,
   };
 }

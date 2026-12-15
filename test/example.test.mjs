@@ -117,6 +117,9 @@ test('the local example preserves responsive heading sizes without exporting sou
   }
 
   await t.test('both prompts preserve the asymmetric grid and the change of overlap axis', async () => {
+    for (const text of [prompt, specialist]) {
+      assert.match(text, /tablet \(768px\) to mobile \(390px\).*headline font 72px to 32px.*reorder from row headline then media to stack media then headline/);
+    }
     const desktop = measurements.desktop.layout;
     assert.deepEqual(desktop.grids, [{ box: [96, 72, 1248, 450], columns: [456, 760], rows: [450], rowGap: 20, columnGap: 32 }]);
     assert.deepEqual(desktop.roles.headline.box, [96, 72, 560, 120]);
