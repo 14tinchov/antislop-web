@@ -7,9 +7,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import pngjs from 'pngjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
+import { visualPlan } from '../src/visual-checks.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
@@ -49,12 +51,11 @@ test('the local example preserves responsive heading sizes without exporting sou
   const prompt = await readFile(join(output, 'prompt.md'), 'utf8');
   assert.equal(evidence.version, 1);
   assert.match(evidence.target, /^http:\/\/127\.0\.0\.1:\d+\/$/);
-  assert.doesNotMatch(prompt, /SentinelFND01|127\.0\.0\.1/);
   assert.deepEqual(JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]), brief);
   const facts = specialistFacts(evidence, fingerprint(evidence));
   const specialist = specialistPrompt(brief, { facts, roles: {} });
-  assert.doesNotMatch(specialist, /SentinelFND01|127\.0\.0\.1/);
   for (const text of [prompt, specialist]) {
+    assert.doesNotMatch(text, /SentinelFND01|127\.0\.0\.1|private-line|data:image|gridTemplateColumns/);
     assert.doesNotMatch(text, /valores propios cercanos|no copies colores exactos/i);
   }
   const { measurements } = JSON.parse(specialist.match(/```json([\s\S]*?)```/)[1]);
@@ -90,10 +91,85 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(observed.status, 'sampled');
     assert.equal(opening.rendered.primaryNameSeen, false);
     assert.deepEqual(opening.rendered.faces.map(face => face.family), observed.faces.map(face => face.familyName));
-    for (const key of ['viewport', 'colors', 'typography', 'openingTypography']) {
+    for (const key of ['viewport', 'colors', 'typography', 'openingTypography', 'layout']) {
       assert.deepEqual(measurements[profile][key], brief.profiles[profile][key], `${profile} ${key}`);
     }
   }
+
+  await t.test('both prompts preserve the asymmetric grid and the change of overlap axis', async () => {
+    const desktop = measurements.desktop.layout;
+    assert.deepEqual(desktop.grids, [{ box: [96, 72, 1248, 450], columns: [456, 760], rows: [450], rowGap: 20, columnGap: 32 }]);
+    assert.deepEqual(desktop.roles.headline.box, [96, 72, 560, 120]);
+    assert.equal(desktop.roles.headline.textAlign, 'right');
+    assert.deepEqual(desktop.roles.media.insets, { left: 584, top: 72, right: 96, bottom: 378 });
+    assert.deepEqual(desktop.roles.media.viewportPct, [40.56, 8, 52.78, 50]);
+    assert.deepEqual(desktop.order.x, ['control', 'headline', 'media']);
+    assert.deepEqual(desktop.overlaps, [{ roles: ['headline', 'media'], width: 72, height: 120 }]);
+    assert.equal(desktop.roles.media.paintedArea, 'unknown');
+    const mobile = measurements.mobile.layout;
+    assert.deepEqual(mobile.grids, [{ box: [20, 20, 350, 280], columns: [350], rows: [240, 20], rowGap: 20, columnGap: 20 }]);
+    assert.deepEqual(mobile.roles.media.box, [20, 20, 350, 240]);
+    assert.deepEqual(mobile.roles.headline.box, [20, 220, 300, 80]);
+    assert.equal(mobile.roles.headline.textAlign, 'left');
+    assert.deepEqual(mobile.order.y, ['media', 'headline', 'control']);
+    assert.deepEqual(mobile.overlaps, [{ roles: ['headline', 'media'], width: 300, height: 40 }]);
+    const { data } = pngjs.PNG.sync.read(await readFile(join(output, 'mobile-initial.png')));
+    let tealPixels = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] === 0 && data[i + 1] === 128 && data[i + 2] === 128) tealPixels++;
+    }
+    assert.equal(tealPixels, 350 * 240 - 300 * 40);
+    assert.equal(mobile.roles.media.paintedArea, 'unknown');
+  });
+
+  await t.test('both prompts distinguish shared backgrounds from independent artwork', () => {
+    const capture = structuredClone(evidence);
+    const run = capture.runs.desktop;
+    run.samples.find(sample => sample.tag === 'h1').paint.backgroundImage = 'linear-gradient(red, blue)';
+    run.visual.initial.composition.dominantMediaBox = { kind: 'gradient', widthPct: 39 };
+    const openings = () => {
+      const measured = fingerprint(capture);
+      const adapted = portableBrief(measured);
+      const facts = specialistFacts(capture, measured);
+      return [promptFor(adapted), specialistPrompt(adapted, { facts, roles: {} })].map(text => {
+        const parsed = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
+        const profile = (parsed.profiles ?? parsed.measurements).desktop;
+        const { dominantMediaBox } = (profile.visual ?? profile.tone).initial.composition;
+        return { layout: profile.layout, dominantMediaBox };
+      });
+    };
+    const image = run.samples.find(sample => sample.tag === 'img');
+    image.box = image.viewportBox = [584, 72, 200, 120];
+    const width = visualPlan(capture).checks.find(check =>
+      check.profile === 'desktop' && check.role === 'dominantMediaBox' && check.property === 'widthPct');
+    assert.equal(width.expected, 14);
+    assert.equal(width.nodeState.tag, 'img');
+    for (const { layout, dominantMediaBox } of openings()) {
+      assert.equal(dominantMediaBox.kind, 'img');
+      assert.equal(dominantMediaBox.widthPct, 14);
+      assert.deepEqual(layout.roles.media.box, [584, 72, 200, 120]);
+      assert.deepEqual(layout.overlaps, [{ roles: ['headline', 'media'], width: 72, height: 120 }]);
+    }
+    const link = structuredClone(image);
+    link.tag = 'a';
+    link.kind = 'control';
+    link.box = link.viewportBox = [500, 72, 900, 600];
+    link.paint.backgroundImage = 'url("private-hero.png")';
+    run.samples.push(link);
+    for (const { layout, dominantMediaBox } of openings()) {
+      assert.equal(dominantMediaBox.kind, 'css-image');
+      assert.equal(layout.roles.media.sharedWith, 'control');
+      assert.equal(layout.roles.media.ambiguous, true);
+      assert.deepEqual(layout.roles.media.box, [500, 72, 900, 600]);
+      assert.doesNotMatch(JSON.stringify(layout), /private-hero/);
+    }
+    run.samples = run.samples.filter(sample => sample !== image && sample !== link);
+    for (const { layout, dominantMediaBox } of openings()) {
+      assert.equal(dominantMediaBox.sharedWith, 'headline');
+      assert.equal(layout.roles.media.sharedWith, 'headline');
+      assert.deepEqual(layout.overlaps, []);
+    }
+  });
 
   await t.test('frequent body paints do not crowd out a rarer size in either prompt', () => {
     const desktop = structuredClone(evidence.runs.desktop);

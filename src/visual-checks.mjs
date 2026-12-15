@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { compositionSources } from './visual.mjs';
+import { compositionSources, firstViewComposition } from './visual.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
 const geometry = ['x', 'y', 'width', 'height'];
@@ -47,11 +47,12 @@ export function visualPlan(evidence) {
     }
     add('html', 'backgroundColor', run?.background?.[0]);
     add('body', 'backgroundColor', run?.background?.[1]);
-    const composition = run?.visual?.initial?.composition;
-    const sources = composition && contexts[profile] ? compositionSources(run) : {};
+    const saved = run?.visual?.initial?.composition;
+    const sources = saved && contexts[profile] ? compositionSources(run) : null;
+    const composition = sources ? firstViewComposition(run, sources) : saved;
     for (const role of ['headline', 'dominantMediaBox']) {
       if (!composition?.[role]) continue;
-      const source = role === 'headline' ? sources.headline : sources.dominant?.sample;
+      const source = role === 'headline' ? sources?.headline : sources?.dominant?.sample;
       const state = source?.state ? { tag: source.tag, ...source.state } : null;
       add(role, 'centerX', composition[role].centerX, 0, state);
       for (const key of ['topPct', 'widthPct', 'heightPct']) add(role, key, composition[role][key], 1, state);

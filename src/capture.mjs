@@ -19,7 +19,7 @@ export function inspect() {
   const round = n => Math.round(n * 100) / 100;
   const properties = {
     type: 'fontFamily fontSize fontWeight fontStyle fontStretch lineHeight letterSpacing textTransform textAlign textDecorationLine fontVariationSettings color',
-    layout: 'display position zIndex width maxWidth minHeight gridTemplateColumns flexDirection flexWrap justifyContent alignItems rowGap columnGap padding margin overflow aspectRatio',
+    layout: 'display position zIndex width maxWidth minHeight gridTemplateColumns gridTemplateRows flexDirection flexWrap justifyContent alignItems rowGap columnGap padding margin overflow aspectRatio',
     paint: 'backgroundColor backgroundImage borderRadius borderWidth borderStyle borderColor boxShadow opacity mixBlendMode filter backdropFilter objectFit objectPosition clipPath',
     motion: 'transitionProperty transitionDuration transitionTimingFunction transitionDelay animationName animationDuration animationTimingFunction animationDelay animationIterationCount transform transformOrigin',
   };
