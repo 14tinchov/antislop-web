@@ -182,8 +182,13 @@ const detailLimit = 550;
 const maxCitations = 5;
 function capturedScreens(capture) {
   const screens = new Set();
+  const missing = new Set();
   for (const [profile, run] of Object.entries(capture.runs)) {
     if (!views.includes(profile) || run.status !== 'captured') continue;
+    for (const checkpoint of run.checkpoints) {
+      if (!checkpoint.screenshot) missing.add(`${profile}-${checkpoint.action}`);
+    }
+    if (run.arrival && !run.arrival.screenshot) missing.add(`${profile}-arrival`);
     for (const source of [run.arrival, ...run.checkpoints, run.hover, run.reduced, run.wheel, run.touch,
       ...Object.values(run.interactions ?? {}), ...(run.navigation?.samples ?? []), {screenshot:run.navigation?.returnScreenshot}]) {
       const file = source?.screenshot;
@@ -192,7 +197,7 @@ function capturedScreens(capture) {
       }
     }
   }
-  return screens;
+  return { screens, missing };
 }
 
 export function parseSpecialist(text, fields, sceneIds, minCitations = 1) {
@@ -224,15 +229,18 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
   const facts = specialistFacts(capture, measured);
   facts.typography = { profiles: Object.fromEntries(views.map(name =>
     [name, portableTypography(capture.runs[name])])) };
-  const available = capturedScreens(capture);
+  const { screens, missing } = capturedScreens(capture);
   const frames = hero?.frames ?? [];
   const packets = { version: specialistVersion, roles: {}, plan };
   for (const { id: role, instructions: question } of skills) {
     const { image, fields, compose = gridSheet, sceneOnly, heroPhase } = roles[role];
     const timeline = heroPhase ? frames.filter(frame => frame.phase === heroPhase ||
       (heroPhase === 'scroll' && frame.phase === 'hold')) : [];
-    const candidates = heroPhase ? timeline.map(frame => frame.id) : image.filter(id => available.has(id));
+    const candidates = heroPhase ? timeline.map(frame => frame.id) : image.filter(id => screens.has(id));
     const { images, omissions } = await decodeScenes(directory, candidates);
+    if (!heroPhase) for (const id of image) {
+      if (missing.has(id) && !screens.has(id)) omissions.push({ id, reason: 'missing' });
+    }
     const decoded = [...images.keys()];
     const ids = role === 'typography' ? typographyStage(capture, decoded) : decoded;
     const sequence = timeline.filter(frame => images.has(frame.id));

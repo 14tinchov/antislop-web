@@ -38,7 +38,7 @@ function heroChange(packet, images) {
 function observedInput(run, facts, coverage, images, profile, gaps) {
   const navigation = run.navigation?.status === 'observed-reversible';
   if ((coverage.interaction.status === 'measured' || navigation) &&
-      !run.checkpoints.some(c => c.action === 'initial' && c.screenshot))
+      !run.checkpoints.some(c => c.action === 'initial'))
     gaps.push(`${profile}-initial: missing`);
   if (navigation && !run.navigation.samples?.some(sample => sample.phase === 'settled' && sample.screenshot))
     gaps.push(`${profile}-navigation-settled: missing`);

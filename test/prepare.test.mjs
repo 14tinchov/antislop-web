@@ -118,6 +118,9 @@ test('specialists use changes from the attached profile and phase, not timing or
   const missingInitial = (await analyze(scope)).plan.roles.behavior;
   assert.equal(missingInitial.status, 'skipped');
   assert.ok(missingInitial.gaps.includes('desktop-initial: missing'));
+  const missingMotion = (await analyze({ roles: ['motion'] })).plan.roles.motion;
+  assert.equal(missingMotion.status, 'skipped');
+  assert.ok(missingMotion.gaps.includes('desktop-initial: missing'));
   desktop.interactions.focus.screenshot = null;
   const noImages = (await analyze(scope)).plan.roles.behavior;
   assert.equal(noImages.reason, 'no-usable-images');
