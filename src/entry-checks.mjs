@@ -146,7 +146,8 @@ export function compareEntry(expected, actual, profile) {
     const observed = actual.tracks.find(track => track.target === matched && track.property === property);
     if (matched === undefined || Boolean(source) !== Boolean(observed)) continue;
     const measurements = checks.filter(row => row.target === target && row.property.startsWith(`${property}.`));
-    if (source ? !measurements.length : !channel.window || !covers(actual.times, channel.window, ms)) continue;
+    if (source && !measurements.length) continue;
+    if (!source && (!channel.windows.length || !channel.windows.every(window => covers(actual.times, window, ms)))) continue;
     check(role, property, measurements.every(row => row.status === 'passed') ? 'passed' : 'failed', { target });
   }
   for (const [a, x] of pairs) {

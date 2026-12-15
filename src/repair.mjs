@@ -44,9 +44,12 @@ function retainJourneyChecks(plan, report) {
       if (row.status === 'failed' && row.target != null && !row.property.includes('.')) {
         const { role, target, property } = row;
         const presence = expected.entry.presence ??= [];
-        if (!presence.some(item => item.target === target && item.property === property)) {
-          presence.push({ role, target, property, window: row.window });
+        let channel = presence.find(item => item.target === target && item.property === property);
+        if (!channel) {
+          channel = { role, target, property, windows: [] };
+          presence.push(channel);
         }
+        if (row.window) channel.windows.push(row.window);
       }
       continue;
     }

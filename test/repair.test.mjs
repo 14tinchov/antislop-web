@@ -154,23 +154,30 @@ test('correct a late CSS entrance while protecting the original title width', as
     baseline: { ...baseline, evidence: stationary },
   });
   assert.equal(fade.status, 'needs-human-review');
-  const extra = structuredClone(baseline.evidence);
-  for (const { ms, targets } of extra.runs.desktop.heroVisual.dom.opening) {
-    targets[0].box = [...targets[0].box];
-    targets[0].box[0] += Math.min(60, Math.max(0, (ms - 600) / 5));
+  function slide(evidence, start) {
+    const copy = structuredClone(evidence);
+    for (const { ms, targets } of copy.runs.desktop.heroVisual.dom.opening) {
+      targets[0].box = [...targets[0].box];
+      targets[0].box[0] += Math.min(60, Math.max(0, (ms - start) / 5));
+    }
+    return copy;
   }
-  for (const end of [500, 1000]) {
-    const removed = await run(`extra-${end}`, 200, {
+  for (const [start, end] of [[600, 500], [600, 1000], [100, 500], [100, 1000]]) {
+    let round = 0;
+    const removed = await run(`extra-${start}-${end}`, 200, {
       anchors: [anchors[0], { ...anchors[1], property: 'x' }],
-      baseline: { ...baseline, evidence: extra },
+      baseline: { ...baseline, evidence: slide(baseline.evidence, start) },
+      stages: { composition: x => x, generation: x => x, rendering: x => x },
       observe: async ({ artifact }) => {
         const evidence = await capture(page, artifact);
+        if (start === 100 && ++round === 1) return slide(evidence, 600);
         const dom = evidence.runs.desktop.heroVisual.dom;
         dom.opening = dom.opening.filter(frame => frame.ms <= end);
         return evidence;
       },
     });
     assert.equal(removed.status, end === 500 ? 'insufficient-evidence' : 'needs-human-review');
+    assert.equal(removed.attempts, start === 100 ? 2 : 1);
   }
 
   function withScroll(evidence, excursion) {
