@@ -114,7 +114,7 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
   const page = await browser.newPage();
   await page.setContent(`<style>
     body { margin:0; display:grid; grid-template-columns:40vw 40vw }
-    h1, a { margin:0; width:40vw; height:16vw; font-size:4vw }
+    h1, a, input { margin:0; width:40vw; height:16vw; font-size:4vw }
   </style><h1>Title</h1><a id="private-original" href="/private-link" aria-label="Select">Monthly</a>`);
   await page.setViewportSize({ width: 1000, height: 800 });
   const desktop = await page.evaluate(inspect);
@@ -127,6 +127,13 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
       assert.match(instructions, /headline box scale 400x160px to 200x80px/);
       if (reverse) assert.match(instructions, /reorder from row headline then control to row control then headline/);
       else assert.doesNotMatch(instructions, /reorder|reflow/);
+    }
+    if (reverse) {
+      for (const sample of mobile.samples) delete sample.match;
+      for (const prompt of capturePrompts({ desktop, mobile })) {
+        assert.match(prompt, /control match unverified/);
+        assert.doesNotMatch(prompt, /reorder/);
+      }
     }
   }
   for (const attr of ['id', 'href', 'content']) {
@@ -141,6 +148,20 @@ test('only the reversed grid instructs both generators to reorder scaled roles',
       assert.match(prompt, /control match unverified/);
       assert.doesNotMatch(prompt, /reorder|private-original|private-replacement|private-link|Monthly|Yearly/);
     }
+  }
+  await page.locator('a').evaluate(link => {
+    link.outerHTML = '<input type="submit" aria-label="Select" value="Monthly">';
+  });
+  const monthly = await page.evaluate(inspect);
+  await page.setViewportSize({ width: 450, height: 400 });
+  await page.locator('input').evaluate(input => {
+    input.value = 'Yearly';
+    input.style.order = '3';
+  });
+  const yearly = await page.evaluate(inspect);
+  for (const prompt of capturePrompts({ desktop: monthly, mobile: yearly })) {
+    assert.match(prompt, /control match unverified/);
+    assert.doesNotMatch(prompt, /reorder|Monthly|Yearly/);
   }
   await page.setContent(`<style>
     body { display:flex }

@@ -33,7 +33,10 @@ export function inspect() {
     id: el.id,
     href: el.closest('a[href]')?.getAttribute('href'),
     label: el.getAttribute('aria-label')?.trim().slice(0, 500),
-    content: el.localName === 'textarea' ? '' : el.textContent.trim().replace(/\s+/g, ' ').slice(0, 500),
+    content: el.localName === 'input' && ['button', 'submit', 'reset'].includes(el.type)
+      ? el.value.slice(0, 500)
+      : el.localName === 'textarea' ? '' : el.textContent.trim().replace(/\s+/g, ' ').slice(0, 500),
+    inputType: el.localName === 'input' ? el.type : undefined,
   });
   const clipped = box => {
     const x = Math.max(0, box.left), y = Math.max(0, box.top);
