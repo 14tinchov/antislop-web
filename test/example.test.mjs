@@ -372,7 +372,7 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(profiles.mobile.narrativeVideo.status, 'not-applicable');
   });
 
-  await t.test('one exported design supports two isolated briefs without the extraction', async () => {
+  await t.test('one exported design supports isolated briefs for 3 and 12 products without the extraction', async () => {
     const run = (...args) => promisify(execFile)(process.execPath, [cli, ...args], {
       cwd: root, env: { PATH: root, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
     });
@@ -392,13 +392,25 @@ test('the local example preserves responsive heading sizes without exporting sou
       assert.deepEqual(region.properties.box, { value: box, unit: 'px' });
     }
     await rename(output, join(root, 'disconnected'));
-    for (const [subject, other] of [['Watches', 'Furniture'], ['Furniture', 'Watches']]) {
-      await writeFile(join(root, 'business.txt'), `Sell ${subject}`);
+    for (const [subject, other, count, headline] of [
+      ['Watches', 'Furniture', 3, 'On time.'],
+      ['Furniture', 'Watches', 12, 'Make room for family dinners, last-minute guests and the quiet mornings in between.'],
+    ]) {
+      const products = Array.from({ length: count }, (_, i) => `${subject} ${i + 1}`);
+      const business = `Sell all ${count} products:\n${products.join('\n')}\nMandatory headline: "${headline}"\n`;
+      await writeFile(join(root, 'business.txt'), business);
       await run('reuse', file, '--brief', 'business.txt', '--out', subject);
       const text = await readFile(join(root, subject, 'prompt.md'), 'utf8');
-      assert.ok(text.includes(`Sell ${subject}`));
+      const [instructions] = text.split('```json');
+      assert.match(instructions, /preserve the observed section order and function/i);
+      assert.match(instructions, /repeat observed groups before adding sections/i);
+      assert.match(instructions, /keep mandatory copy verbatim/i);
+      assert.match(instructions, /never invent business facts/i);
+      assert.match(instructions, /prioritize explicit content and functional requirements over the design/i);
+      assert.match(instructions, /original value, effective value and reason/i);
       assert.ok(!text.includes(other));
-      assert.deepEqual(JSON.parse(text.match(/```json([\s\S]*?)```/)[1]), spec);
+      const blocks = Array.from(text.matchAll(/```json([\s\S]*?)```/g), match => JSON.parse(match[1]));
+      assert.deepEqual(blocks, [spec, { brief: business }]);
     }
     assert.equal(await readFile(file, 'utf8'), original);
     assert.equal((await readdir(root)).includes('opencode.called'), false);
