@@ -36,7 +36,7 @@ function technologySignals(capture, measured) {
   return {
     status: index.size ? 'signals-found' : 'undetermined',
     entries: [...index].map(([name, sources]) => ({ name, sources: [...sources] })),
-    caveat: 'Una señal no demuestra que una librería cause un efecto. Ausencia de señal no demuestra ausencia.',
+    caveat: 'A signal does not prove that a library caused an effect. No signal does not rule out a library.',
   };
 }
 

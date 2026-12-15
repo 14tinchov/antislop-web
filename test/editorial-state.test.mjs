@@ -13,6 +13,8 @@ import { centralPaint } from '../src/painted-trajectory.mjs';
 import pngjs from 'pngjs';
 const { PNG } = pngjs;
 
+const navigationClaim = 'Reversible discrete navigation was observed';
+
 function prompts(profile, viewport, observations) {
   const capture = { runs: { [profile]: {
     status: 'captured', viewport, height: viewport[1], samples: [], checkpoints: [], background: [],
@@ -21,7 +23,7 @@ function prompts(profile, viewport, observations) {
   const measured = fingerprint(capture);
   const brief = portableBrief(measured);
   const facts = specialistFacts(capture, measured);
-  return [promptFor(brief), specialistPrompt(brief, { facts, roles: {} })];
+  return [promptFor(brief), specialistPrompt(brief, { version: 2, facts, roles: {} })];
 }
 
 async function pixel(page, y) {
@@ -54,7 +56,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
       assert.deepEqual(await pixel(page, 200), white);
       assert.equal(navigationFact(navigation)?.fullViewportPanel, true, JSON.stringify(navigation));
       for (const prompt of prompts(profile, viewport, { navigation })) {
-        assert.match(prompt, /Se observó navegación discreta reversible/);
+        assert.ok(prompt.includes(navigationClaim));
       }
     });
     for (const remount of ['link', 'header']) {
@@ -78,7 +80,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
         assert.equal(navigation.controls?.close, touch ? 'tap' : 'click');
         assert.equal(navigationFact(navigation), undefined);
         for (const prompt of prompts(profile, viewport, { navigation })) {
-          assert.doesNotMatch(prompt, /Se observó navegación discreta reversible/);
+          assert.ok(!prompt.includes(navigationClaim));
         }
       });
     }
@@ -100,7 +102,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
         assert.deepEqual(settled, visible ? red : white);
         assert.equal(!!navigationFact(navigation), visible);
         for (const prompt of prompts(profile, viewport, { navigation })) {
-          assert.equal(prompt.includes('Se observó navegación discreta reversible'), visible);
+          assert.equal(prompt.includes(navigationClaim), visible);
         }
       });
     }
@@ -119,7 +121,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
       assert.ok(before.equals(settled));
       assert.equal(navigationFact(navigation), undefined);
       for (const prompt of prompts(profile, viewport, { navigation })) {
-        assert.doesNotMatch(prompt, /Se observó navegación discreta reversible/);
+        assert.ok(!prompt.includes(navigationClaim));
       }
     });
     await t.test('an existing link becomes painted when its panel opens', async () => {
@@ -138,7 +140,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
       assert.deepEqual(await pixel(page, 200), white);
       assert.equal(navigationFact(navigation)?.fullViewportPanel, true);
       for (const prompt of prompts(profile, viewport, { navigation })) {
-        assert.match(prompt, /Se observó navegación discreta reversible/);
+        assert.ok(prompt.includes(navigationClaim));
       }
     });
     for (const state of ['visible', 'drawer', 'translucent', 'invisible close', 'transparent', 'unpainted', 'occluded', 'pointer-transparent cover']) {
@@ -164,7 +166,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
         else assert.deepEqual(settled, visible || state === 'invisible close' ? red : white);
         const fact = navigationFact(navigation);
         const claims = prompts(profile, viewport, { navigation }).map(prompt => [
-          prompt.includes('Se observó navegación discreta reversible'), /"fullViewportPanel":\s*true/.test(prompt),
+          prompt.includes(navigationClaim), /"fullViewportPanel":\s*true/.test(prompt),
         ]);
         const full = visible && state !== 'drawer';
         assert.deepEqual([!!fact, ...claims], [visible, [visible, full], [visible, full]]);
@@ -213,7 +215,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
         assert.deepEqual(await pixel(page, 700), state === 'moving' ? white : red);
         const observations = { [touch ? 'touch' : 'wheel']: probe };
         const claims = prompts(profile, viewport, observations).map(prompt => [
-          prompt.includes('Documento de una sola pantalla'), /"singleScreen":\s*true/.test(prompt),
+          prompt.includes('Single-screen document'), /"singleScreen":\s*true/.test(prompt),
         ]);
         const fixed = singleScreenFact({ height: 844, viewport, ...observations }, profile);
         assert.deepEqual([!!fixed, ...claims], [!moving, [!moving, !moving], [!moving, !moving]]);

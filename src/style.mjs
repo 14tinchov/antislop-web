@@ -153,18 +153,18 @@ export function portableBrief(measured) {
 export function openingInstructions(profiles) {
   const instructions = [];
   if (Object.values(profiles).some(run => run.layout)) instructions.push(
-    'En la apertura conserva por perfil las proporciones de layout, los ejes de alineación, los márgenes, la retícula y los solapamientos. box y clipped indican [x, y, ancho, alto] en px CSS respecto al viewport antes y después del recorte de pantalla. viewportPct expresa la caja completa en porcentajes. insets negativos indican desborde. order ordena los bordes iniciales por eje, con posibles empates. overlaps mide intersecciones dentro de pantalla, no oclusión ni orden de capas. sharedWith indica que el medio es el fondo de otro rol, no un elemento independiente. Las cajas no miden área pintada. Los píxeles renderizados describen la vista completa, no un rol. Si ambiguous es true, no presupongas que el candidato es el mismo en otro perfil.',
+    'For each profile, preserve the opening layout proportions, alignment axes, margins, grid and overlaps. The box and clipped fields give [x, y, width, height] in CSS px relative to the viewport before and after clipping to the screen, respectively. viewportPct expresses the full box as percentages of the viewport. Negative insets indicate overflow. The order field ranks leading edges along each axis and allows ties. The overlaps field measures on-screen intersections, not occlusion or layer order. sharedWith means the media forms the background of another role rather than a separate element. Boxes do not measure painted area. Rendered pixels describe the whole view, not an individual role. If ambiguous is true, do not assume the same candidate appears in another profile.',
   );
   if (Object.values(profiles).some(run => run.openingSequence?.tracks?.length)) instructions.push(
-    'openingSequence registra cambios del DOM antes del scroll. Conserva por perfil el orden y las trayectorias de cada rol. Cada muestra es [ms desde navegación, valor]. Los intervalos de inicio, duración y desfase son estimaciones y la curva es aproximada. No deduzcas el orden de inicios solapados ni completes tiempos ausentes con declaraciones CSS. Estas muestras no prueban visibilidad pintada ni el final de la entrada.',
+    'openingSequence records DOM changes before scrolling. Preserve the order and trajectories of each role for each profile. Each sample is [ms since navigation, value]. The intervals for start time, duration and offset are estimates. The curve is approximate. Do not infer the order of overlapping starts or fill in missing times from CSS declarations. These samples do not establish whether the changes were visible on screen or whether the opening ended.',
   );
   return instructions;
 }
 
 export const styleInstructions = [
-  'Por perfil y rol, conserva los colores CSS exactos de colors y de cada variante de typography (color y backgroundColor). Distingue fondo de página, superficies, tinta y acentos. No deduzcas CSS de los píxeles de imágenes, videos o canvas.',
-  'Conserva por perfil los valores medidos de tamaño, peso, interlínea, espaciado entre letras, estilo y transformación del texto. family y stack indican familias solicitadas. openingTypography registra por separado las caras observadas en la apertura (rendered.faces). No supongas correspondencias entre muestras ni inventes datos ausentes.',
-  'Usa la cara observada si está disponible y autorizada. Si no, elige una alternativa autorizada de proporciones equivalentes. Identifica la sustitución como una decisión de adaptación y comprueba las métricas y los saltos de línea. No descargues recursos de la referencia.',
+  'For each profile and role, preserve the exact CSS colors in colors and in each typography variant (color and backgroundColor). Distinguish the page background, surfaces, text and accents. Do not infer CSS from image, video or canvas pixels.',
+  'For each profile, preserve the measured font size, weight, line height, letter spacing, style and text transform. The family and stack fields identify the requested font families. openingTypography separately records the faces observed in the opening (rendered.faces). Do not assume samples correspond or invent missing data.',
+  'Use the observed font face if it is available and you have permission to use it. Otherwise, choose an authorized alternative with equivalent proportions. Identify the substitution as an adaptation and check the font metrics and line breaks. Do not download assets from the reference.',
 ];
 
 export function promptFor(brief) {

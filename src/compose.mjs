@@ -1,7 +1,7 @@
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { prepareSpecialists } from './specialists.mjs';
+import { prepareSpecialists, specialistConfidences, specialistVersion } from './specialists.mjs';
 import { fingerprint } from './style.mjs';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -12,7 +12,7 @@ function omission(finding, packet, scenes) {
   const { profile, field, phase, confidence, detail, evidence } = finding;
   const { limits } = packet;
   if (!packet.fields.includes(field)) return 'unknown-field';
-  if (!['observed', 'inferred'].includes(confidence)) return 'invalid-confidence';
+  if (!specialistConfidences.includes(confidence)) return 'invalid-confidence';
   if (!['desktop', 'mobile', 'tablet'].includes(profile)) return 'invalid-profile';
   if (phase !== limits.phase) return 'wrong-phase';
   if (!Array.isArray(evidence) || evidence.length < limits.minCitations || evidence.length > limits.maxCitations ||
@@ -41,7 +41,7 @@ async function assess(role, packet, file) {
     if (error instanceof SyntaxError) return { status: 'unverified', reason: 'invalid-json' };
     return { status: 'unverified', reason: error.code === 'ENOENT' ? 'missing-response' : 'unreadable-response' };
   }
-  if (response?.version !== 1) return { status: 'unverified', reason: 'invalid-version' };
+  if (response?.version !== specialistVersion) return { status: 'unverified', reason: 'invalid-version' };
   if (!Array.isArray(response.findings) || Object.keys(response).length !== 3) {
     return { status: 'unverified', reason: 'invalid-response' };
   }
@@ -62,14 +62,13 @@ async function assess(role, packet, file) {
 export async function compose(directory, capture, { packets, responses, out }) {
   const baseline = await readFile(join(directory, 'prompt.md'));
   const prepared = JSON.parse(await readFile(join(packets, 'packets.json'), 'utf8'));
-  if (prepared?.version !== 1 || !record(prepared.roles)) throw new Error('Invalid packet manifest or version.');
+  if (prepared?.version !== specialistVersion || !record(prepared.roles)) throw new Error('Invalid packet manifest. Run prepare again to generate version 2 packets.');
   const expected = await prepareSpecialists({ capture, measured: fingerprint(capture), directory });
-  const audit = { version: 1, measurements: 'basic extraction', roles: {} };
+  const audit = { version: specialistVersion, measurements: 'basic extraction', roles: {} };
   const interpretations = [], gaps = [];
   const roles = JSON.parse(JSON.stringify(expected.packets.roles));
   for (const [role, packet] of Object.entries(roles)) {
     const supplied = prepared.roles[role];
-    if (!Object.hasOwn(supplied ?? {}, 'hostPrompt')) delete packet.hostPrompt;
     const matches = isDeepStrictEqual(supplied, packet);
     const result = matches ? await assess(role, packet, join(responses, `${role}.json`)) :
       { status: 'unverified', reason: 'packet-mismatch' };

@@ -91,12 +91,16 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
     prompt = appendOrderedScroll(prompt, ordered);
     for (const [profile, row] of Object.entries(ordered.profiles)) if (row.status !== 'observed') agentFailures.push([`ordered-scroll-${profile}`, row]);
   }
-  if (Object.values(capture.runs).some(r=>r.heroVisual?.openingPaint?.status==='transient-dominant-paint-candidate')) prompt += "\n\nLa evidencia cronológica indica pintura dominante transitoria en la entrada. No adoptes esa capa como paleta permanente ni la confundas con la composición útil. Contrasta los fotogramas tardíos a scroll fijo; no supongas que acabó la entrada por tiempo de espera.";
+  if (Object.values(capture.runs).some(r => r.heroVisual?.openingPaint?.status === 'transient-dominant-paint-candidate')) {
+    prompt += '\n\nA temporary layer dominates the opening frames. Do not use it as the lasting palette or layout. Compare later frames at the same scroll position. A timeout does not prove that the opening has finished.';
+  }
   if (capture.runs.desktop?.narrativeVideo) {
     const { analyzeNarrativeWindows } = await import('./narrative-windows.mjs');
     const narrative = await analyzeNarrativeWindows(capture.runs.desktop.narrativeVideo,resolve(directory));
     await writeFile(join(out,'narrative-windows.json'),JSON.stringify(narrative,null,2)+'\n');
-    if (narrative.status==='sampled') prompt += '\n\n## Ventanas narrativas de pintura\nUsa las ventanas cronológicas para distinguir etapas y priorizar transiciones. La fracción temporal no representa progreso espacial. Los cambios de píxeles incluyen scroll normal y medios; no conviertas porcentajes en animaciones, no copies contenido ni infieras mecanismos. Datos de escritorio, no extrapolables a móvil.\n' + JSON.stringify(narrative);
+    if (narrative.status === 'sampled') {
+      prompt += '\n\n## Visual changes over time\nUse the windows in chronological order to identify stages and prioritize transitions. Elapsed time does not measure distance. Pixel changes include ordinary scrolling and media. Do not turn percentages into animations, copy content or infer causes. These observations apply only to desktop.\n' + JSON.stringify(narrative);
+    }
     const { analyzeNarrativeScenes, appendNarrativeScenes } = await import('./narrative-scenes.mjs');
     const scenes = await analyzeNarrativeScenes({recording:capture.runs.desktop.narrativeVideo,directory,model:report.model});
     await writeFile(join(out,'narrative-scenes.json'),JSON.stringify(scenes,null,2)+'\n');
@@ -106,7 +110,7 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
   await writeFile(join(out, 'prompt.md'), prompt);
   const roles = Object.entries(report.roles);
   const done = roles.filter(([, result]) => result.status === 'observed').length;
-  console.log(`${join(out, 'prompt.md')} (${done}/${roles.length} agentes con observaciones)`);
+  console.log(`${join(out, 'prompt.md')} (${done}/${roles.length} agents with observations)`);
   for (const [role, result] of roles) if (result.status !== 'observed') console.error(`${role}: ${result.reason}`);
   for (const [role, result] of agentFailures) console.error(`${role}: ${result.reason ?? result.status}`);
   if (done < roles.length || agentFailures.length) process.exitCode = 2;
