@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import pngjs from 'pngjs';
 import { captureOrderedScroll,surfacePalette,sampleChoreography } from '../src/ordered-scroll.mjs';
+import { captureNarrativeVideo } from '../src/narrative-recording.mjs';
 import { summarizeOrderedScroll,compareOrderedScroll,analyzeOrderedScroll,appendOrderedScroll } from '../src/ordered-scroll-analysis.mjs';
 import { sampleStationaryPaint } from '../src/stationary-paint.mjs';
 import { promptFor } from '../src/style.mjs';
@@ -30,6 +31,73 @@ test('ordered trace separates natural scroll from text paint, relative motion an
 test('real Chromium ordered capture tracks nested root and reaches bottom with real gestures',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'ordered-scroll-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));const file=join(dir,'fixture.html');await writeFile(file,'<style>html,body{margin:0;overflow:hidden}main{height:100vh;overflow:auto}section{height:450px;padding:12px;background:#eed9c0}section+section{background:#48213a;color:#fff}h2{font-size:54px}</style><main><section><h2>Own fixture</h2></section><section><h2>Second region</h2></section></main>');
  const browser=await chromium.launch({channel:'chromium'});try{const ctx=await browser.newContext({viewport:{width:600,height:400}});const result=await captureOrderedScroll(ctx,pathToFileURL(file),dir,'desktop',{settleMs:0,maxGestures:18,gestureWaitMs:50});assert.equal(result.frames[0].root,'nested');assert.equal(result.termination,'bottom');assert.ok(result.frames.at(-1).y>0);assert.equal(result.frames.at(-1).documentY,0);assert.ok(result.frames[0].surfacePalette.length);assert.ok(result.frames[0].regions.some(r=>r.hasHeading));await ctx.close();}finally{await browser.close();}
+});
+test('native journeys around a fixed panel', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'native-journey-'));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(async () => {
+    await browser.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const viewport = { width: 600, height: 400 };
+  for (const name of ['desktop narrative', 'mobile', 'blocked', 'wheel retry']) {
+    await t.test(name, async t => {
+      const mobile = name === 'mobile', narrative = name === 'desktop narrative';
+      const context = await browser.newContext({
+        viewport, isMobile: mobile, hasTouch: mobile, ...(narrative && { recordVideo: { dir, size: viewport } }),
+      });
+      t.after(() => context.close());
+      const file = join(dir, 'journey.html');
+      await writeFile(file, `<!doctype html><meta name="viewport" content="width=device-width">
+        <style>
+          body,h1,h2 {margin:0}
+          section {height:400px;background:#eee}
+          aside {position:fixed;inset:0 35% 0 0}
+          aside + aside {inset:0 0 0 65%}
+          aside div {height:100%;overflow:auto;overscroll-behavior:contain}
+        </style>
+        <main><section><h1>First section</h1></section><section><h2>Final section</h2></section></main>
+        ${name === 'wheel retry' ? '' : '<aside><div>Floating panel</div></aside>'}
+        ${name === 'blocked' ? '<aside><div>Second panel</div></aside>' : ''}
+        <script>
+          const panel = document.querySelector('aside');
+          addEventListener('scroll', () => {
+            if (panel && (!panel.isConnected || !panel.checkVisibility() || panel.offsetWidth !== 390))
+              throw Error('Panel changed');
+          });
+          ${name !== 'wheel retry' ? '' : `addEventListener('wheel', event => {
+            if (Math.abs(event.clientX - 300) < 40) event.preventDefault();
+          }, { passive: false });`}
+        </script>`);
+      const errors = [];
+      context.on('weberror', error => errors.push(error.error().message));
+      const result = narrative
+        ? await captureNarrativeVideo(context, pathToFileURL(file), dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
+        : await captureOrderedScroll(context, pathToFileURL(file), dir, mobile ? 'mobile' : 'desktop',
+          { settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
+      const samples = narrative ? result.samples : result.frames;
+      const last = samples.at(-1);
+      assert.deepEqual(errors, []);
+      assert.ok(last, result.reason);
+      assert.equal(last.max, 400);
+      assert.ok(samples.every(s => s.root === 'document'));
+      if (name === 'blocked') {
+        assert.equal(result.status, 'partial');
+        assert.equal(result.termination, 'stalled');
+        assert.equal(last.y, 0);
+        assert.ok(result.reason);
+        return;
+      }
+      assert.equal(result.termination, 'bottom');
+      assert.equal(last.y, last.max);
+      assert.equal(result.status, 'captured');
+      if (narrative) assert.equal(result.coverage.complete, true);
+      else {
+        assert.equal(result.inputMethod, mobile ? 'touch' : 'wheel');
+        assert.equal(summarizeOrderedScroll(result).coverage, 'complete-sampled');
+      }
+    });
+  }
 });
 test('ordered analyst uses saved images and only cited portable findings; prompt integrates them',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'ordered-analysis-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));const png=new PNG({width:10,height:10});png.data.fill(255);const f=frame(0,0,'opening',[]);f.image='desktop-ordered-scroll-000.png';f.surfacePalette=[{rgb:[255,255,255],share:1}];await writeFile(join(dir,f.image),PNG.sync.write(png));

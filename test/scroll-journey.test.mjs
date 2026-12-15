@@ -122,6 +122,11 @@ test('missing, interrupted or unproven cycles do not earn scroll guidance', () =
   const interrupted = summarizeOrderedScroll({...capture(.75), termination:'limit'}).architecture.scrollJourney;
   assert.equal(interrupted.interruption, 'limit');
   assert.equal(interrupted.inputMethod, 'wheel');
+  for (const change of [{ id: 9 }, { root: 'nested' }, { y: 900 }]) {
+    const trace = capture();
+    Object.assign(trace.frames[4], change);
+    assert.equal(summarizeOrderedScroll(trace).coverage, 'partial');
+  }
   for (const mutate of [
     t => t.truncated = true,
     t => t.frames.pop(),
