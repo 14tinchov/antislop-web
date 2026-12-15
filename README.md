@@ -61,6 +61,26 @@ node "$ENGINE/examples/extract.mjs" "$PRIVATE/run"
 node "$ENGINE/src/cli.mjs" coverage "$PRIVATE/run"
 ```
 
+## Enrich the example in OpenCode
+
+Open the project that contains `.agents/skills/antislop-web` in OpenCode.
+Use a model that accepts images. Run the basic example above first. In the
+same conversation, ask:
+
+> Use antislop-web to enrich the saved example. You may inspect one synthetic
+> `details` sheet with the current model. Return at most one desktop finding.
+> Report the prompt path and any gaps. Do not build a page or start another
+> model process.
+
+If you ran the example in a shell, include the absolute path to the saved
+run in your request. The session uses your configured model and its usual
+quota. The optional `analyze` adapter and a second API key are unnecessary.
+
+Check the private `audit.json` for an accepted `details` citation. Compare
+the cited scene with the observation in the composed `prompt.md`. If the
+model cannot see the sheet, expect an explanation and the original prompt
+path. A basic prompt alone does not confirm visual analysis.
+
 ## Check an installation
 
 Run `npm run doctor` in the checkout. From a project that installed the
