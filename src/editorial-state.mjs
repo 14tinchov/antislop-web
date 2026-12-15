@@ -300,10 +300,10 @@ export function navigationInstructions(profiles) {
   const single = Object.entries(profiles).filter(([, row]) => row?.singleScreen).map(([name]) => name);
   return [
     ...(single.length ? [
-      `Documento de una sola pantalla en la prueba de desplazamiento en ${single.join(' y ')}. En esos perfiles no agregues secciones debajo ni desplazamiento vertical no observado. Los estados de navegación observados deben abrirse dentro del mismo viewport y sin cambiar de página.`,
+      `Single-screen document observed in the scroll test on ${single.join(' and ')}. For those profiles, do not add sections below the screen or introduce vertical scrolling that was not observed. Open the observed navigation states within the same viewport without changing pages.`,
     ] : []),
     ...(Object.values(profiles).some(row => row?.navigation?.status === 'observed-reversible') ? [
-      'Se observó navegación discreta reversible: conserva apertura, estado asentado y cierre a igual posición de scroll. Respeta la modalidad y la restauración de foco donde las mediciones las verifican. Si fullViewportPanel es true, el estado abierto ocupa todo el viewport. El recuento de controles no exige copiar su número o nombres.',
+      'Reversible discrete navigation was observed. Preserve the opening, settled state and closing at the same scroll position. Preserve modality and focus restoration where measurements confirm them. If fullViewportPanel is true, the open state fills the viewport. You need not match the number or names of the observed controls.',
     ] : []),
   ];
 }
