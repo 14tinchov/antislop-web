@@ -137,6 +137,7 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
       await page.setContent(`${meta}<style>
         body{margin:0}nav{position:fixed;top:0;left:0}nav a{color:transparent}
         nav a, button {transition:opacity .4s}
+        nav a {opacity:1!important}
         nav:has([aria-expanded=true]){inset:0;background:red}
         nav:has([aria-expanded=true]) a{color:black}
       </style><nav><button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true')">Menu</button>

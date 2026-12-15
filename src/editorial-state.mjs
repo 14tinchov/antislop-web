@@ -133,8 +133,11 @@ async function navigationState(page, options = {}) {
 }
 
 async function withoutPaint(page, selector, clip) {
-  const masks = await page.evaluateHandle(css => [...document.querySelectorAll(css)].map(element =>
-    element.animate([{opacity:0}, {opacity:0}], {duration:1, fill:'both'})), selector);
+  const masks = await page.evaluateHandle(css => [...document.querySelectorAll(css)].flatMap(element => {
+    const mask = frame => element.animate([frame, frame], {duration:1, fill:'both'});
+    const opacity = mask({opacity:0});
+    return getComputedStyle(element).opacity === '0' ? [opacity] : [opacity, mask({filter:'opacity(0)'})];
+  }), selector);
   try {
     return PNG.sync.read(await page.screenshot({clip, scale:'css', timeout:1000}));
   } finally {
