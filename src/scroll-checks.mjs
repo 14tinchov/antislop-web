@@ -40,21 +40,33 @@ export function scrollPlan(run, profile) {
 
   const journey = scrollJourney(trace, frames, trace.viewportDrift);
   if (journey.interruption) return null;
-  const cycles = [];
+  const segments = [];
+  let cycles = 0;
   for (const [i, settled] of frames.entries()) {
-    if (settled.phase !== 'settled') continue;
-    if (!cycle.every((phase, j) => frames[i + j]?.phase === phase)) return null;
-    const group = frames.slice(i, i + cycle.length);
-    const scrollReturn = group[3].input > 0;
-    if (!scrollReturn || group.some(f => f.max !== settled.max || f.y < 0 || f.y > f.max)) return null;
-    const confirmedRoles = roles.filter(role => journey.tracks.some(track => track.role === role &&
-      track.intervals.some(interval => interval.holdFrames[0] === i)));
+    const forward = settled.phase === 'forward';
+    if (!forward && settled.phase !== 'settled') continue;
+    if (!forward && (!cycle.every((phase, j) => frames[i + j]?.phase === phase) || !frames[i + 3].input)) return null;
+    const group = forward ? [frames[i - 1], settled] : frames.slice(i, i + cycle.length);
+    if (group.some(f => f.max !== settled.max || f.y < 0 || f.y > f.max)) return null;
     const raw = Object.fromEntries(roles.map(role => [role, samples(group, role)]));
-    cycles.push({ max: settled.max, offsets: group.map(f => f.y), confirmedRoles, raw });
+    if (!forward) cycles++;
+    const prefix = forward ? `frame${i}` : `cycle${cycles}`;
+    const segment = { prefix, forward, max: settled.max, offsets: group.map(f => f.y), raw };
+    segment.movingRoles = roles.filter(role => {
+      if (journey.tracks.some(track => track.role === role &&
+          track.intervals.some(interval => interval.holdFrames[0] === i))) return true;
+      return raw[role]?.some((_, j) => {
+        if (!j) return false;
+        const { dx, residual, width, height, opacity } = displacement(segment, role, j - 1, j);
+        return [dx, residual, width, height].some(delta => Math.abs(delta) > profiles[profile].px) ||
+          Math.abs(opacity) > profiles[profile].opacity;
+      });
+    });
+    segments.push(segment);
   }
-  if (!cycles.length) return null;
+  if (!cycles) return null;
   return { input: journey.inputMethod, root, viewport: [...viewport],
-    path: frames.map(f => [f.phase, f.input]), cycles };
+    path: frames.map(f => [f.phase, f.input]), segments };
 }
 
 function unverified(reason, role = 'viewport', property = 'journey') {
@@ -79,19 +91,23 @@ export function compareScroll(expected, actual, profile) {
     return [unverified('Missing traversal or different scroll inputs')];
   }
   const checks = [];
-  for (const [i, source] of expected.cycles.entries()) {
-    const target = actual.cycles[i];
-    for (const role of new Set([...source.confirmedRoles, ...target.confirmedRoles])) {
-      const prefix = `cycle${i + 1}`;
-      if (!source.raw[role] || !target?.raw[role]) {
-        checks.push(unverified('Missing or ambiguous role across the cycle', role, prefix));
+  for (const [i, source] of expected.segments.entries()) {
+    const target = actual.segments[i];
+    const { prefix } = source;
+    const moving = new Set([...source.movingRoles, ...target.movingRoles]);
+    if (!source.forward && !moving.size) checks.push(unverified('No measured effect in this cycle', 'viewport', prefix));
+    for (const role of moving) {
+      if (!source.raw[role] || !target.raw[role]) {
+        checks.push(unverified('Missing or ambiguous role across the segment', role, prefix));
         continue;
       }
       if (Math.abs(source.max - target.max) > limits.px || Math.abs(source.offsets[0] - target.offsets[0]) > limits.px) {
         checks.push(unverified('Different starting scroll progress', role, prefix));
         continue;
       }
-      for (const [step, from, to] of [['hold', 0, 1], ['reverse', 1, 2], ['motion', 2, 3], ['return', 1, 3]]) {
+      const steps = source.forward ? [['forward', 0, 1]] :
+        [['hold', 0, 1], ['reverse', 1, 2], ['motion', 2, 3], ['return', 1, 3]];
+      for (const [step, from, to] of steps) {
         const before = displacement(source, role, from, to);
         const after = displacement(target, role, from, to);
         for (const [key, value] of Object.entries(before)) {

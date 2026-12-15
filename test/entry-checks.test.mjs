@@ -71,6 +71,18 @@ test('mobile order distinguishes two text entrances within the timing tolerance'
   }
 });
 
+test('a fade and a slide on the same title must retain their order', () => {
+  function title(text, visual) {
+    const run = capture({ text, visual });
+    for (const { targets } of run.heroVisual.dom.opening) {
+      targets[0].box[1] = targets.pop().box[0];
+    }
+    return run;
+  }
+  const rows = compare(title(200, 100), 'mobile', title(100, 200));
+  assert.ok(rows.some(row => row.property === 'order' && row.status === 'failed'));
+});
+
 test('same-role fades match by final geometry despite renumbering, reordering and pixel drift', () => {
   const run = twoTexts(100, 200);
   for (const { targets } of run.heroVisual.dom.opening) {

@@ -68,16 +68,21 @@ test('ordinary document displacement cannot stand in for a measured effect', () 
   assert.equal(compareScroll(plan(candidate), plan(candidate), 'desktop')[0].status, 'unverified');
 });
 
-test('matching media cannot hide an added text excursion on reversal', () => {
+test('matching final motion cannot hide a hold excursion, zoom or forward displacement', () => {
   const reference = run();
   for (const frame of reference.orderedScroll.frames) {
     frame.rows.push({ id: 2, parent: 0, kind: 'text', box: [50, 300 - frame.y, 90, 40], opacity: 1 });
   }
-  const candidate = structuredClone(reference);
-  candidate.orderedScroll.frames[4].rows[1].box[0] += 80;
-  const checks = compareScroll(plan(reference), plan(candidate), 'desktop');
-  assert.ok(checks.some(c => c.role === 'text' && c.property.endsWith('reverse.dx') && c.status === 'failed'));
-  assert.ok(checks.filter(c => c.role === 'media').every(c => c.status === 'passed'));
+  for (const [frame, index, axis, delta, property] of [
+    [4, 1, 0, 80, 'reverse.dx'], [3, 1, 0, 80, 'hold.dx'], [4, 1, 2, 90, 'reverse.width'],
+    [1, 0, 0, 120, 'forward.dx'],
+  ]) {
+    const candidate = structuredClone(reference);
+    const row = candidate.orderedScroll.frames[frame].rows[index];
+    row.box[axis] += delta;
+    const checks = compareScroll(plan(reference), plan(candidate), 'desktop');
+    assert.ok(checks.some(c => c.role === row.kind && c.property.endsWith(property) && c.status === 'failed'));
+  }
 });
 
 test('wheel and touch comparisons apply their own pixel tolerance', () => {
@@ -109,7 +114,9 @@ test('missing, interrupted, unmatched or ambiguous journeys cannot establish a v
     const candidate = run();
     change(candidate.orderedScroll);
     const result = compareScroll(expected, plan(candidate), 'desktop');
-    assert.ok(result.length && result.every(c => c.status === 'unverified' && c.reason), String(change));
+    const cycle = result.filter(c => !c.property.includes('.forward.'));
+    assert.ok(cycle.length && cycle.every(c => c.status === 'unverified' && c.reason), String(change));
+    assert.ok(result.every(c => c.status !== 'failed'), String(change));
   }
   assert.equal(scrollPlan({}, 'desktop'), null);
   assert.equal(compareScroll(null, null, 'desktop')[0].status, 'unverified');

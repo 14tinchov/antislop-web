@@ -67,7 +67,10 @@ function interaction(row, kind) {
   if (typeof row.disclosureRestored === 'boolean') visual['returned.disclosure'] = row.disclosureRestored;
 
   const position = stablePosition(row.before.position, Object.values(states).map(state => state?.position));
-  return { role: row.role, position, functional, visual, unchanged };
+  const { x, y, width, height } = row.box ?? {};
+  const box = [x, y, width, height];
+  if (!box.every(Number.isFinite) || width <= 0 || height <= 0) return null;
+  return { role: row.role, box, position, functional, visual, unchanged };
 }
 
 function navigation(row) {
@@ -128,6 +131,7 @@ function visualValues(row, other) {
 export function compareControls(expected, actual, profile) {
   const checks = [];
   const tolerances = {
+    box: profile === 'desktop' ? 2 : 4,
     outlineWidth: profile === 'desktop' ? 0.5 : 1,
     scrollPx: profile === 'desktop' ? 1 : 2,
   };
@@ -136,7 +140,8 @@ export function compareControls(expected, actual, profile) {
     const source = expected?.[kind], candidate = actual?.[kind];
     const role = source?.role ?? kind;
     const comparable = source?.position && source.reversible !== false && candidate?.role === role &&
-      isDeepStrictEqual(source.position, candidate.position);
+      isDeepStrictEqual(source.position, candidate.position) &&
+      (kind === 'navigation' || source.box?.every((n, i) => Math.abs(n - candidate.box?.[i]) <= tolerances.box));
     const sameInput = comparable && ['trigger', 'release'].every(key =>
       source.functional[key] && source.functional[key] === candidate.functional[key]);
     for (const [dimension, left, right] of [

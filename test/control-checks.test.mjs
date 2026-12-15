@@ -9,11 +9,13 @@ function fixture(viewport = [1280, 720]) {
     styles: { outlineWidth: focused ? '3px' : '0px', transform: 'none' },
   });
   const focus = {
+    box: { x: 50, y: 10, width: 80, height: 40 },
     status: 'sampled', method: 'locator-focus', role: 'button', trigger: 'programmatic-focus', release: 'blur',
     before: focusState(false), samples: [{ phase: 'early', ...focusState(true) }, { phase: 'held', ...focusState(true) }],
     returned: focusState(false),
   };
   const hover = {
+    box: { x: 200, y: 10, width: 100, height: 40 },
     status: 'sampled', method: 'hover', role: 'link', trigger: 'pointer-enter', release: 'pointer-leave',
     before: { position, hovered: false, paint: 'baseline', cursor: 'auto' },
     samples: [
@@ -69,6 +71,14 @@ test('missing or inconsistent conditions cannot verify a control journey', () =>
   delete run.navigation.before.viewport;
   assert.deepEqual([...new Set(compare(run).map(c => c.status))], ['unverified']);
   assert.deepEqual([...new Set(compare(run, run).map(c => c.status))], ['unverified']);
+});
+
+test('an unrelated button with the same treatment is not a matched focus target', () => {
+  const run = fixture();
+  run.interactions.focus.box.x = 990;
+  delete run.interactions.hover.box;
+  const rows = compare(run).filter(row => !row.property.startsWith('navigation.'));
+  assert.ok(rows.length && rows.every(row => row.status === 'unverified'));
 });
 
 test('an extra focus zoom fails even with matching paint, outline and return', () => {

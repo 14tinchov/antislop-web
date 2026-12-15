@@ -137,7 +137,7 @@ export function compareEntry(expected, actual, profile) {
   }
   for (const [a, x] of pairs) {
     for (const [b, y] of pairs) {
-      if (a.target === b.target || a.onsetMs[1] > b.onsetMs[0]) continue;
+      if (a.onsetMs[1] > b.onsetMs[0]) continue;
       const role = `${a.role}[${a.target}].${a.property}/${b.role}[${b.target}].${b.property}`;
       if (a.onsetMs[1] === b.onsetMs[0]) {
         check(role, 'order', 'unverified', { reason: 'Reference onset intervals touch' });
