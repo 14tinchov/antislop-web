@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { observeConsent, observeNamedNavigation, navigationFact, singleScreenFact } from '../src/editorial-state.mjs';
-import { wheelProbe, touchProbe } from '../src/probe.mjs';
+import { interactionProbes, wheelProbe, touchProbe } from '../src/probe.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { inspect } from '../src/capture.mjs';
+import { assessCoverage } from '../src/coverage.mjs';
 import { compositingFacts } from '../src/optical-compositing.mjs';
 import { measureHeading, portablePaintedContrast } from '../src/painted-text-contrast.mjs';
 import { centralPaint } from '../src/painted-trajectory.mjs';
@@ -24,6 +25,14 @@ function prompts(profile, viewport, observations) {
   const brief = portableBrief(measured);
   const facts = specialistFacts(capture, measured);
   return [promptFor(brief), specialistPrompt(brief, { version: 2, facts, roles: {} })];
+}
+
+function promptStates(profile, viewport, observations) {
+  return prompts(profile, viewport, observations).map(prompt => {
+    const [instructions, json] = prompt.split('```json');
+    const data = JSON.parse(json.split('```')[0]);
+    return { instructions, state: data.measurements?.[profile] ?? data.profiles[profile].editorialState };
+  });
 }
 
 async function pixel(page, y) {
@@ -127,6 +136,8 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
     await t.test('an existing link becomes painted when its panel opens', async () => {
       await page.setContent(`${meta}<style>
         body{margin:0}nav{position:fixed;top:0;left:0}nav a{color:transparent}
+        nav a, button {transition:opacity .4s}
+        nav a {opacity:1!important}
         nav:has([aria-expanded=true]){inset:0;background:red}
         nav:has([aria-expanded=true]) a{color:black}
       </style><nav><button aria-expanded="false" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true')">Menu</button>
@@ -249,7 +260,7 @@ test('named navigation proves opening and restoration at the same scroll',async(
     assert.deepEqual(navigationFact(row).visibleControls,[1,3,1]);
     await page.setContent('<header><button>Unlabelled action</button></header>');
     assert.equal((await observeNamedNavigation(page,async()=>null)).status,'unavailable');
-    const localizedMarkup = `<header>
+    const localizedMarkup = `<style>button:focus-visible { outline:8px solid lime }</style><header>
       <button aria-label="打开目录" aria-controls="menu" aria-expanded="false">目录</button>
       <nav id="menu" hidden><a href="#item">Item</a></nav>
     </header><script>
@@ -267,21 +278,276 @@ test('named navigation proves opening and restoration at the same scroll',async(
       button.onclick = () => set(panel.hidden);
       document.addEventListener('keydown', event => { if (event.key === 'Escape') set(false); });
     </script>`;
-    await page.setContent(localizedMarkup);
-    const localized = await observeNamedNavigation(page, async () => null);
-    assert.equal(localized.status, 'observed-reversible');
-    assert.deepEqual(navigationFact(localized).controls, { open: 'keyboard', close: 'escape', focusReturned: true });
     const mobile = await browser.newPage({hasTouch:true, isMobile:true});
-    await mobile.setContent(localizedMarkup);
-    const tapped = await observeNamedNavigation(mobile,async()=>null,true);
-    assert.equal(navigationFact(tapped)?.controls.open,'tap');
-    assert.deepEqual(await mobile.evaluate(() => window.inputs[0]), ['pointerdown','touch']);
+    for (const [open, close] of [['keyboard', 'escape'], ['click', 'click'], ['tap', 'tap']]) {
+      const touch = open === 'tap';
+      const tab = touch ? mobile : page;
+      const profile = touch ? 'mobile' : 'desktop';
+      const viewport = [1280, 720];
+      await tab.goto('about:blank');
+      await tab.setContent(localizedMarkup.replace('<button ', `<button type="button" ${open === 'click' ? 'tabindex="-1"' : ''} `));
+      const { interactions } = await interactionProbes(tab, profile, viewport, async () => null);
+      if (open === 'click') await tab.addStyleTag({ content: 'nav { opacity: 0 }' });
+      const navigation = await observeNamedNavigation(tab, async phase => {
+        if (open === 'click' && phase === 'navigation-early') await tab.addStyleTag({ content: 'nav { opacity: .5 }' });
+        if (open === 'click' && phase === 'navigation-intermediate') await tab.addStyleTag({ content: 'nav { opacity: 1 }' });
+        return `private-${phase}.png`;
+      }, touch);
+      assert.equal(navigation.status, 'observed-reversible', JSON.stringify(navigation));
+      const coverage = assessCoverage({ settings: { profiles: { [profile]: viewport } }, runs: {
+        [profile]: { status: 'captured', viewport, samples: [{ inViewport: true }], navigation, interactions },
+      } });
+      assert.equal(coverage.profiles[profile].menu.status, 'measured');
+      const presses = await tab.evaluate(() => window.inputs.filter(([type]) => type === 'pointerdown').map(([, device]) => device));
+      assert.deepEqual(presses, touch ? ['touch', 'touch'] : open === 'click' ? ['mouse', 'mouse'] : []);
+      if (touch) assert.deepEqual(await tab.evaluate(() => window.inputs[0]), ['pointerdown', 'touch']);
+      for (const { state, instructions } of promptStates(profile, viewport, { navigation, interactions })) {
+        assert.ok(instructions.includes(navigationClaim));
+        assert.match(instructions, touch ? /touch tap.*touch tap/ :
+          open === 'click' ? /mouse click.*mouse click/ : /Enter.*Escape.*Return focus/);
+        assert.deepEqual(state.navigation.controls, { open, close, focusReturned: open === 'keyboard' });
+        assert.deepEqual(state.navigation.samples.map(s => s.phase), ['early', 'intermediate', 'settled']);
+        assert.deepEqual(state.navigation.samples.map(s => s.choiceRegion),
+          open === 'click' ? ['closed', 'distinct', 'open'] : ['open', 'open', 'open']);
+        assert.deepEqual(state.navigation.visibleControls, [1, 2, 1]);
+        assert.equal(state.navigation.paintRestored, true);
+        assert.doesNotMatch(JSON.stringify(state), /private-|打开目录|关闭目录/);
+        if (touch) assert.equal(state.controlResponses?.hover, undefined);
+      }
+    }
     await page.setContent(`<button onclick="this.textContent = this.textContent === 'Open menu' ? 'Close menu' : 'Open menu'">Open menu</button>`);
     assert.equal((await observeNamedNavigation(page,async()=>null)).status,'inconclusive');
     await page.setContent(`<button onclick="document.querySelector('nav').hidden=false;document.querySelector('#close').hidden=false">Open menu</button>
       <button id="close" hidden>Close menu</button><nav hidden style="position:fixed;inset:0;clip-path:inset(50%)"><a href="#x">Hidden choice</a></nav>`);
     assert.equal((await observeNamedNavigation(page,async()=>null)).status,'inconclusive');
+    await page.setContent(`<!doctype html><style>button{appearance:none;background:white;border:0}</style>
+      <button onclick="document.querySelector('nav').hidden=false">Menu</button>
+      <nav hidden style="position:fixed;inset:0;background:red"><a href="#item">Item</a>
+        <button onclick="this.parentNode.hidden=true;document.body.style.background='red'">Close menu</button></nav>`);
+    const residue = await observeNamedNavigation(page, async () => null);
+    assert.equal(residue.paintRestored, false);
+    for (const prompt of prompts('desktop', [1280, 720], { navigation: residue })) assert.ok(!prompt.includes(navigationClaim));
   } finally {await browser.close();}
+});
+
+test('pointer entry and exit do not prove click opening or closure', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<button tabindex="-1" onclick="panel.hidden=false">Menu</button>
+    <nav id="panel" hidden style="position:fixed;inset:0;background:white;padding:60px">
+      <a href="#item">Item</a>
+      <button onclick="window.clicked=true" onmouseleave="panel.hidden=true">Close menu</button>
+    </nav>`);
+  const navigation = await observeNamedNavigation(page, async () => null);
+  assert.equal(await page.evaluate(() => window.clicked), true);
+  for (const prompt of prompts('desktop', [1280, 720], { navigation })) assert.ok(!prompt.includes(navigationClaim));
+  assert.equal(await page.locator('nav').isVisible(), true);
+  await page.mouse.move(0, 0);
+  assert.equal(await page.locator('nav').isVisible(), false);
+  await page.goto('about:blank');
+  await page.setContent(`<header style="padding:40px" onmouseenter="window.timer=setTimeout(()=>panel.hidden=false,500)" onmouseleave="clearTimeout(window.timer);setTimeout(()=>panel.hidden=true,500)">
+    <button aria-controls="panel" aria-expanded="false" tabindex="-1" onclick="window.clicked=true">Menu</button>
+    <nav id="panel" hidden><a href="#item">Item</a>
+      <button onclick="panel.hidden=true">Close menu</button>
+    </nav></header>`);
+  const hoverMenu = await observeNamedNavigation(page, async () => null);
+  for (const prompt of prompts('desktop', [1280, 720], { navigation: hoverMenu })) assert.ok(!prompt.includes(navigationClaim));
+  assert.equal(await page.evaluate(() => !!window.clicked), false);
+  assert.equal(await page.locator('nav').isVisible(), true);
+  await page.mouse.move(0, 0);
+  await page.locator('nav').waitFor({state:'hidden'});
+  const { interactions } = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
+  for (const { instructions, state } of promptStates('desktop', [1280, 720], { interactions })) {
+    assert.match(instructions, /reveal the menu on pointer entry/i);
+    assert.deepEqual(state.controlResponses.hoverDisclosure, {
+      role: 'button', trigger: 'pointer-enter', release: 'pointer-leave',
+      before: 'closed', held: 'open', returned: 'closed',
+    });
+  }
+  await page.addStyleTag({content:'body::after { content:""; position:fixed; inset:0; background:white; pointer-events:none }'});
+  const invisible = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
+  assert.equal(invisible.interactions.hover.after.controlledVisible, true);
+  for (const { state } of promptStates('desktop', [1280, 720], invisible)) {
+    assert.equal(state.controlResponses?.hoverDisclosure, undefined);
+  }
+  for (const onFocus of [true, false]) {
+    await page.goto('about:blank');
+    await page.setContent(`<button ${onFocus ? 'onfocus="setTimeout(()=>panel.hidden=false,650)"' :
+      'tabindex="-1" onclick="panel.hidden=false"'}>Menu</button>
+      <nav id="panel" hidden><a href="#item">Item</a>
+        <button onmouseenter="setTimeout(()=>panel.hidden=true,500)">Close menu</button>
+      </nav><script>window.clicks=0; document.onclick=()=>window.clicks++</script>`);
+    const timed = await observeNamedNavigation(page, async () => null);
+    assert.equal(await page.evaluate(() => window.clicks), onFocus ? 0 : 1);
+    assert.equal(await page.locator('nav').isVisible(), onFocus);
+    for (const prompt of prompts('desktop', [1280, 720], { navigation: timed })) assert.ok(!prompt.includes(navigationClaim));
+  }
+});
+
+test('a panel can open on focus or replace another choice on hover before activation', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<style>button { outline:none }</style>
+    <button aria-controls="panel" onfocus="panel.hidden=false" onblur="panel.hidden=true">Menu</button>
+    <nav id="panel" hidden><a href="#item">Item</a></nav>`);
+  const observations = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
+  for (const { instructions, state } of promptStates('desktop', [1280, 720], observations)) {
+    assert.match(instructions, /reveal the menu on focus and hide it on blur/);
+    assert.equal(state.controlResponses.focusDisclosure.trigger, 'programmatic-focus');
+    assert.equal(state.controlResponses.hoverDisclosure, undefined);
+  }
+  await page.goto('about:blank');
+  await page.setContent(`<button tabindex="-1" aria-controls="panel" aria-expanded="false"
+    onmouseenter="prior.hidden=true;panel.hidden=false" onclick="window.pinned=true;this.ariaExpanded='true'">Menu</button>
+    <a id="prior" href="#old">Old</a><nav id="panel" hidden><a href="#new">New</a></nav>`);
+  const navigation = await observeNamedNavigation(page, async () => null);
+  assert.equal(await page.evaluate(() => !panel.hidden && !window.pinned), true);
+  assert.equal(navigationFact(navigation), undefined);
+  assert.ok(!JSON.stringify(navigation).includes('#old'));
+  await page.goto('about:blank');
+  await page.mouse.move(0, 0);
+  await page.setContent(`<button tabindex="-1" aria-controls="panel" aria-expanded="false"
+    onmouseenter="item.style.color='blue';panel.style.transform='translateX(100px)'" onclick="this.ariaExpanded=String(this.ariaExpanded!=='true');
+      item.style.color=this.ariaExpanded==='true'?'red':'transparent';window.clicked=true">Menu</button>
+    <nav id="panel"><a id="item" href="#item" style="color:transparent">Item</a></nav>`);
+  const preview = await observeNamedNavigation(page, async () => null);
+  assert.equal(await page.evaluate(() => item.style.color === 'blue' && !window.clicked), true);
+  for (const prompt of prompts('desktop', [1280, 720], { navigation: preview })) assert.ok(!prompt.includes(navigationClaim));
+  await page.goto('about:blank');
+  await page.setContent(`<style>button { outline:none } a { color:transparent }
+    button[aria-expanded=true]:not(:hover) + nav a { color:blue }</style>
+    <button aria-controls="panel" aria-expanded="false"
+      onclick="this.ariaExpanded=String(this.ariaExpanded!=='true')">Menu</button>
+    <nav id="panel"><a href="#item">Item</a></nav>`);
+  const hiddenOnHover = await observeNamedNavigation(page, async () => null);
+  assert.equal(await page.locator('button').getAttribute('aria-expanded'), 'true');
+  for (const prompt of prompts('desktop', [1280, 720], { navigation: hiddenOnHover })) assert.ok(!prompt.includes(navigationClaim));
+  await page.goto('about:blank');
+  await page.setContent(`<style>a { color:transparent } a:focus { outline:4px solid blue; outline-offset:-4px }</style>
+    <button id="toggle" aria-expanded="false" onclick="this.ariaExpanded='true';item.focus()">Menu</button>
+    <nav><a id="item" href="#item" onkeydown="if(event.key==='Escape'){toggle.ariaExpanded='false';toggle.focus()}">Item</a></nav>`);
+  const outlineOnly = await observeNamedNavigation(page, async () => null);
+  assert.equal(outlineOnly.controls.open, 'keyboard');
+  for (const prompt of prompts('desktop', [1280, 720], { navigation: outlineOnly })) assert.ok(!prompt.includes(navigationClaim));
+});
+
+test('a focusable pointer-only navigation toggle gets a mouse replay after an inert Enter', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<button type="button" aria-expanded="false" aria-controls="panel"
+    onpointerdown="panel.hidden=!panel.hidden;this.ariaExpanded=String(!panel.hidden)">Menu</button>
+    <nav id="panel" hidden><a href="#item">Item</a></nav>`);
+  const navigation = await observeNamedNavigation(page, async () => null);
+  for (const { instructions } of promptStates('desktop', [1280, 720], { navigation })) {
+    assert.match(instructions, /mouse click.*mouse click/);
+    assert.doesNotMatch(instructions, /Enter on the focused trigger/);
+  }
+});
+
+test('first-view control feedback uses painted changes and separate cursor evidence in both prompts', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const viewport = [500, 300];
+  const page = await browser.newPage({ viewport: { width: 500, height: 300 } });
+  const replay = async (css, markup = '<button>Private label</button>') => {
+    await page.setContent(`<!doctype html><style>
+      button { appearance:none; width:240px; height:60px; color:black; border:none; background:white; outline:none; cursor:auto }
+      ${css}</style>${markup}`);
+    const { interactions } = await interactionProbes(page, 'desktop', viewport, async label => `private-${label}.png`);
+    return interactions;
+  };
+  const interactions = await replay(`
+    button:focus { outline: 3px solid lime }
+    button:hover { background: blue; cursor: grab }
+  `);
+  assert.deepEqual(await pixel(page, 40), [255, 255, 255]);
+  for (const { instructions, state } of promptStates('desktop', viewport, { interactions })) {
+    const { hover, cursor, focus } = state.controlResponses;
+    assert.match(instructions, /pointer leave/);
+    assert.match(instructions, /Programmatic focus does not establish Tab/);
+    assert.match(instructions, /CSS cursor/);
+    assert.deepEqual([hover.trigger, hover.release], ['pointer-enter', 'pointer-leave']);
+    assert.deepEqual([hover.before, ...hover.samples, hover.returned].map(s => s.styles.backgroundColor),
+      ['rgb(255, 255, 255)', 'rgb(0, 0, 255)', 'rgb(0, 0, 255)', 'rgb(255, 255, 255)']);
+    assert.deepEqual([cursor.before, ...cursor.samples.map(s => s.cursor), cursor.returned], ['auto', 'grab', 'grab', 'auto']);
+    assert.deepEqual([focus.trigger, focus.release], ['programmatic-focus', 'blur']);
+    assert.deepEqual([focus.before, ...focus.samples, focus.returned].map(s => s.styles.outlineWidth), ['0px', '3px', '3px', '0px']);
+    for (const trace of [focus, hover]) {
+      assert.deepEqual(trace.samples.map(s => s.phase), ['early', 'held']);
+      assert.equal(trace.returned.paint, 'baseline');
+      assert.doesNotMatch(JSON.stringify(trace), /private-|Private label|duration|easing/);
+    }
+  }
+  const cursorOnly = await replay('button { cursor: pointer }');
+  for (const { instructions, state } of promptStates('desktop', viewport, { interactions: cursorOnly })) {
+    assert.deepEqual(Object.keys(state.controlResponses), ['cursor']);
+    assert.doesNotMatch(instructions, /hover feedback|focus treatment/);
+  }
+  const defaultCursor = await replay('html { cursor: grab } button { cursor: default }');
+  for (const { state } of promptStates('desktop', viewport, { interactions: defaultCursor })) {
+    const cursor = state.controlResponses.cursor;
+    assert.deepEqual([cursor.before, cursor.samples[1].cursor, cursor.returned], ['grab', 'default', 'grab']);
+  }
+  const clipped = await replay('div { width:90px; overflow:hidden } button { cursor:pointer } main { cursor:help }',
+    '<main><div><button>Clipped</button></div></main>');
+  for (const { state } of promptStates('desktop', viewport, { interactions: clipped })) {
+    assert.equal(state.controlResponses.cursor.samples[1].cursor, 'pointer');
+  }
+  const delayed = await replay(`nav { opacity:0; color:transparent; transition:color 1s 60s }
+    button:focus + nav { opacity:1; color:red }`,
+    '<button aria-controls="choices">Menu</button><nav id="choices">Delayed</nav>');
+  assert.equal(delayed.focus.after.controlledVisible, true);
+  for (const { state } of promptStates('desktop', viewport, { interactions: delayed })) {
+    assert.equal(state.controlResponses?.focusDisclosure, undefined);
+  }
+  const covered = await replay(`
+    button:focus, button:hover { background: red; cursor:url("data:,private-cursor"),pointer }
+    aside { position:fixed; inset:0; background:white; pointer-events:none }
+  `, '<button>Private</button><aside></aside>');
+  assert.equal(covered.focus.after.focused, true);
+  assert.equal(covered.hover.after.hovered, true);
+  for (const { instructions, state } of promptStates('desktop', viewport, { interactions: covered })) {
+    assert.equal(state.controlResponses, undefined);
+    assert.doesNotMatch(instructions, /controlResponses|CSS cursor|hover feedback|focus treatment/);
+  }
+  const sticky = await replay('', '<button onmouseenter="this.style.background=\'red\'">Persistent</button>');
+  for (const { state } of promptStates('desktop', viewport, { interactions: sticky })) {
+    assert.equal(state.controlResponses.hover.returned.paint, 'changed');
+  }
+});
+
+test('control replay never activates unsafe disclosures or form-associated controls', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const markup of [
+    '<form><button>Menu</button></form>',
+    '<div role="button" aria-label="Menu"><form><button>Submit</button></form></div>',
+    '<label role="button" for="send">Menu</label><form><button id="send" aria-label="Submit">Submit</button></form>',
+    `<button type="button" aria-expanded="false" aria-controls="panel" style="height:19px">
+       <label for="send">Menu</label></button><nav id="panel" hidden></nav>
+       <form><button id="send" aria-label="Submit">Submit</button></form>`,
+    '<form id="form"></form><button form="form">Menu</button>',
+    '<a role="button" href="#delete">Menu</a>',
+    '<button type="button" aria-controls="links" aria-expanded="false">Delete account</button><nav id="links" hidden></nav>',
+  ]) {
+    await page.setContent(`<!doctype html>${markup}<script>window.actions = 0; window.submissions = 0;
+      document.addEventListener('click', () => window.actions++);
+      document.addEventListener('submit', event => { event.preventDefault(); window.submissions++; });
+    </script>`);
+    if (markup.includes('for="send"')) assert.equal(await page.getByRole('button', {name:'Menu', exact:true}).count(), 1);
+    const { interactions } = await interactionProbes(page, 'desktop', [1280, 720], async () => null);
+    const navigation = await observeNamedNavigation(page, async () => null);
+    assert.deepEqual(await page.evaluate(() => [window.actions, window.submissions]), [0, 0]);
+    assert.equal(navigation.status, 'unavailable');
+    if (markup.includes('<form')) assert.equal(interactions.focus.status, 'unavailable');
+    for (const prompt of prompts('desktop', [1280, 720], { interactions, navigation })) {
+      assert.ok(!prompt.includes(navigationClaim));
+    }
+  }
 });
 
 test('ancestor blend is captured and actual paint distinguishes isolated mix',async()=>{

@@ -154,6 +154,7 @@ export function specialistFacts(capture, measured) {
       compositing: compositingFacts(run),
       paintedContrast: portablePaintedContrast(run.paintedContrast),
       navigation: navigationFact(run.navigation),
+      controlResponses: measured.profiles[profile]?.editorialState?.controlResponses,
       ...(videos.length && { videos }),
       ...(videoScenes.length && { videoScenes }),
       ...(openingAnimation.total > 0 && { openingAnimation }),

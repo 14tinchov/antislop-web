@@ -1,5 +1,5 @@
 import { portablePaintedContrast } from './painted-text-contrast.mjs';
-import { consentFact, navigationFact, navigationInstructions, singleScreenFact } from './editorial-state.mjs';
+import { consentFact, controlResponses, navigationFact, navigationInstructions, singleScreenFact } from './editorial-state.mjs';
 import { compositingFacts } from './optical-compositing.mjs';
 import { compareActionFacts, compareSceneGeometry, openingAnimationFacts, openingVideoFacts, videoCheckpoints } from './specialist-facts.mjs';
 import { compareTypography, portableTypography } from './typography.mjs';
@@ -88,7 +88,10 @@ function profile(run, name) {
     viewport: run.viewport,
     typography,
     openingTypography: portableTypography(run),
-    editorialState: { consent:consentFact(run.consent), compositing:compositingFacts(run), paintedContrast:portablePaintedContrast(run.paintedContrast), navigation:navigationFact(run.navigation), ...(singleScreen && {singleScreen}) },
+    editorialState: {
+      consent: consentFact(run.consent), compositing: compositingFacts(run), paintedContrast: portablePaintedContrast(run.paintedContrast),
+      navigation: navigationFact(run.navigation), controlResponses: controlResponses(run.interactions, name), ...(singleScreen && { singleScreen }),
+    },
     colors: {
       page: palette(run.background),
       surfaces: palette(structural.map(s => s.paint.backgroundColor)),
