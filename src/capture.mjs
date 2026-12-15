@@ -130,7 +130,7 @@ function frame(checkViewport) {
       duration, delay, easing, iterations: Number.isFinite(iterations) ? iterations : 'infinite',
       keyframes: effect.getKeyframes() }];
   });
-  return { scrollY, time: performance.now(), animations };
+  return { scrollY, time: performance.now(), animations, ...(checkViewport && { timeOrigin: performance.timeOrigin }) };
 }
 
 function motionNodes() {
@@ -285,7 +285,8 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           await writeFile(join(out, sample.image), png);
         };
         entryAvailability = attempt || openingAttempts !== undefined
-          ? await observeProfileOpening(page, { url: openingUrl, viewport: profiles[name], maxAttempts: openingAttempts, save })
+          ? await observeProfileOpening(page, { url: openingUrl, timeOrigin: arrival.timeOrigin,
+            viewport: profiles[name], maxAttempts: openingAttempts, save })
           : await observeEntry(page, { save });
         await writeFile(join(out, `${name}-availability.json`), JSON.stringify(entryAvailability, null, 2));
         if (entryAvailability.status !== 'available-candidate') {

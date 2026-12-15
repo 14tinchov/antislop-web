@@ -35,7 +35,7 @@ function profileViewportGap(run, size) {
 
 export function openingGap(run, size, viewportGap = profileViewportGap(run, size)) {
   const entry = run?.entryAvailability;
-  if (entry?.status === 'unresolved' && list(entry.samples).some(s => s?.phase === 'loading-candidate'))
+  if (entry?.status === 'unresolved' && (entry.sawCover || list(entry.samples).some(s => s?.phase === 'loading-candidate')))
     return 'A loading cover was observed without a confirmed content opening.';
   if (viewportGap) return viewportGap;
   const sample = list(entry?.samples)[entry?.selected];

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
+import { capture } from '../src/capture.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const run = promisify(execFile);
@@ -74,11 +75,18 @@ test('extract resumes interrupted captures into a new directory', async t => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(html.replace('</html>', `<script>
       fetch('/visit/' + innerWidth);
-      if (innerWidth === 390 && ${loader !== 'none' && mobileVisits === 0}) {
+      if (location.pathname === '/reload' && !sessionStorage.reloaded) {
+        sessionStorage.reloaded = 'yes';
+        setTimeout(() => location.reload(), 800);
+      } else if (innerWidth === 390 && ${loader !== 'none' && mobileVisits === 0}) {
         const cover = document.createElement('div');
         cover.style = 'position:fixed;inset:0;background:red;z-index:999999';
         document.body.append(cover);
-        if (${loader === 'delayed'}) setTimeout(() => cover.remove(), 20700);
+        if (${loader === 'delayed'}) {
+          cover.style.pointerEvents = 'none';
+          cover.animate([{ opacity: 1 }, { opacity: 0.85 }], 30000);
+          setTimeout(() => cover.remove(), 20700);
+        }
       }
     </script></html>`));
   });
@@ -178,6 +186,16 @@ test('extract resumes interrupted captures into a new directory', async t => {
     assert.deepEqual([...visits], [390]);
     assert.deepEqual(await hashes(resumed), damaged);
     await checkOutput(out);
+  });
+
+  await t.test('a same-URL reload during settling invalidates the arrival', async () => {
+    const out = await mkdtemp(join(root, 'reload-'));
+    const { runs } = await capture(new URL('/reload', url), out, {
+      profiles: { mobile: [390, 844] }, openingAttempts: 2, settleMs: 1800,
+    });
+    assert.equal(runs.mobile.status, 'failed');
+    assert.equal(runs.mobile.entryAvailability.recovery.termination, 'incompatible');
+    assert.equal(runs.mobile.entryAvailability.selected, null);
   });
 
   await t.test('only the missing mobile opening consumes retries', async () => {
