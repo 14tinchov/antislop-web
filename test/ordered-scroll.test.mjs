@@ -149,6 +149,8 @@ test('native journeys around a fixed panel', async t => {
       `${panelStyle} section:last-child {height:40px}`, 'document', 40, { recorder }]);
     cases.push([`ambiguous layers ${recorder}`, '<section>Page</section>' + panel,
       `${panelStyle} section {height:800px;pointer-events:none}`, null, 0, { recorder }]);
+    cases.push([`unexplained document range ${recorder}`, panel,
+      `${panelStyle} body {height:800px}`, null, 0, { recorder }]);
     if (recorder === 'mobile') continue;
     for (const [name, onWheel, end] of [
       ['detached', "document.querySelector('main')?.remove()", { ...appStart, main: null }],
@@ -157,9 +159,13 @@ test('native journeys around a fixed panel', async t => {
       cases.push([`${name} ${recorder}`, content, shellStyle, 'nested', 448, { recorder, onWheel, end }]);
     }
   }
-  for (const [layout, body, style] of [
+  for (const [layout, body, style, extra = '', panelMax = 420] of [
     ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
     ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
+    ['exposed footer', '<section>First section</section><footer>Read the last section</footer>',
+      'height:400px;padding-bottom:400px', 'footer {width:max-content;margin-left:auto}'],
+    ['transparent section behind offset panel', '<section>First section</section>',
+      'height:400px;padding-bottom:400px', 'aside {top:48px} section {background:none}', 468],
     ['empty portal after page', '<section>First section</section><div id="portal"></div>', 'height:400px;padding-bottom:400px'],
     ['out-of-flow footer', '<section>First section</section><footer style="position:absolute;right:0;bottom:0">Copyright</footer>', 'height:400px;padding-bottom:400px'],
     ['boxless wrapper', '<main style="display:contents"><section>First section</section></main>', 'height:400px;padding-bottom:400px'],
@@ -168,8 +174,8 @@ test('native journeys around a fixed panel', async t => {
   ]) {
     for (const locked of [false, true]) for (const recorder of recorders) {
       const name = `${layout} ${locked ? 'locked' : 'unlocked'} ${recorder}`;
-      const css = `body {${style};overflow:${locked ? 'hidden' : 'visible'}} ${panelStyle}`;
-      cases.push([name, body + panel, css, 'document', 400, { recorder, locked }]);
+      const css = `body {${style};overflow:${locked ? 'hidden' : 'visible'}} ${panelStyle} ${extra}`;
+      cases.push([name, body + panel, css, 'document', 400, { recorder, locked, panelMax }]);
     }
   }
   for (const [name, markup, css = '', root = 'document', max = 400, journey] of cases) {
@@ -253,7 +259,7 @@ test('native journeys around a fixed panel', async t => {
       if (journey) {
         assert.equal(samples[0].y, 0);
         if (root === 'nested') assert.deepEqual(opening, appStart);
-        assert.deepEqual(offsets, journey.end ?? { document: [journey.locked ? 0 : max, max], panel: [0, 420] });
+        assert.deepEqual(offsets, journey.end ?? { document: [journey.locked ? 0 : max, max], panel: [0, journey.panelMax ?? 420] });
       }
       if (journey?.onWheel) {
         assert.equal(samples[0].root, root);
