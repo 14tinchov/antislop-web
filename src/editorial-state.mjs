@@ -15,7 +15,8 @@ export function consentPanels() {
     return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 && b.top < innerHeight &&
       b.left < innerWidth && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   };
-  const controls = 'button,[role="button"],input[type="button"],input[type="submit"],a[href]';
+  const buttons = 'button,[role="button"],input[type="button"],input[type="submit"]';
+  const controls = `${buttons},a[href]`;
   const choice = /^(?:(?:accept|allow|decline|reject)(?: all| optional| non-essential)?(?: cookies)?|only necessary|manage (?:cookies|preferences)|cookie (?:preferences|settings)|(?:aceptar|rechazar)(?: todo| todas)?)$/i;
   const notice = /(?:^|[.!?:]\s+)(?:we use|(?:this|our|the) (?:web)?site uses|usamos|utilizamos) (?:third-party |optional |essential )?cookies\b|\b(?:agree|consent) to (?:our|the) use of cookies\b/i;
   const heading = /^(?:cookie (?:consent|notice)|consentimiento de cookies)[.:!?]?$/i;
@@ -37,7 +38,7 @@ export function consentPanels() {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      if (!node.data.trim() || node.parentElement.closest(controls) || !visible(node.parentElement)) continue;
+      if (!node.data.trim() || node.parentElement.closest(buttons) || !visible(node.parentElement)) continue;
       const owner = node.parentElement.closest(editorial);
       if (owner && el.contains(owner)) continue;
       for (let parent = node.parentElement; parent; parent = parent.parentElement) {
@@ -65,7 +66,8 @@ export function consentPanels() {
           if (group.matches('header,[role="banner"]')) return true;
           return !ownsChoice && !(parent.matches(region) && !hasChoice(panel));
         })) break;
-        if (parent.matches('header,[role="banner"]') && siblings.some(control => !isChoice(control))) break;
+        if (parent.matches('header,[role="banner"]') && siblings.some(control =>
+          !isChoice(control) && !/^(?:close|dismiss|×)$/i.test((control.ariaLabel || control.innerText).trim()))) break;
         panel = parent;
       }
     }

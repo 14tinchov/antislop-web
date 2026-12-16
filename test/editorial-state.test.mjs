@@ -433,6 +433,7 @@ test('a fixed consent region is observable without granting permission to click'
         '<section aria-label="Cookie notice"><p>We use cookies</p><nav><a href="#">Learn more</a></nav><button>Accept all</button></section>',
         '<section role="region">We <strong>use cookies</strong><button>Accept all</button></section>',
         '<div role="region"><section aria-label="Details">We use cookies</section><nav><a href="#">Learn more</a></nav><button>Accept all</button></div>',
+        '<div role="region"><header><h2>Cookie notice</h2><button>Close</button></header><button>Accept all</button></div>',
       ]) {
         await page.setContent(`<header style="position:fixed;top:0">
           <nav><a href="#">Settings</a><button>Menu</button></nav><div>${notice}</div></header>`);
@@ -503,6 +504,9 @@ test('consent rejection is scoped to a named visible dialog and preserves geomet
     const result=await observeConsent(page,phase=>{phases.push(phase);return phase+'.png';});
     assert.equal(result.status,'dismissed-comparable');
     assert.deepEqual(phases,['consent-before','consent-after']);
+    await page.setContent(`<div role="dialog">We use <a href="#policy">cookies</a> to personalize content.
+      <button onclick="this.parentNode.remove()">Decline</button></div>`);
+    assert.equal((await observeConsent(page)).status, 'dismissed-comparable');
     await page.setContent(`<div role="dialog">Our website uses cookies to personalize content.
       <button onclick="this.parentNode.remove()">Decline</button></div>`);
     assert.equal((await observeConsent(page)).status, 'dismissed-comparable');
