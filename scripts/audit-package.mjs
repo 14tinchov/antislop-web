@@ -155,7 +155,7 @@ function inspect(file, bytes, installed, dependencies) {
 
 function audit(root) {
   const manifest = JSON.parse(readFileSync(join(checkout, 'package.json')));
-  const expected = new Set(['package.json', 'README.md']);
+  const expected = new Set(['package.json', 'README.md', 'LICENSE']);
   for (const file of manifest.files) {
     if (file === fixture || file === 'examples/extract.mjs' ||
         /^(?:src\/(?:[\w-]+\/)*[\w-]+\.mjs|skills\/(?:[\w-]+\/)+[\w-]+\.md)$/.test(file)) {
