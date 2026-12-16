@@ -6,7 +6,7 @@ import { gzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
 import { openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
-import { stalledInput } from './scene-input.mjs';
+import { stalledInput, unverifiedTarget } from './scene-input.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
@@ -120,8 +120,10 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   if (options.motionVideo && run.orderedScroll?.motionVideo?.status !== 'captured') {
     gaps.push(`motion video ${run.orderedScroll?.motionVideo?.status ?? 'unavailable'}`);
   }
-  if (options.motionVideo && name === 'desktop' && run.narrativeVideo?.status !== 'captured') {
-    gaps.push(scrollGap('narrative video', run.narrativeVideo?.termination));
+  if (options.motionVideo && name === 'desktop') {
+    const video = run.narrativeVideo;
+    if (video?.status !== 'captured') gaps.push(scrollGap('narrative video', video?.termination));
+    else if (unverifiedTarget(video)) gaps.push('narrative video unverified-target');
   }
   return gaps;
 }

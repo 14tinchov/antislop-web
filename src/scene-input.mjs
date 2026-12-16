@@ -1,4 +1,10 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
+export const targetSelection = 'flow-v1';
+
+export function unverifiedTarget(trace) {
+  const first = trace.frames?.[0] ?? trace.samples?.[0];
+  return first?.root === 'nested' && trace.targetSelection !== targetSelection;
+}
 
 export async function sceneTarget(page, x, y) {
   const root = await page.evaluateHandle(({ x, y }) => {
@@ -24,22 +30,29 @@ export async function sceneTarget(page, x, y) {
     }
     if (!fixedRoot) return doc;
     const surface = fixedRoot.getBoundingClientRect();
-    function continuesBehind(el, bottom = 0) {
-      const style = getComputedStyle(el);
-      if (style.position === 'fixed' || style.display === 'none') return false;
-      const box = el.getBoundingClientRect();
-      const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
-      bottom = Math.max(bottom, box.bottom + overflow);
-      if (!el.childElementCount || style.overflowY !== 'visible')
-        return box.right > surface.left && box.left < surface.right && bottom > innerHeight;
-      return [...el.children].some(child => continuesBehind(child, bottom));
-    }
-    for (let branch = layer; branch && branch !== document.body; branch = branch.parentElement) {
-      for (const sibling of branch.parentElement.children) {
-        if (sibling !== branch && continuesBehind(sibling)) return doc;
+    const overlaps = box => box.right > surface.left && box.left < surface.right;
+    function continuesBehind(el, padding = 0, bottom = 0) {
+      if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const box = range.getBoundingClientRect();
+        return overlaps(box) && Math.max(bottom, box.bottom) + padding > innerHeight;
       }
+      if (el.nodeType !== Node.ELEMENT_NODE || el === layer) return false;
+      const style = getComputedStyle(el);
+      if (el.contains(layer)) {
+        padding += parseFloat(style.paddingBottom);
+      } else {
+        if (style.position === 'fixed' || style.display === 'none') return false;
+        const box = el.getBoundingClientRect();
+        const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+        bottom = Math.max(bottom, box.bottom + overflow);
+        if (!el.childElementCount || style.overflowY !== 'visible')
+          return overlaps(box) && bottom + padding > innerHeight;
+      }
+      return [...el.childNodes].some(child => continuesBehind(child, padding, bottom));
     }
-    return fixedRoot;
+    return continuesBehind(document.body) ? doc : fixedRoot;
   }, { x, y });
 
   let index = 0;
