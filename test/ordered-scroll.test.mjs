@@ -67,6 +67,11 @@ test('native journeys around a fixed panel', async t => {
       'body {padding-top:90px;overflow:hidden} section {height:200px} nav {position:fixed;inset:45% 0} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
     ['short page', content + panel,
       'section:last-child {height:90px} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
+    ['short painted page', '<section>Opening</section><section></section>' + panel,
+      'section:nth-child(2) {height:40px;background:navy} aside div::after {content:"";display:block;height:200vh}', 'document', 40],
+    ['padded painted section', '<section><h2>Title</h2></section>' + panel,
+      `body {height:400px;padding-bottom:400px} h2 {text-align:right}
+       aside div::after {content:"";display:block;height:200vh}`],
     ['fixed app', `<div id="app">${sections}</div>`, '#app {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['fixed app with margins', `<div id="app">${sections}</div>`,
       'body {margin:8px;height:100vh} #app {position:fixed;inset:0;overflow:auto}', 'nested'],
@@ -134,6 +139,8 @@ test('native journeys around a fixed panel', async t => {
     }
     cases.push([`40px page ${recorder}`, content + panel,
       `${panelStyle} section:last-child {height:40px}`, 'document', 40, { recorder }]);
+    cases.push([`ambiguous layers ${recorder}`, '<section>Page</section>' + panel,
+      `${panelStyle} section {height:800px;pointer-events:none}`, null, 0, { recorder }]);
     if (recorder === 'mobile') continue;
     for (const [name, onWheel, end] of [
       ['detached', "document.querySelector('main')?.remove()", { ...appStart, main: null }],
@@ -224,6 +231,13 @@ test('native journeys around a fixed panel', async t => {
       const samples = narrative ? result.samples : result.frames;
       const last = samples.at(-1);
       assert.deepEqual(errors, []);
+      if (root === null) {
+        assert.equal(result.status, 'partial');
+        assert.ok(result.reason);
+        assert.deepEqual(offsets, { document: [0, 400], panel: [0, 420] });
+        if (narrative) assert.equal(result.coverage.complete, false);
+        return;
+      }
       assert.ok(last, result.reason);
       if (journey) {
         assert.equal(samples[0].y, 0);
