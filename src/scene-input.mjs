@@ -30,27 +30,32 @@ export async function sceneTarget(page, x, y) {
     }
     if (!fixedRoot) return doc;
     const surface = fixedRoot.getBoundingClientRect();
-    const overlaps = box => box.right > surface.left && box.left < surface.right;
-    function continuesBehind(el, padding = 0, bottom = 0) {
+    function continues(box, bottom, padded) {
+      if (box.right <= surface.left || box.left >= surface.right) return false;
+      if (Math.max(bottom, box.bottom) > innerHeight) return true;
+      return padded && box.top < surface.bottom && box.bottom > surface.top &&
+        (box.left < surface.left || box.right > surface.right || box.bottom >= innerHeight);
+    }
+    function continuesBehind(el, padded = false, bottom = 0) {
       if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
         const range = document.createRange();
         range.selectNodeContents(el);
-        const box = range.getBoundingClientRect();
-        return overlaps(box) && Math.max(bottom, box.bottom) + padding > innerHeight;
+        return continues(range.getBoundingClientRect(), bottom, padded);
       }
       if (el.nodeType !== Node.ELEMENT_NODE || el === layer) return false;
       const style = getComputedStyle(el);
       if (el.contains(layer)) {
-        padding += parseFloat(style.paddingBottom);
+        padded ||= parseFloat(style.paddingBottom) > 0 && el.getBoundingClientRect().bottom > innerHeight;
       } else {
         if (style.position === 'fixed' || style.display === 'none') return false;
+        if (style.position === 'absolute') padded = false;
         const box = el.getBoundingClientRect();
         const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
         bottom = Math.max(bottom, box.bottom + overflow);
         if (!el.childElementCount || style.overflowY !== 'visible')
-          return overlaps(box) && bottom + padding > innerHeight;
+          return continues(box, bottom, padded);
       }
-      return [...el.childNodes].some(child => continuesBehind(child, padding, bottom));
+      return [...el.childNodes].some(child => continuesBehind(child, padded, bottom));
     }
     return continuesBehind(document.body) ? doc : fixedRoot;
   }, { x, y });
