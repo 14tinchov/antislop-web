@@ -44,7 +44,11 @@ export function consentPanels() {
     let panel = el;
     if (!dialog && signal) {
       panel = signal.parentElement;
-      while (panel !== el && choices.some(control => !panel.contains(control))) panel = panel.parentElement;
+      if (choices.length) {
+        while (panel !== el && choices.some(control => !panel.contains(control))) panel = panel.parentElement;
+      }
+      while (panel !== el && !panel.matches('section,aside,[role="region"]') &&
+          !panel.parentElement.querySelector('nav,[role="navigation"],main,article')) panel = panel.parentElement;
     }
     if (!panel.querySelector('article,main')) panels.push(panel);
   }

@@ -444,7 +444,8 @@ test('consent controls stay out of editorial measurements and both prompts', asy
       <header style="position:fixed;bottom:0;background:white;z-index:5">
       <nav><a href="#shop">Shop</a><button>Menu</button></nav>
       <section role="region">
-        We use cookies <button id="private-notice" style="font:32px NoticeFont" onfocus="throw Error('notice focused')">Accept all</button>
+        <h2>Cookie notice</h2><p style="font:16px NoticeFont">We use cookies to personalize content.</p>
+        <button id="private-notice" style="font:32px NoticeFont" onfocus="throw Error('notice focused')">OK</button>
       </section>
       </header>
       <article><h1>How cookies work</h1><button style="padding:12px">Read more</button></article>
