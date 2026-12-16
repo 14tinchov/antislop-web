@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants, mkdir, open, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { gzip } from 'node:zlib';
+import { gzip, gunzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
+import { requireCoreCapture, unsupportedJourney } from './capture-scope.mjs';
 import { openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput, unverifiedTarget } from './scene-input.mjs';
@@ -65,6 +66,8 @@ async function verified(directory, filename, record) {
 
 function validate(manifest, target, requested) {
   const options = manifest?.options;
+  requireCoreCapture(options);
+  if (manifest?.derived?.['motion-grammar.json']) unsupportedJourney();
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   const digest = value => /^[a-f0-9]{64}$/.test(value?.sha256);
   if (manifest?.version !== 1 || typeof manifest.attemptId !== 'string' || !manifest.attemptId ||
@@ -81,6 +84,8 @@ function validate(manifest, target, requested) {
     throw new Error('Invalid or incompatible manifest.json.');
   }
   for (const [name, row] of Object.entries(manifest.profiles)) {
+    if (Object.keys(row?.artifacts ?? {}).some(file => /-(?:ordered-|motion-frame-|(?:motion|narrative)\.webm$)/.test(file)))
+      unsupportedJourney();
     if (!names.includes(name) || !['failed', 'captured'].includes(row?.status) || typeof row.eligible !== 'boolean' ||
         !['captured', 'reused'].includes(row.provenance) || typeof row.browser !== 'string' || !row.browser ||
         !isDeepStrictEqual(row.viewport, options.profiles[name]) || !record(row.artifacts) ||
@@ -145,7 +150,8 @@ function profileFile(name, file) {
 export async function startAttempt(target, out, requested, resume, viewport) {
   const source = resume && await realpath(resume);
   const previous = source && JSON.parse(await readRegular(source, 'manifest.json'));
-  requested = { ...requested, fullScroll: requested.fullScroll || requested.motionVideo };
+  requireCoreCapture(requested);
+  requested = { ...requested, fullScroll: false, motionVideo: false };
   if (source) {
     validate(previous, target, requested);
     await checkDestination(source, resolve(out));
@@ -189,6 +195,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
     if (!bytes) return null;
     const snapshot = JSON.parse(bytes);
     const { run, files } = snapshot;
+    requireCoreCapture(snapshot.settings, { [name]: run });
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
         !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
     const copies = new Map([[runFile, bytes]]);
@@ -207,6 +214,11 @@ export async function startAttempt(target, out, requested, resume, viewport) {
   async function derive(file, reusable, produce) {
     const bytes = reusable && await verified(source, file, previous.derived[file]);
     const value = bytes ? (file.endsWith('.json') ? JSON.parse(bytes) : bytes) : await produce();
+    if (bytes && file === 'evidence.json.gz') {
+      const saved = JSON.parse(await promisify(gunzip)(bytes));
+      requireCoreCapture(saved.settings, saved.runs);
+    }
+    if (bytes && value.orderedScroll) unsupportedJourney();
     const data = bytes || (file.endsWith('.json') ? json(value) : value);
     await writeFile(join(out, file), data, privateFile);
     manifest.derived[file] = { sha256: hash(data), provenance: bytes ? 'reused' : 'generated' };
@@ -220,20 +232,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
     const allReused = names.every(name => manifest.profiles[name].provenance === 'reused');
     await derive('evidence.json.gz', allReused, () => promisify(gzip)(JSON.stringify(evidence)));
     const measured = await derive('style.json', reused('evidence.json.gz'), () => fingerprint(evidence));
-    if (options.fullScroll) {
-      await derive('motion-grammar.json', reused('evidence.json.gz'), async () => {
-        const { motionGrammar } = await import('./motion-grammar.mjs');
-        return motionGrammar(evidence);
-      });
-    }
-    const brief = await derive('brief.json', reused('style.json'), async () => {
-      const brief = portableBrief(measured);
-      if (options.fullScroll) {
-        const { summarizeOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
-        brief.orderedScroll = Object.fromEntries(['desktop', 'mobile'].map(name => [name, summarizeOrderedScroll(evidence.runs[name]?.orderedScroll)]));
-      }
-      return brief;
-    });
+    const brief = await derive('brief.json', reused('style.json'), () => portableBrief(measured));
     await derive('prompt.md', reused('brief.json'), () => promptFor(brief));
     manifest.state = names.every(name => manifest.profiles[name].eligible) ? 'complete' : 'partial';
     await save();

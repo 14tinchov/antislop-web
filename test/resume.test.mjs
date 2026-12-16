@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
 import { capture } from '../src/capture.mjs';
 import { observeProfileOpening } from '../src/entry-availability.mjs';
@@ -77,59 +77,76 @@ test('a screenshot failure retains the opening history and original error', asyn
   assert.equal(entry.selected, null);
 });
 
-test('resume retries a legacy nested journey once and reuses the legacy document journey', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'antislop-resume-scroll-'));
+test('v0.0.1 rejects advanced captures before launching a browser, connecting or writing output', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'antislop-scope-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const server = createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(`<!doctype html><meta name="viewport" content="width=device-width">
-      <style>
-        body {margin:0;line-height:20px}
-        section {height:100vh}
-        @media (width:600px) {
-          main {position:fixed;inset:0 35% 0 0;overflow:auto;overscroll-behavior:contain}
-          section {height:800px}
-        }
-      </style>
-      <main>Opening<section>Content</section></main>`);
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => server.close());
-  const url = `http://127.0.0.1:${server.address().port}/`;
-  const env = { ...process.env, STYLE_CHROME: '0' };
-  const args = [cli, 'extract', url, '--full-scroll', '--viewport', 'desktop=600x400', '--settle-ms', '0'];
-  const legacy = join(root, 'legacy');
-  const recovered = join(root, 'recovered');
-  await run(process.execPath, [...args, '--out', legacy], { env });
-  const manifest = async dir => JSON.parse(await readFile(join(dir, 'manifest.json')));
-  const saved = await manifest(legacy);
-  for (const [name, expected] of [['desktop', 'nested'], ['mobile', 'document']]) {
-    const file = `${name}-run.json`;
-    const snapshot = JSON.parse(await readFile(join(legacy, file)));
-    assert.equal(saved.profiles[name].eligible, true);
-    assert.equal(snapshot.run.orderedScroll.frames.at(-1).root, expected);
-    delete snapshot.run.orderedScroll.targetSelection;
-    const bytes = JSON.stringify(snapshot);
-    await writeFile(join(legacy, file), bytes);
-    saved.profiles[name].artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
+  const offline = `data:text/javascript,${encodeURIComponent(`
+    import { ChildProcess } from 'node:child_process';
+    import { Socket } from 'node:net';
+    ChildProcess.prototype.spawn = () => process.exit(73);
+    Socket.prototype.connect = () => process.exit(74);
+  `)}`;
+  const target = 'http://127.0.0.1/';
+  const profiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
+  const runs = Object.fromEntries(Object.entries(profiles).map(([name, viewport]) =>
+    [name, { status: 'captured', viewport }]));
+  async function save(name, settings = {}, overrides = {}) {
+    await mkdir(join(root, name));
+    const evidence = { version: 1, target, settings: { profiles, ...settings }, runs: { ...runs, ...overrides } };
+    await writeFile(join(root, name, 'evidence.json.gz'), gzipSync(JSON.stringify(evidence)));
   }
-  await writeFile(join(legacy, 'manifest.json'), JSON.stringify(saved));
+  await save('ordinary');
+  const video = { status: 'captured', video: 'recording.webm' };
+  const advanced = [
+    ['fullScroll', { fullScroll: true }],
+    ['motionVideo', { motionVideo: true }],
+    ['narrativeVideo', { narrativeVideo: true }],
+    ['ordered', {}, { mobile: { ...runs.mobile, orderedScroll: { status: 'partial', frames: [{ y: 0 }] } } }],
+    ['motionVideo-run', {}, { desktop: { ...runs.desktop, motionVideo: video } }],
+    ['narrativeVideo-run', {}, { desktop: { ...runs.desktop, narrativeVideo: video } }],
+  ];
+  for (const fixture of advanced) await save(...fixture);
+  await writeFile(join(root, 'plan.json'), '{}');
+  await writeFile(join(root, 'legacy-plan.json'), JSON.stringify({
+    version: 1, checks: [], journeys: { profiles: { desktop: { scroll: { input: 'wheel', segments: [] } } } },
+  }));
+  await mkdir(join(root, 'interrupted'));
+  await writeFile(join(root, 'interrupted', 'manifest.json'), JSON.stringify({
+    version: 1, attemptId: 'previous', previousAttemptId: null, target, state: 'capturing', profiles: {}, derived: {},
+    options: { profiles, channel: 'chromium', settleMs: 0, screenshotTimeoutMs: 8000,
+      gestureFrames: false, fullScroll: true, motionVideo: false },
+  }));
 
-  await run(process.execPath, [...args, '--resume', legacy, '--out', recovered], { env });
-  const { profiles } = await manifest(recovered);
-  assert.equal(profiles.desktop.provenance, 'captured');
-  assert.equal(profiles.mobile.provenance, 'reused');
-  assert.equal(profiles.tablet.provenance, 'reused');
-  const { runs } = JSON.parse(gunzipSync(await readFile(join(recovered, 'evidence.json.gz'))));
-  assert.equal(runs.desktop.orderedScroll.frames.at(-1).root, 'nested');
-  const { stdout } = await run(process.execPath, [cli, 'coverage', recovered], { env });
-  const coverage = JSON.parse(stdout).profiles;
-  assert.equal(coverage.desktop.orderedScroll.status, 'measured');
-  assert.equal(coverage.mobile.orderedScroll.status, 'measured');
-  await run(process.execPath, [...args, '--resume', recovered, '--out', join(root, 'offline')], {
-    env: { ...env, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
-  });
+  const out = ['--out', 'rejected'];
+  const files = async () => (await readdir(root, { recursive: true })).sort();
+  const before = await files();
+  for (const args of [
+    ...['--full-scroll', '--motion-video'].flatMap(flag => [
+      ['extract', target, flag, ...out],
+      ['compare', target, '--reference', 'ordinary', flag, ...out],
+    ]),
+    ['extract', target, '--resume', 'interrupted', ...out],
+    ...advanced.map(([reference]) => ['compare', target, '--reference', reference, ...out]),
+    ['coverage', 'ordered'],
+    ['visual-plan', 'ordered'],
+    ['visual-plan', 'ordinary', '--holdout', 'ordered'],
+    ['visual-check', 'ordered', '--plan', 'plan.json'],
+    ['visual-check', 'ordinary', '--plan', 'legacy-plan.json'],
+    ['prepare', 'ordered', '--no-model', ...out],
+    ['analyze', 'ordered', '--no-model', ...out],
+    ['compose', 'ordered', '--packets', 'ordinary', '--responses', 'ordinary', ...out],
+    ['export-spec', 'ordered', ...out],
+    ['plan', 'ordered', ...out],
+    ['review', 'ordered', '--reference', 'ordinary', '--plan', 'plan.json', ...out],
+    ['review', 'ordinary', '--reference', 'ordered', '--plan', 'plan.json', ...out],
+  ]) {
+    await t.test(args.join(' '), async () => {
+      await assert.rejects(run(process.execPath, ['--import', offline, cli, ...args], {
+        cwd: root, env: { PATH: root, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
+      }), { code: 1, stderr: /not supported in v0\.0\.1/i, stdout: '' });
+      assert.deepEqual(await files(), before);
+    });
+  }
 });
 
 test('extract resumes interrupted captures into a new directory', async t => {
@@ -233,7 +250,7 @@ test('extract resumes interrupted captures into a new directory', async t => {
     const args = ['--opening-attempts', '2'];
     await assert.rejects(resume(join(root, 'other'), { target: `${url}other`, args }), { code: 1, stderr: /same URL/ });
     assert.equal(visits.size, 0);
-    await assert.rejects(resume(join(root, 'expanded'), { args: [...args, '--full-scroll'] }),
+    await assert.rejects(resume(join(root, 'expanded'), { args: [...args, '--gesture-frames'] }),
       { code: 1, stderr: /cannot expand capture permissions/ });
     assert.equal(visits.size, 0);
   });

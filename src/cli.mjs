@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
+import { requireCoreCapture, requireCoreProfiles, unsupportedJourney } from './capture-scope.mjs';
 import { captureGaps, profilesFor, startAttempt } from './attempt.mjs';
 import { compare, fingerprint, portableBrief } from './style.mjs';
 
@@ -22,17 +23,15 @@ const usage = `Usage:
   npm run style -- plan <extraction> --out <new directory> [--model <provider/model>] [--checks <checks.json>]
   npm run style -- review <candidate capture> --reference <extraction> --plan <validation-plan.json> --out <new directory> [--model <provider/model>]
 
-  extract and compare accept --screenshot-timeout-ms <8000-120000> and --gesture-frames. Use --full-scroll to scroll through the page on desktop and mobile. --motion-video enables --full-scroll and adds video and timed samples for both profiles. The analysis uses this evidence automatically.`;
+  extract and compare accept --screenshot-timeout-ms <8000-120000> and --gesture-frames.
+  Full scroll and motion video are not supported in v0.0.1.`;
 
 async function readEvidence(directory) {
   const raw = await readFile(join(directory, 'evidence.json.gz'));
   const evidence = JSON.parse(await promisify(gunzip)(raw));
   if (evidence?.version !== 1 || !evidence.runs) throw new Error('Unsupported evidence version.');
+  requireCoreCapture(evidence.settings, evidence.runs);
   return evidence;
-}
-
-function hasOrderedScroll(capture) {
-  return capture.settings?.fullScroll || Object.values(capture.runs).some(run => run.orderedScroll);
 }
 
 async function writeArtifact(out, name, content) {
@@ -48,11 +47,6 @@ async function exportSpec(directory, options) {
   const capture = await readEvidence(directory);
   const measured = fingerprint(capture);
   const brief = portableBrief(measured);
-  if (hasOrderedScroll(capture)) {
-    const { summarizeOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
-    brief.orderedScroll = Object.fromEntries(['desktop', 'mobile'].map(name =>
-      [name, summarizeOrderedScroll(capture.runs[name]?.orderedScroll)]));
-  }
   let interpretations = [];
   if (options.packets) {
     if (!(await stat(options.responses)).isDirectory()) throw new Error('--responses must be a directory.');
@@ -71,6 +65,7 @@ async function reuse(input, { brief, out, stack, asset: assets = [] }) {
   const { validateSpec } = await import('./portable-spec.mjs');
   const { reusePrompt } = await import('./compose.mjs');
   const spec = validateSpec(JSON.parse(await readFile(input, 'utf8')));
+  requireCoreProfiles(spec.profiles);
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(brief));
   if (!text.trim() || text.includes('\0')) throw new Error('The business brief must contain nonempty text.');
   const prompt = await writeArtifact(out, 'prompt.md', reusePrompt(spec, text));
@@ -105,14 +100,12 @@ async function reportCoverage(directory) {
   console.log(JSON.stringify(assessCoverage(evidence), null, 2));
 }
 
-async function analyze(directory, out, model, { agents, 'media-layers': mediaLayers, 'opening-map': openingMap, 'skill-library': skillLibrary }, policy) {
+async function analyze(capture, directory, out, model, { agents, 'media-layers': mediaLayers, 'opening-map': openingMap, 'skill-library': skillLibrary }, policy) {
   const { runSpecialists, specialistPrompt } = await import('./specialists.mjs');
-  const capture = await readEvidence(directory);
   const measured = fingerprint(capture);
   const skills = skillLibrary ? await (await import('./skill-library.mjs')).loadSkillLibrary(skillLibrary) : undefined;
   const report = await runSpecialists({ capture, measured, directory, model, skills, policy,
     onPlan: plan => writeFile(join(out, 'specialist-plan.json'), JSON.stringify(plan, null, 2) + '\n', { mode: 0o600 }) });
-  const allowExtras = !policy;
   let agentFailures = [];
   await writeFile(join(out, 'specialists.json'), JSON.stringify(report, null, 2) + '\n');
   const baseline = specialistPrompt(portableBrief(measured), report);
@@ -138,28 +131,8 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
     prompt = result.prompt;
     if (result.audit.status === 'unavailable') agentFailures.push(['opening-map', result.audit]);
   }
-  if (allowExtras && hasOrderedScroll(capture)) {
-    const { analyzeOrderedScroll, appendOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
-    const ordered = await analyzeOrderedScroll({ capture, directory, model: report.model });
-    await writeFile(join(out, 'ordered-scroll.json'), JSON.stringify(ordered, null, 2) + '\n');
-    prompt = appendOrderedScroll(prompt, ordered);
-    for (const [profile, row] of Object.entries(ordered.profiles)) if (row.status !== 'observed') agentFailures.push([`ordered-scroll-${profile}`, row]);
-  }
   if (Object.values(capture.runs).some(r => r.heroVisual?.openingPaint?.status === 'transient-dominant-paint-candidate')) {
     prompt += '\n\nA temporary layer dominates the opening frames. Do not use it as the lasting palette or layout. Compare later frames at the same scroll position. A timeout does not prove that the opening has finished.';
-  }
-  if (allowExtras && capture.runs.desktop?.narrativeVideo) {
-    const { analyzeNarrativeWindows } = await import('./narrative-windows.mjs');
-    const narrative = await analyzeNarrativeWindows(capture.runs.desktop.narrativeVideo,resolve(directory));
-    await writeFile(join(out,'narrative-windows.json'),JSON.stringify(narrative,null,2)+'\n');
-    if (narrative.status === 'sampled') {
-      prompt += '\n\n## Visual changes over time\nUse the windows in chronological order to identify stages and prioritize transitions. Elapsed time does not measure distance. Pixel changes include ordinary scrolling and media. Do not turn percentages into animations, copy content or infer causes. These observations apply only to desktop.\n' + JSON.stringify(narrative);
-    }
-    const { analyzeNarrativeScenes, appendNarrativeScenes } = await import('./narrative-scenes.mjs');
-    const scenes = await analyzeNarrativeScenes({recording:capture.runs.desktop.narrativeVideo,directory,model:report.model});
-    await writeFile(join(out,'narrative-scenes.json'),JSON.stringify(scenes,null,2)+'\n');
-    prompt = appendNarrativeScenes(prompt,scenes);
-    if (scenes.status !== 'observed') agentFailures.push(['narrative-scenes',scenes]);
   }
   await writeFile(join(out, 'prompt.md'), prompt);
   const roles = Object.entries(report.roles).filter(([, result]) => result.status !== 'skipped');
@@ -170,15 +143,14 @@ async function analyze(directory, out, model, { agents, 'media-layers': mediaLay
   if (done < roles.length || agentFailures.length) process.exitCode = 2;
 }
 
-async function planOrReview(command, input, values) {
+async function planOrReview(command, input, values, captured, reference) {
   const { planValidation, reviewValidation } = await import('./validation-agents.mjs');
   const file = join(values.out, command === 'plan' ? 'validation-plan.json' : 'validation-review.json');
-  const captured = await readEvidence(input);
   const result = command === 'plan'
     ? await planValidation({ capture: captured, directory: input, model: values.model,
       mandatoryChecks: values.checks !== undefined ? JSON.parse(await readFile(values.checks, 'utf8')) : undefined })
     : await reviewValidation({ plan: JSON.parse(await readFile(values.plan, 'utf8')),
-      reference: await readEvidence(values.reference), referenceDirectory: values.reference,
+      reference, referenceDirectory: values.reference,
       candidates: [{ id: 'candidate', capture: captured, directory: input }], model: values.model });
   await writeFile(file, JSON.stringify(result, null, 2) + '\n');
   console.log(file);
@@ -214,6 +186,7 @@ async function main() {
       help: { type: 'boolean', short: 'h' } },
   });
   if (values.help || !positionals.length) return console.log(usage);
+  if (values['full-scroll'] || values['motion-video']) unsupportedJourney();
   const [command, input] = positionals;
   if (values.holdout !== undefined && (command !== 'visual-plan' || !values.holdout.trim())) throw new Error(usage);
   const handoff = values.stack !== undefined || values.asset !== undefined;
@@ -239,8 +212,10 @@ async function main() {
         (checking && !values.plan)) throw new Error(usage);
     const { visualPlan, compareVisual } = await import('./visual-checks.mjs');
     const evidence = await readEvidence(input);
+    const plan = checking && JSON.parse(await readFile(values.plan, 'utf8'));
+    if (checking) requireCoreProfiles(plan?.journeys?.profiles);
     const result = checking
-      ? compareVisual(JSON.parse(await readFile(values.plan, 'utf8')), evidence)
+      ? compareVisual(plan, evidence)
       : visualPlan(evidence, values.holdout && await readEvidence(values.holdout));
     return console.log(JSON.stringify(result, null, 2));
   }
@@ -283,7 +258,7 @@ async function main() {
       (values.checks !== undefined && (command !== 'plan' || !values.checks.trim())) ||
       (captures && values.model) ||
       (!captures && (values['settle-ms'] !== undefined || values['screenshot-timeout-ms'] !== undefined ||
-        values['gesture-frames'] !== undefined || values['full-scroll'] !== undefined || values['motion-video'] !== undefined))) throw new Error(usage);
+        values['gesture-frames'] !== undefined))) throw new Error(usage);
   const wait = values['settle-ms'];
   if (wait !== undefined && (!/^\d+$/.test(wait) || Number(wait) > 30_000)) {
     throw new Error('--settle-ms must be an integer between 0 and 30000.');
@@ -294,23 +269,23 @@ async function main() {
     throw new Error('--screenshot-timeout-ms must be an integer between 8000 and 120000.');
   }
   const target = captures ? await location(input, command === 'compare') : null;
-  const reference = command === 'compare' ? await readEvidence(values.reference) : null;
-  const profiles = reference ? profilesFor(reference.settings?.profiles) : undefined;
-  const referenceWait = reference?.settings?.firstViewWaitMs;
-  const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
+  const reference = referenceRequired ? await readEvidence(values.reference) : null;
+  const captured = captures ? null : await readEvidence(input);
+  const profiles = command === 'compare' ? profilesFor(reference.settings?.profiles) : undefined;
   if (command === 'extract') {
     values.out = resolve(values.out);
   } else {
     await mkdir(resolve(values.out, '..'), { recursive: true });
     await mkdir(values.out);
   }
-  if (command === 'analyze') return analyze(input, values.out, values.model, values, policy);
-  if (!captures) return planOrReview(command, input, values);
+  if (command === 'analyze') return analyze(captured, input, values.out, values.model, values, policy);
+  if (!captures) return planOrReview(command, input, values, captured, reference);
+  const referenceWait = reference?.settings?.firstViewWaitMs;
+  const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
   const options = { profiles, settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
     screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
-    gestureFrames: values['gesture-frames'] === true, fullScroll: values['full-scroll'] === true || reference?.settings?.fullScroll === true,
-    motionVideo: values['motion-video'] === true || reference?.settings?.motionVideo === true };
+    gestureFrames: values['gesture-frames'] === true };
   const attempt = reference ? null : await startAttempt(target.href, values.out, options, values.resume, values.viewport?.[0]);
   const evidence = await capture(target, values.out, attempt?.options ?? options, attempt);
   const output = reference ? 'comparison.json' : 'prompt.md';
@@ -318,19 +293,7 @@ async function main() {
     const measured = fingerprint(evidence);
     await writeFile(join(values.out, 'evidence.json.gz'), await promisify(gzip)(JSON.stringify(evidence)));
     await writeFile(join(values.out, 'style.json'), JSON.stringify(measured, null, 2) + '\n');
-    if (evidence.settings.fullScroll) {
-      const { motionGrammar } = await import('./motion-grammar.mjs');
-      await writeFile(join(values.out, 'motion-grammar.json'), JSON.stringify(motionGrammar(evidence), null, 2) + '\n', { mode: 0o600 });
-    }
     const comparison = compare(reference, evidence);
-    if (evidence.settings.fullScroll || reference.settings?.fullScroll) {
-      const { compareOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
-      comparison.orderedScroll = compareOrderedScroll(reference, evidence);
-    }
-    if (evidence.settings.narrativeVideo) {
-      const summarize = recording => recording ? {status:recording.status, termination:recording.termination, coverage:recording.coverage} : {status:'unavailable'};
-      comparison.narrativeVideo = {reference:summarize(reference.runs.desktop?.narrativeVideo),candidate:summarize(evidence.runs.desktop?.narrativeVideo)};
-    }
     await writeFile(join(values.out, output), JSON.stringify(comparison, null, 2) + '\n');
   } else {
     await attempt.finish(evidence);

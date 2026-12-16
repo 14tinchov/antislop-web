@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
 import { legacyLanguage } from '../scripts/audit-language.mjs';
+import { assessCoverage } from '../src/coverage.mjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
@@ -29,6 +30,24 @@ test('the CLI explains usage and invalid arguments in English', async () => {
   await assert.rejects(run(process.execPath, [
     cli, 'extract', 'http://127.0.0.1', '--out', 'unused', '--settle-ms', 'invalid',
   ]), { code: 1, stderr: /--settle-ms must be an integer.*0.*30000/ });
+});
+
+test('v0.0.1 rejects reuse of a portable profile with legacy scroll intervals', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'antislop-reuse-scroll-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const desktop = {
+    status: 'observed', viewport: { unit: 'px', value: [1440, 900] }, measurements: [],
+    scroll: [{
+      role: 'media', state: 'scroll', input: 'wheel', unit: 'px',
+      intervals: [{ kinds: ['horizontal'], progress: [0, 0.5], dx: 120, screenDy: -200, scrollDy: 200, residual: 0 }],
+    }],
+  };
+  await writeFile(join(root, 'legacy.json'), JSON.stringify({ version: 1, profiles: { desktop }, interpretations: [] }));
+  await writeFile(join(root, 'business.txt'), 'Sell watches.');
+  await assert.rejects(promisify(execFile)(process.execPath, [
+    cli, 'reuse', 'legacy.json', '--brief', 'business.txt', '--out', 'rejected',
+  ], { cwd: root }), { code: 1, stderr: /not supported in v0\.0\.1/i, stdout: '' });
+  assert.ok(!(await readdir(root)).includes('rejected'));
 });
 
 async function coverage(directory) {
@@ -370,9 +389,9 @@ test('the local example preserves responsive heading sizes without exporting sou
 
   const partial = join(root, 'partial');
   await mkdir(partial);
-  async function inspect(mobile, settings = evidence.settings) {
+  async function inspect(mobile) {
     const runs = { ...evidence.runs, mobile };
-    await writeFile(join(partial, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...evidence, settings, runs })));
+    await writeFile(join(partial, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...evidence, runs })));
     return coverage(partial);
   }
 
@@ -404,7 +423,7 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(profiles.mobile.opening.status, 'measured');
   });
 
-  await t.test('requested but absent phases remain distinct from unscheduled phases', async () => {
+  await t.test('requested but absent phases remain distinct from unscheduled phases', () => {
     const mobile = {
       ...evidence.runs.mobile,
       orderedScroll: { status: 'captured', termination: 'stalled', frames: [{ y: 0 }, { y: 1 }] },
@@ -413,8 +432,9 @@ test('the local example preserves responsive heading sizes without exporting sou
       })),
       wheel: { status: 'sampled' }, touch: { status: 'sampled' }, interactions: {},
     };
-    const { profiles, next } = await inspect(mobile, {
-      ...evidence.settings, fullScroll: true, motionVideo: true, narrativeVideo: true, gestureFrames: true,
+    const { profiles, next } = assessCoverage({
+      runs: { ...evidence.runs, mobile },
+      settings: { ...evidence.settings, fullScroll: true, motionVideo: true, narrativeVideo: true, gestureFrames: true },
     });
     assert.equal(next.phase, 'orderedScroll');
     assert.equal(profiles.mobile.scroll.status, 'unverified');
