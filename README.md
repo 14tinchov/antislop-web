@@ -4,6 +4,10 @@ AntiSlop Web aims to recreate an authorized website's layout, typography, colors
 motion, and interactions for a different business. The business brief supplies
 the new content and assets.
 
+AntiSlop Web is free to use, modify and redistribute under the [MIT License](LICENSE).
+Donations are optional. The license does not grant rights to third-party
+websites or their assets.
+
 ## Generate your first prompt
 
 Run these commands from the repository root with Node.js 20 or newer and npm.
@@ -39,6 +43,10 @@ shell that supports symbolic links.
 npm install --ignore-scripts "$TARBALL"
 npx --no-install playwright install chromium
 ```
+
+OpenCode is the target host for v0.0.1. Claude Code support is experimental.
+Skill discovery has been tested, but authenticated image analysis remains
+unverified. You can use OpenCode or run local extraction without a Claude account.
 
 For Claude Code, link the packaged skill and start a session in the project.
 You don't need OpenCode.
@@ -547,8 +555,9 @@ It reports relative entries and exits with code 1 on failure. CI runs the
 controls on separate copies with synthetic defects before the example.
 
 `examples/synthetic.html` is the project's own test fixture. Review its origin
-and contents before updating its digest. The package is private. Passing the
-audit does not grant a license to redistribute it.
+and contents before updating its digest. The audit checks that the installed
+MIT license matches the checkout. The package is marked private to prevent
+accidental npm publication.
 
 ### Review the language before release
 
