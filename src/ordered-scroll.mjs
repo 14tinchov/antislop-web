@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import pngjs from 'pngjs';
 import { sampleCSSHints } from './animation-css-hints.mjs';
 import { probePaintedInteraction } from './animation-painted-probe.mjs';
-import { sceneTarget, stalledInput, swipeScene, targetSelection } from './scene-input.mjs';
+import { sceneTarget, stalledInput, swipeScene, targetSelection, uncertainTarget, unverifiedTarget } from './scene-input.mjs';
 import { startMotionRecording } from './motion-recording.mjs';
 import { observeEntry } from './entry-availability.mjs';
 const { PNG } = pngjs;
@@ -181,7 +181,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   const paintedInteractions = [];
   let expectedViewport, cssHints, lateInteractionReplay, consent;
   let termination = 'limit';
-  let cdp, failure, motionVideo, inputMethod;
+  let cdp, failure, motionVideo, inputMethod, ownership;
   try {
     recording?.event('navigation-start');
     const response = await page.goto(target.href, { waitUntil:'domcontentloaded', timeout:25000 });
@@ -200,6 +200,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     cssHints = await page.evaluate(sampleCSSHints);
     cdp = profile === 'mobile' ? await context.newCDPSession(page) : null;
     const surface = await sceneTarget(page, Math.round(width / 2), height / 2);
+    if (!surface) return { status: 'partial', termination: 'stalled', reason: uncertainTarget, frames };
     const panels = await page.evaluateHandle(consentPanels);
     const sample = async (phase, input, screenshot = false) => {
       if (page.url() !== initialUrl) throw Error('URL changed during ordered scroll');
@@ -246,6 +247,11 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       if (!await gesture(delta, stalls > 0 && current.y < current.max - 4)) { termination='stalled'; break; }
       current = await sample('forward',delta,i<5||i%3===0);
       if (current.root !== previous.root) { termination='root-changed'; break; }
+      if (current.root === 'nested' && current.max > 0 && current.y >= current.max) {
+        await settle();
+        current = await sample('settled', 0);
+        if (current.y >= current.max) { termination = 'bottom'; break; }
+      }
       stalls = Math.abs(current.y-previous.y)<2 ? stalls+1 : 0;
       if (stalls>=2) { termination=current.max>0&&Math.abs(current.y-current.max)<4?'bottom':'stalled'; break; }
       if (!paintedInteractions.length) {
@@ -271,7 +277,9 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
         current=await sample('return',-back);
       }
     }
-    await sample('end',0,true); recording?.event('traversal-end',{termination});
+    await sample('end',0,true);
+    ownership = await surface.evidence();
+    recording?.event('traversal-end',{termination});
     // Separate replay after the original temporal trace; only local fixture captures.
     if(target.protocol==='file:') lateInteractionReplay=await probeLateControls(page,frames,profile,{panels});
   } catch (error) {
@@ -284,5 +292,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   if(failure)return { status:frames.length?'partial':'unavailable',termination,inputMethod,reason:failure,expectedViewport,cssHints,consent,paintedInteractions,frames,...(motionVideo&&{motionVideo}),...(lateInteractionReplay&&{lateInteractionReplay}) };
   const stationaryPaint=await sampleStationaryPaint(frames,out,profile);
   const viewportDrift=frames.some(f=>f.horizontalOverflow>1||f.viewport.some((v,i)=>Math.abs(v-expectedViewport[i])>1));
-  return { status:termination==='bottom'&&!viewportDrift?'captured':'partial', termination, ...(termination==='stalled'&&{reason:stalledInput}), targetSelection, inputMethod, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
+  const trace = { targetSelection, ownership, frames };
+  const reason = termination === 'stalled' ? stalledInput : unverifiedTarget(trace) ? uncertainTarget : null;
+  return { ...trace, status:termination==='bottom'&&!viewportDrift&&!reason?'captured':'partial', termination, ...(reason&&{reason}), inputMethod, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
 }

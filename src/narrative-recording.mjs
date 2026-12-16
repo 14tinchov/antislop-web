@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { observeConsent } from './editorial-state.mjs';
 import { observeEntry } from './entry-availability.mjs';
-import { sceneTarget, stalledInput, targetSelection } from './scene-input.mjs';
+import { sceneTarget, stalledInput, targetSelection, uncertainTarget, unverifiedTarget } from './scene-input.mjs';
 
 export function narrativeCoverage(samples, inputs, viewport, termination) {
   const first = samples[0], last = samples.at(-1);
@@ -31,7 +31,7 @@ export async function captureNarrativeVideo(context, target, out, {
   const page = await context.newPage(), video = page.video(), start = performance.now();
   const { width, height } = page.viewportSize(), viewport = [width, height];
   const samples = [], inputs = [];
-  let termination = 'limit', reason, saved = false, timer, pending, surface;
+  let termination = 'limit', reason, saved = false, timer, pending, surface, ownership;
   const errors = [];
   page.on('pageerror', error => errors.push(String(error.message).slice(0, 300)));
   const x = Math.round(width * .15), y = Math.round(height * .60);
@@ -63,7 +63,9 @@ export async function captureNarrativeVideo(context, target, out, {
     await page.waitForTimeout(settleMs);
     if ((await observeEntry(page)).status !== 'available-candidate') throw Error('Entry availability unresolved');
     await observeConsent(page).catch(() => {});
-    surface = await sceneTarget(page, x, y);
+    surface = await sceneTarget(page, Math.round(width / 2), height / 2);
+    if (!surface) return { version: 1, status: 'partial', termination: 'stalled', reason: uncertainTarget,
+      coverage: narrativeCoverage(samples, inputs, viewport, 'stalled'), samples, inputs, viewport };
     const cdp = await context.newCDPSession(page);
     let previous = await sample(), stalls = 0, footerHits = 0, checked = samples.length;
     const virtual = previous.max <= 2;
@@ -100,6 +102,7 @@ export async function captureNarrativeVideo(context, target, out, {
     await pending;
     await page.waitForTimeout(800);
     await sample();
+    if (!virtual) ownership = await surface.evidence();
     if (!virtual && termination === 'stalled') reason = stalledInput;
   } catch (error) {
     termination = 'error';
@@ -117,9 +120,14 @@ export async function captureNarrativeVideo(context, target, out, {
     }
   }
   const coverage = narrativeCoverage(samples, inputs, viewport, termination);
+  const trace = { targetSelection, ownership, samples, inputs, termination, coverage };
+  if (coverage.coordinate === 'native' && unverifiedTarget(trace)) {
+    coverage.complete = false;
+    reason ??= uncertainTarget;
+  }
   if (errors.length) coverage.complete = false;
   return { version: 1, status: saved ? coverage.complete ? 'captured' : 'partial' : 'unavailable',
-    termination, ...(reason && { reason }), ...(saved && { video: filename }), targetSelection, viewport, samples, inputs,
-    coverage, errors, durationMs: Math.round(performance.now() - start),
+    ...trace, ...(reason && { reason }), ...(saved && { video: filename }), viewport,
+    errors, durationMs: Math.round(performance.now() - start),
     limitations: 'Forward-only desktop wheel traversal; asynchronous geometry samples and approximate video clock. Region visitation does not prove painted visibility, interaction coverage, or continuous motion fidelity.' };
 }

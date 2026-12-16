@@ -1,10 +1,82 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'flow-v9';
+export const targetSelection = 'flow-v10';
+export const uncertainTarget = 'Could not verify that native input advanced the intended content.';
+
+function legacyDocumentMoved(first, last) {
+  const travel = last.y - first.y;
+  if (first.root !== 'document' || !(travel > 0) || !first.viewport) return false;
+  if (!Array.isArray(first.regions) || !Array.isArray(last.regions)) return false;
+  return first.regions.some(region => {
+    if (!Number.isInteger(region?.id) || !Array.isArray(region.box)) return false;
+    const end = last.regions.find(other => other?.id === region.id);
+    if (!Array.isArray(end?.box)) return false;
+    const [left, top, width, height] = region.box;
+    const center = first.viewport[0] / 2;
+    return left <= center && left + width >= center && top + height > first.viewport[1] &&
+      Math.abs(top - end.box[1] - travel) <= 2;
+  });
+}
 
 export function unverifiedTarget(trace) {
-  const first = trace.frames?.[0] ?? trace.samples?.[0];
+  const samples = trace.frames ?? trace.samples;
+  const first = samples?.[0], last = samples?.at(-1);
   if (trace.targetSelection === undefined) return first?.root === 'nested';
-  return trace.targetSelection !== targetSelection;
+  if (!first || !last) return true;
+  if (trace.termination === 'footer-observed' && trace.coverage?.coordinate === 'visual-regions')
+    return !['flow-v9', targetSelection].includes(trace.targetSelection);
+  if (trace.targetSelection === 'flow-v9') return !legacyDocumentMoved(first, last);
+  const proof = trace.ownership;
+  const travel = last.y - first.y;
+  const inputs = trace.frames ?? trace.inputs;
+  return trace.targetSelection !== targetSelection || proof?.state !== 'supported' ||
+    proof.root !== first.root || !(travel > 0) || !(Math.abs(proof.contentShift - travel) <= 2) ||
+    !Array.isArray(inputs) || !inputs.some(row => (row?.input ?? row?.delta) > 0);
+}
+
+function watchContent(root) {
+  const doc = document.scrollingElement ?? document.documentElement;
+  const nested = root !== doc;
+  const container = nested ? root : document.body;
+  const anchors = [];
+  for (const node of container.childNodes) {
+    let anchor = node;
+    if (node.nodeType === Node.TEXT_NODE && node.data.trim()) {
+      anchor = document.createRange();
+      anchor.selectNodeContents(node);
+    } else if (node.nodeType !== Node.ELEMENT_NODE ||
+      ['fixed', 'sticky'].includes(getComputedStyle(node).position)) continue;
+    const box = anchor.getBoundingClientRect();
+    if (box.width && box.height) anchors.push({ node, anchor, top: box.top });
+    if (anchors.length === 12) break;
+  }
+  const start = root.scrollTop, pageStart = doc.scrollTop;
+  let state = 'pending', input = false;
+  const markInput = event => { if (event.isTrusted) input = true; };
+  for (const type of ['wheel', 'touchmove'])
+    window.addEventListener(type, markInput, { capture: true, passive: true });
+  document.addEventListener('scroll', event => {
+    if (state === 'contradicted') return;
+    if (nested && doc.scrollTop !== pageStart) state = 'contradicted';
+    else if (event.target === (nested ? root : document) && root.scrollTop > start)
+      state = input ? 'supported' : 'contradicted';
+  }, true);
+  const observer = new MutationObserver(records => {
+    if (records.some(record => [...record.removedNodes].some(node => node.contains(root)))) state = 'contradicted';
+  });
+  observer.observe(document, { childList: true, subtree: true });
+  return () => {
+    observer.disconnect();
+    const travel = root.scrollTop - start;
+    if (!root.isConnected || (nested && doc.scrollTop !== pageStart)) return { state: 'contradicted' };
+    if (state !== 'supported') return { state };
+    for (const { node, anchor, top } of anchors) {
+      if (!container.contains(node)) continue;
+      const contentShift = top - anchor.getBoundingClientRect().top;
+      if (travel > 0 && contentShift > 0 && Math.abs(contentShift - travel) <= 2)
+        return { state: 'supported', root: nested ? 'nested' : 'document', contentShift };
+    }
+    return { state: 'pending' };
+  };
 }
 
 export async function sceneTarget(page, x, y) {
@@ -14,15 +86,18 @@ export async function sceneTarget(page, x, y) {
     let fixedRoot, layer;
     for (const hit of document.elementsFromPoint(x, y)) {
       if (hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) continue;
-      let nested, fixed;
+      let nested, fixed, scrollable;
       for (let el = hit; el && el !== doc; el = el.parentElement) {
         if (viewportBody && el === document.body) break;
         const style = getComputedStyle(el);
-        if (!nested && /^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25)
-          nested = el;
+        if (/^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight) {
+          scrollable ??= el;
+          if (el.scrollHeight > el.clientHeight + innerHeight * .25) nested ??= el;
+        }
         if (style.position === 'fixed') { fixed = el; break; }
       }
       if (fixed) {
+        nested ??= scrollable;
         if (nested) { fixedRoot = nested; layer = fixed; }
         continue;
       }
@@ -31,57 +106,92 @@ export async function sceneTarget(page, x, y) {
     }
     if (!fixedRoot) return doc;
     const surface = fixedRoot.getBoundingClientRect();
-    const overlaps = box => box.right > surface.left && box.left < surface.right;
-    function contentBounds(node) {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      return range.getBoundingClientRect();
+    const range = document.createRange();
+    function intersect(a, b) {
+      const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right);
+      const top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom);
+      if (left < right && top < bottom) return { left, right, top, bottom };
     }
-    function underneath(el, box) {
-      const x = (Math.max(box.left, surface.left) + Math.min(box.right, surface.right)) / 2;
-      const y = (Math.max(box.top, surface.top) + Math.min(box.bottom, surface.bottom)) / 2;
-      const stack = document.elementsFromPoint(x, y);
-      const panel = stack.indexOf(fixedRoot);
-      return panel >= 0 && stack.indexOf(el) > panel;
+    function paintOrder(el, box) {
+      const stack = document.elementsFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+      const panel = stack.indexOf(fixedRoot), content = stack.indexOf(el);
+      if (panel < 0 || content < 0) return 'unknown';
+      return content > panel ? 'behind' : 'ahead';
     }
-    function behindPanel(el, box) {
-      if (!overlaps(box) || box.top >= surface.bottom || box.bottom <= surface.top) return false;
-      if (box.left >= surface.left && box.right <= surface.right && box.bottom < innerHeight) return false;
-      return underneath(el, box);
-    }
-    function inlineBehind(child) {
-      if (getComputedStyle(child).display !== 'inline') return false;
-      const box = child.getBoundingClientRect();
-      return !overlaps(box) || underneath(child, box);
-    }
-    function continuesBehind(el, paddingEdge = 0, bottom = 0) {
-      if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
-        const box = contentBounds(el);
-        return overlaps(box) && (box.bottom > innerHeight ||
-          paddingEdge > innerHeight && behindPanel(el.parentElement, box));
-      }
-      if (el.nodeType !== Node.ELEMENT_NODE || el === layer) return false;
+    function* fragments(el, clip, flow, padding = 0) {
       const style = getComputedStyle(el);
-      if (el.contains(layer)) {
-        if (parseFloat(style.paddingBottom) > 0) paddingEdge = Math.max(paddingEdge, el.getBoundingClientRect().bottom);
-      } else {
-        if (style.position === 'fixed' || style.display === 'none') return false;
-        if (style.position === 'absolute') paddingEdge = 0;
-        const box = el.getBoundingClientRect();
-        if (paddingEdge > innerHeight && behindPanel(el, box)) {
-          if (box.bottom >= innerHeight && [...el.children].every(inlineBehind)) return true;
-          if (!el.childElementCount && overlaps(contentBounds(el))) return true;
-        }
-        const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
-        bottom = Math.max(bottom, box.bottom + overflow);
-        if (!el.childElementCount || style.overflowY !== 'visible')
-          return overlaps(box) && bottom > innerHeight;
+      if (style.position === 'fixed' || style.display === 'none' || style.opacity === '0' ||
+          style.contentVisibility === 'hidden') return;
+      const box = el.getBoundingClientRect();
+      if (style.position === 'absolute') { flow = undefined; padding = 0; }
+      if (!(viewportBody && el === document.body) && style.display !== 'inline') {
+        clip = intersect(clip, {
+          left: style.overflowX === 'visible' ? clip.left : box.left + el.clientLeft,
+          right: style.overflowX === 'visible' ? clip.right : box.left + el.clientLeft + el.clientWidth,
+          top: style.overflowY === 'visible' ? clip.top : box.top + el.clientTop,
+          bottom: style.overflowY === 'visible' ? clip.bottom : box.top + el.clientTop + el.clientHeight,
+        });
+        if (!clip) return;
       }
-      return [...el.childNodes].some(child => continuesBehind(child, paddingEdge, bottom));
+      if (parseFloat(style.paddingBottom) > 0) padding = Math.max(padding, Math.min(box.bottom, clip.bottom));
+      if (style.display !== 'inline' && style.display !== 'contents' && !el.contains(layer)) {
+        flow = { el, box: intersect(box, clip), end: Math.max(flow?.end ?? 0, Math.min(box.bottom, clip.bottom)) };
+      }
+      const children = [...el.childNodes].filter(child => {
+        if (child.nodeType === Node.TEXT_NODE) return child.data.trim();
+        if (child.nodeType !== Node.ELEMENT_NODE) return false;
+        const css = getComputedStyle(child);
+        return css.display !== 'none' && css.position !== 'fixed';
+      });
+      const inline = children.every(child => child.nodeType === Node.TEXT_NODE || getComputedStyle(child).display === 'inline');
+      function* observe(rects) {
+        if (style.visibility !== 'visible') return;
+        for (const rect of rects) {
+          const fragment = intersect(rect, clip);
+          if (!fragment) continue;
+          const section = inline ? flow?.box : undefined;
+          const overlap = intersect(fragment, surface);
+          const aligned = section && section.left <= x && x < section.right && section.top <= y && y < section.bottom &&
+            intersect({ ...section, top: fragment.top, bottom: fragment.bottom }, surface);
+          const paint = overlap ? paintOrder(el, overlap) : aligned && paintOrder(flow.el, aligned);
+          yield { fragment, section, paint, end: inline ? flow?.end : undefined, padding };
+        }
+      }
+      const paintedBlock = flow?.el === el && (style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)') &&
+        (box.bottom > innerHeight || box.top <= y && y < box.bottom);
+      if (paintedBlock || el.matches('img,video,canvas,svg,iframe'))
+        yield* observe([box]);
+      for (const child of children) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          range.selectNodeContents(child);
+          yield* observe(range.getClientRects());
+        } else {
+          const trailing = inline || child === children.at(-1);
+          yield* fragments(child, clip, trailing ? flow : undefined, trailing ? padding : 0);
+        }
+      }
     }
-    return continuesBehind(document.body) ? doc : fixedRoot;
+    function continuation({ fragment, section, paint, end, padding }) {
+      const lane = section || fragment;
+      if (lane.right <= surface.left || lane.left >= surface.right || paint === 'ahead') return 'shell';
+      if (fragment.top >= innerHeight) return 'page';
+      if (!paint) return 'shell';
+      const exposed = lane.left < surface.left || lane.right > surface.right;
+      if (fragment.bottom > innerHeight || end > innerHeight || padding > innerHeight && (exposed || end >= innerHeight))
+        return paint === 'behind' ? 'page' : 'unknown';
+      return 'shell';
+    }
+    let target = fixedRoot;
+    for (const observation of fragments(document.body, { left: 0, right: innerWidth, top: 0, bottom: Infinity })) {
+      const ownership = continuation(observation);
+      if (ownership === 'page') return doc;
+      if (ownership === 'unknown') target = null;
+    }
+    return target;
   }, { x, y });
 
+  if (!root.asElement()) return null;
+  const witness = await root.evaluateHandle(watchContent);
   let index = 0;
   async function point(distance = 0, retry = false) {
     const candidate = await root.evaluate((root, { x, y, distance, start }) => {
@@ -113,7 +223,7 @@ export async function sceneTarget(page, x, y) {
     if (candidate) index = candidate.index;
     return candidate;
   }
-  return { root, point };
+  return { root, point, evidence: () => witness.evaluate(read => read()) };
 }
 
 export async function wheelScene(page, delta, settleMs) {
