@@ -24,6 +24,8 @@ export function consentPanels() {
   const explicit = value => notice.test(value) || heading.test(value);
   const isChoice = control => visible(control) &&
     choice.test((control.ariaLabel || control.innerText || control.value || '').trim());
+  const policyLink = control => control.matches('a[href]') &&
+    /^(?:privacy(?: policy)?|cookie policy|privacidad)$/i.test(control.innerText.trim());
   const panels = [];
   for (const el of [...document.querySelectorAll('body *')].reverse()) {
     const dialog = el.matches('dialog,[role="dialog"]');
@@ -46,13 +48,14 @@ export function consentPanels() {
       panel = signal.parentElement;
       while (panel !== el) {
         const parent = panel.parentElement;
-        const outside = selector => [...parent.querySelectorAll(selector)].filter(node => !panel.contains(node));
-        if (outside('article,main,header,[role="banner"]').length) break;
-        if (outside('nav,[role="navigation"]').some(nav =>
-          !/^(?:privacy(?: policy)?|cookie policy|privacidad)$/i.test(nav.innerText.trim()))) break;
-        const siblings = outside(controls);
+        if (parent.querySelector('article,main')) break;
+        const siblings = [...parent.querySelectorAll(controls)].filter(node => !panel.contains(node) && !policyLink(node));
+        if (siblings.some(node => {
+          const group = node.closest('header,nav,[role="navigation"],[role="banner"]');
+          return group && group !== parent && parent.contains(group) && !isChoice(node);
+        })) break;
         if (panel.matches('[role="region"],section[aria-label],section[aria-labelledby]') &&
-            panel.querySelector(controls) && !siblings.some(isChoice)) break;
+            !siblings.some(isChoice)) break;
         if (parent.matches('header,[role="banner"]') && siblings.some(control => !isChoice(control))) break;
         panel = parent;
       }
