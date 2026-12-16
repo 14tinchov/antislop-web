@@ -1,13 +1,87 @@
+export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
+
+export async function sceneTarget(page, x, y) {
+  const root = await page.evaluateHandle(({ x, y }) => {
+    const doc = document.scrollingElement ?? document.documentElement;
+    const viewportBody = getComputedStyle(document.documentElement).overflow === 'visible';
+    let fixedRoot, layer;
+    for (const hit of document.elementsFromPoint(x, y)) {
+      if (hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) continue;
+      let nested, fixed;
+      for (let el = hit; el && el !== doc; el = el.parentElement) {
+        if (viewportBody && el === document.body) break;
+        const style = getComputedStyle(el);
+        if (!nested && /^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25)
+          nested = el;
+        if (style.position === 'fixed') { fixed = el; break; }
+      }
+      if (fixed) {
+        if (nested) { fixedRoot = nested; layer = fixed; }
+        continue;
+      }
+      if (nested) return nested;
+      if (!fixedRoot) return doc;
+    }
+    if (!fixedRoot) return doc;
+    const surface = fixedRoot.getBoundingClientRect();
+    function continuesBehind(el, bottom = 0) {
+      const style = getComputedStyle(el);
+      if (style.position === 'fixed' || style.display === 'none') return false;
+      const box = el.getBoundingClientRect();
+      const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+      bottom = Math.max(bottom, box.bottom + overflow);
+      if (!el.childElementCount || style.overflowY !== 'visible')
+        return box.right > surface.left && box.left < surface.right && bottom > innerHeight;
+      return [...el.children].some(child => continuesBehind(child, bottom));
+    }
+    for (let branch = layer; branch && branch !== document.body; branch = branch.parentElement) {
+      for (const sibling of branch.parentElement.children) {
+        if (sibling !== branch && continuesBehind(sibling)) return doc;
+      }
+    }
+    return fixedRoot;
+  }, { x, y });
+
+  let index = 0;
+  async function point(distance = 0, retry = false) {
+    const candidate = await root.evaluate((root, { x, y, distance, start }) => {
+      const points = [[x, y]];
+      for (const row of [.75, .25, .5]) for (const column of [.9, .1, .5])
+        points.push([Math.round(column * innerWidth), Math.round(row * innerHeight)]);
+      let fallback = null;
+      for (let i = 0; i < points.length; i++) {
+        const index = (start + i) % points.length;
+        const [x, center] = points[index], y = center + distance / 2;
+        if (y <= 0 || y >= innerHeight || y - distance <= 0 || y - distance >= innerHeight) continue;
+        let el = document.elementFromPoint(x, y), indirect = false;
+        while (el && el !== root) {
+          const style = getComputedStyle(el);
+          const viewportBody = el === document.body && getComputedStyle(document.documentElement).overflow === 'visible';
+          if (!viewportBody && /^(auto|scroll)$/.test(style.overflowY)) {
+            if (style.overscrollBehaviorY !== 'auto') break;
+            if (el.scrollHeight > el.clientHeight) indirect = true;
+          }
+          if (style.position === 'fixed') indirect = true;
+          el = el.parentElement;
+        }
+        if (el !== root) continue;
+        if (!indirect) return { x, y, index };
+        fallback ??= { x, y, index };
+      }
+      return fallback;
+    }, { x, y, distance, start: index + Number(retry) });
+    if (candidate) index = candidate.index;
+    return candidate;
+  }
+  return { root, point };
+}
+
 export async function wheelScene(page, delta, settleMs) {
   await page.mouse.wheel(0, delta);
   await page.waitForTimeout(settleMs);
 }
 
-export async function swipeScene(page, cdp, delta) {
-  const { width, height } = page.viewportSize();
-  const distance = Math.sign(delta) * Math.min(Math.abs(delta), height * .7);
-  const x = Math.round(width / 2);
-  const y = height * .5 + distance / 2;
+export async function swipeScene(page, cdp, distance, { x, y }) {
   const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
   await send('touchStart', [{ x, y }]);
   for (let step = 1; step <= 8; step++) {

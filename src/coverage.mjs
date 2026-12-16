@@ -1,4 +1,5 @@
 import { navigationFact } from './editorial-state.mjs';
+import { traversalGap } from './scroll-journey.mjs';
 
 const measurements = {
   opening: 'Capture visible content at the top after entry settles.',
@@ -92,8 +93,8 @@ function assessProfile(name, run, settings) {
     viewport: state(true, 'Visible samples match the requested viewport.', viewportGap),
     scroll: phase(true, paired(checkpoints, c => c?.late?.scrollY),
       'Checkpoints show scroll displacement.', 'No confirmed displacement between checkpoints.'),
-    orderedScroll: phase(ordered, traversal?.status === 'captured' && traversal.termination === 'bottom' &&
-      !traversal.viewportDrift && matches(traversal.expectedViewport, size) && paired(traversal.frames, f => f?.y),
+    orderedScroll: phase(ordered, !traversalGap(traversal) &&
+      matches(traversal.expectedViewport, size) && paired(traversal.frames, f => f?.y),
       'Ordered frames show scroll displacement.', 'No complete traversal with observed displacement.'),
     motion: phase(true, checkpoints.some(c => motionPair(c?.early, c?.late)),
       'Early and late readings share a checkpoint.', 'No timed checkpoint pair.'),

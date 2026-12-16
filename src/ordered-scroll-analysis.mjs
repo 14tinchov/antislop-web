@@ -1,6 +1,6 @@
 import { complexGraphics, portableStationaryPaint } from './stationary-paint.mjs';
 import { summarizeDifferentialMotion } from './differential-motion.mjs';
-import { scrollJourney, journeyGuidance } from './scroll-journey.mjs';
+import { scrollJourney, journeyGuidance, traversalGap } from './scroll-journey.mjs';
 import { portableTemporalDetails, temporalDetailsForFrames, temporalDetailFrameGroups, gestureGuidance, scrollPaintGuidance } from './portable-temporal-details.mjs';
 import { portableDetailContract, selectDetailFrames, detailContractForFrames, detailGuidance } from './portable-detail-contract.mjs';
 import { portableScrollTranslation, translationGuidance } from './portable-scroll-translation.mjs';
@@ -131,8 +131,9 @@ export function summarizeOrderedScroll(trace){
   const stages=stageMeasurements(frames);
   const stationaryPaint=portableStationaryPaint(trace.stationaryPaint);
   const reachedNativeBottom=trace.termination==='bottom'&&last.max>0;
+  const complete = !traversalGap(trace, frames, viewportDrift);
   const regions=new Map();for(const f of frames)for(const r of f.regions??[]){if(r.tag!=='main'&&(r.textLength>0||r.artCount>0))regions.set(r.id,{tag:r.tag,hasHeading:r.hasHeading,hasContent:true});}
-  return {status:trace.status==='captured'&&reachedNativeBottom&&!viewportDrift?'captured':'partial',termination:trace.termination==='bottom'&&!reachedNativeBottom?'stalled':validTermination.has(trace.termination)?trace.termination:'error',root:first.root,scrollScreens:round(last.max/height),positions:frames.length,possibleGaps:gaps,unstableImages,viewportDrift,expectedViewport:trace.expectedViewport,actualViewport:last.viewport,coverage:reachedNativeBottom&&!gaps&&!unstableImages&&!viewportDrift?'complete-sampled':'partial',regions:[...regions.values()].slice(0,80),
+  return {status:complete?'captured':'partial',termination:trace.termination==='bottom'&&!reachedNativeBottom?'stalled':validTermination.has(trace.termination)?trace.termination:'error',root:first.root,scrollScreens:round(last.max/height),positions:frames.length,possibleGaps:gaps,unstableImages,viewportDrift,expectedViewport:trace.expectedViewport,actualViewport:last.viewport,coverage:complete&&!unstableImages?'complete-sampled':'partial',regions:[...regions.values()].slice(0,80),
     ...(stages&&{stageMeasurements:stages}),...(trace.motionVideo&&{motionVideo:summarizeMotionRecording(trace.motionVideo)}),
     centralPaintSequence:frames.filter(f=>f.centralPaint&&f.image&&(!Number.isFinite(f.afterY)||Math.abs(f.afterY-f.y)<=12)).slice(0,64).map(f=>({frame:f.id,at:round(f.y/height),phase:f.phase,palette:safePalette(f.centralPaint,5)})),
     surfaceSequence:frames.filter(f=>f.surfacePalette&&['opening','forward','end'].includes(f.phase)).map(f=>({frame:f.id,at:round(f.y/height),palette:safePalette(f.surfacePalette)})),
