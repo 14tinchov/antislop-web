@@ -1,5 +1,6 @@
 import { navigationFact } from './editorial-state.mjs';
 import { traversalGap } from './scroll-journey.mjs';
+import { unverifiedTarget } from './scene-input.mjs';
 
 const measurements = {
   opening: 'Capture visible content at the top after entry settles.',
@@ -108,7 +109,7 @@ function assessProfile(name, run, settings) {
       'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
     narrativeVideo: phase(desktop && (settings.motionVideo === true || settings.narrativeVideo === true),
       narrative?.status === 'captured' && narrative.video && narrative.coverage?.complete &&
-      paired(narrative.samples, s => Number.isFinite(s?.y) && s.ms),
+      !unverifiedTarget(narrative) && paired(narrative.samples, s => Number.isFinite(s?.y) && s.ms),
       'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
     interaction: phase(true, wheel || touch || hover || focus || menu,
       'At least one input has paired observations.', 'No input has paired observations.'),

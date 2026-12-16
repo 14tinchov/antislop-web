@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { observeConsent } from './editorial-state.mjs';
 import { observeEntry } from './entry-availability.mjs';
-import { sceneTarget, stalledInput } from './scene-input.mjs';
+import { sceneTarget, stalledInput, targetSelection } from './scene-input.mjs';
 
 export function narrativeCoverage(samples, inputs, viewport, termination) {
   const first = samples[0], last = samples.at(-1);
@@ -119,7 +119,7 @@ export async function captureNarrativeVideo(context, target, out, {
   const coverage = narrativeCoverage(samples, inputs, viewport, termination);
   if (errors.length) coverage.complete = false;
   return { version: 1, status: saved ? coverage.complete ? 'captured' : 'partial' : 'unavailable',
-    termination, ...(reason && { reason }), ...(saved && { video: filename }), viewport, samples, inputs,
+    termination, ...(reason && { reason }), ...(saved && { video: filename }), targetSelection, viewport, samples, inputs,
     coverage, errors, durationMs: Math.round(performance.now() - start),
     limitations: 'Forward-only desktop wheel traversal; asynchronous geometry samples and approximate video clock. Region visitation does not prove painted visibility, interaction coverage, or continuous motion fidelity.' };
 }

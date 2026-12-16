@@ -72,8 +72,32 @@ test('native journeys around a fixed panel', async t => {
       'body {margin:8px;height:100vh} #app {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['sidebar', `<header><nav>Sidebar</nav></header><div id="app">${sections}</div>`,
       'body {margin:8px;height:100vh} nav {width:72px;height:100vh} #app {position:fixed;inset:0 0 0 80px;overflow:auto}', 'nested'],
+    ...['visible', 'hidden'].map(overflow => [`padded sidebar ${overflow}`, `<header><nav>Sidebar</nav></header>${content}`,
+      `body {margin:8px;height:100vh;padding-bottom:24px;overflow:${overflow}} nav {width:72px;height:100vh}
+       main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested']),
+    ['branded sidebar', `<header>Brand<nav>Sidebar</nav></header>${content}`,
+      `body {margin:8px;height:100vh;padding-bottom:24px;overflow:hidden} nav {width:72px;height:calc(100vh - 24px)}
+       main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested'],
+    ...['visible', 'hidden'].map(overflow => [`brand above app ${overflow}`, `<header>Application name<nav>Sidebar</nav></header>${content}`,
+      `body {margin:8px;height:100vh;padding-bottom:24px;overflow:${overflow}} header {line-height:24px}
+       nav {width:72px;height:calc(100vh - 24px)} main {position:fixed;inset:32px 0 0 80px;overflow:auto}`, 'nested', 432]),
+    ...['visible', 'hidden'].map(overflow => [`separate brand ${overflow}`, `<header>Brand</header><nav>Sidebar</nav>${content}`,
+      `body {margin:8px;height:100vh;padding-bottom:24px;overflow:${overflow}} nav {width:72px;height:calc(100vh - 24px)}
+       main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested']),
     ['app below header', `<header>Title</header><div id="app">${sections}</div>`,
       'body {margin:8px;min-height:100vh;padding:48px 0} #app {position:fixed;inset:48px 0 0;overflow:auto}', 'nested', 448],
+    ['link over app', `<header><a href="/">Application title</a></header><nav>Menu</nav>${content}`,
+      `body {height:100vh;overflow:hidden;padding-bottom:24px} header {height:48px;text-align:center} a {position:relative;z-index:1}
+       nav {position:fixed;inset:48px auto 0 0;width:80px} main {position:fixed;inset:0 0 0 80px;overflow:auto;padding-top:48px}`, 'nested', 448],
+    ['footer link over app', `<footer><a href="/">Contact us</a></footer>${content}`,
+      `body {display:flex;flex-direction:column;justify-content:end;height:100vh;overflow:hidden;padding-bottom:24px}
+       footer {height:24px} a {position:relative;z-index:1} main {position:fixed;inset:0;overflow:auto;padding-bottom:24px}`, 'nested', 424],
+    ['app above footer', `<footer>Footer</footer><main>${sections}</main>`,
+      'body {padding-bottom:24px} footer {position:absolute;bottom:0;height:24px;width:100%} main {position:fixed;inset:0 0 24px;overflow:auto}', 'nested', 424],
+    ['locked flex shell', `<footer>Footer</footer><main>${sections}</main>`,
+      'body {display:flex;flex-direction:column;justify-content:end;height:100vh;overflow:hidden;padding-bottom:24px} footer {height:24px} main {position:fixed;inset:0 0 24px;overflow:auto}', 'nested', 424],
+    ['padding below short content', '<section>Page</section>' + panel,
+      'body {height:400px;padding-bottom:240px} section {height:150px} aside div::after {content:"";display:block;height:800px}', 'document', 240],
     ['locked viewport', `<header>Title</header><div id="app">${sections}</div>`,
       'body {min-height:100vh;padding-top:112px;overflow:hidden} #app {position:fixed;inset:112px 0 0;overflow:auto}', 'nested', 512],
     ['dialog', `<main>${sections}<section>Footer</section></main><div role="dialog">${sections}</div>`,
@@ -83,9 +107,35 @@ test('native journeys around a fixed panel', async t => {
       aside {position:absolute;pointer-events:auto}
       aside div::after {content:"";display:block;height:200vh}`, 'nested'],
   ];
-  for (const [name, markup, css = '', root = 'document', max = 400] of cases) {
+  for (const wrapped of [false, true]) {
+    const bar = tag => wrapped ? `<div><${tag}>Title</${tag}></div>` : `<${tag}>Title</${tag}>`;
+    const prefix = wrapped ? 'wrapped ' : '';
+    cases.push(
+      [`${prefix}header over app`, `${bar('header')}<nav>Menu</nav>${content}`,
+        `body {height:100vh;overflow:hidden;padding-bottom:24px} header {height:48px;position:relative;z-index:1}
+         nav {position:fixed;inset:48px auto 0 0;width:80px} main {position:fixed;inset:0 0 0 80px;overflow:auto;padding-top:48px}`, 'nested', 448],
+      [`${prefix}footer over app`, bar('footer') + content,
+        `body {display:flex;flex-direction:column;justify-content:end;height:100vh;overflow:hidden;padding-bottom:24px}
+         footer {height:24px;position:relative;z-index:1} main {position:fixed;inset:0;overflow:auto;padding-bottom:24px}`, 'nested', 424],
+    );
+  }
+  for (const [layout, body, style] of [
+    ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
+    ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
+    ['wrapped text with padding', '<section><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
+    ['right aligned text with padding', '<section style="text-align:right"><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
+  ]) {
+    for (const locked of [false, true]) for (const recorder of ['desktop', 'desktop narrative', 'mobile']) {
+      const name = `${layout} ${locked ? 'locked' : 'unlocked'} ${recorder}`;
+      const css = `body {${style};overflow:${locked ? 'hidden' : 'visible'}}
+        aside div {line-height:20px} aside div::after {content:"";display:block;height:800px}`;
+      cases.push([name, body + panel, css, 'document', 400, { recorder, locked }]);
+    }
+  }
+  for (const [name, markup, css = '', root = 'document', max = 400, journey] of cases) {
     await t.test(name, async t => {
-      const mobile = name === 'mobile', narrative = name === 'desktop narrative';
+      const recorder = journey?.recorder ?? name;
+      const mobile = recorder === 'mobile', narrative = recorder === 'desktop narrative';
       const context = await browser.newContext({
         viewport, isMobile: mobile, hasTouch: mobile, ...(narrative && { recordVideo: { dir, size: viewport } }),
       });
@@ -100,9 +150,16 @@ test('native journeys around a fixed panel', async t => {
           aside div {height:100%;overflow:auto;overscroll-behavior:contain}
           ${css}
         </style>
-        ${markup}
-        <script>
+        ${markup}<script>
           const panel = document.querySelector('aside');
+          if (window.reportOffsets) {
+            const position = el => [el.scrollTop, el.scrollHeight - el.clientHeight];
+            const report = () => reportOffsets({
+              document: position(document.scrollingElement), panel: position(panel.firstElementChild)
+            });
+            addEventListener('load', report);
+            addEventListener('scroll', report, true);
+          }
           addEventListener('scroll', () => {
             if (panel && (!panel.isConnected || !panel.checkVisibility() || panel.offsetWidth !== 390))
               throw Error('Panel changed');
@@ -113,22 +170,34 @@ test('native journeys around a fixed panel', async t => {
         </script>`);
       const errors = [];
       context.on('weberror', error => errors.push(error.error().message));
+      const url = journey ? new URL('https://journey.test/') : pathToFileURL(file);
+      let offsets;
+      if (journey) {
+        await context.route(url.href, route => route.fulfill({ path: file }));
+        await context.exposeFunction('reportOffsets', value => { offsets = value; });
+      }
       const result = narrative
-        ? await captureNarrativeVideo(context, pathToFileURL(file), dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
-        : await captureOrderedScroll(context, pathToFileURL(file), dir, mobile ? 'mobile' : 'desktop',
+        ? await captureNarrativeVideo(context, url, dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
+        : await captureOrderedScroll(context, url, dir, mobile ? 'mobile' : 'desktop',
           { settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
       const samples = narrative ? result.samples : result.frames;
       const last = samples.at(-1);
       assert.deepEqual(errors, []);
       assert.ok(last, result.reason);
+      if (journey) {
+        assert.deepEqual(offsets, { document: [journey.locked ? 0 : 400, 400], panel: [0, 420] });
+        assert.equal(samples[0].y, 0);
+      }
       assert.equal(last.max, max);
       assert.ok(samples.every(s => s.root === root));
       if (name === 'nested' || name === 'wrapped panel') assert.ok(samples.every(s => s.documentY === 0));
-      if (['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
+      if (journey?.locked || ['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
         assert.equal(result.status, 'partial');
         assert.equal(result.termination, 'stalled');
         assert.equal(last.y, 0);
         assert.ok(result.reason);
+        if (narrative) assert.equal(result.coverage.complete, false);
+        else assert.equal(summarizeOrderedScroll(result).coverage, 'partial');
         return;
       }
       assert.equal(result.termination, 'bottom');

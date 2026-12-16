@@ -1,4 +1,11 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
+export const targetSelection = 'flow-v9';
+
+export function unverifiedTarget(trace) {
+  const first = trace.frames?.[0] ?? trace.samples?.[0];
+  if (trace.targetSelection === undefined) return first?.root === 'nested';
+  return trace.targetSelection !== targetSelection;
+}
 
 export async function sceneTarget(page, x, y) {
   const root = await page.evaluateHandle(({ x, y }) => {
@@ -24,22 +31,55 @@ export async function sceneTarget(page, x, y) {
     }
     if (!fixedRoot) return doc;
     const surface = fixedRoot.getBoundingClientRect();
-    function continuesBehind(el, bottom = 0) {
-      const style = getComputedStyle(el);
-      if (style.position === 'fixed' || style.display === 'none') return false;
-      const box = el.getBoundingClientRect();
-      const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
-      bottom = Math.max(bottom, box.bottom + overflow);
-      if (!el.childElementCount || style.overflowY !== 'visible')
-        return box.right > surface.left && box.left < surface.right && bottom > innerHeight;
-      return [...el.children].some(child => continuesBehind(child, bottom));
+    const overlaps = box => box.right > surface.left && box.left < surface.right;
+    function contentBounds(node) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect();
     }
-    for (let branch = layer; branch && branch !== document.body; branch = branch.parentElement) {
-      for (const sibling of branch.parentElement.children) {
-        if (sibling !== branch && continuesBehind(sibling)) return doc;
+    function underneath(el, box) {
+      const x = (Math.max(box.left, surface.left) + Math.min(box.right, surface.right)) / 2;
+      const y = (Math.max(box.top, surface.top) + Math.min(box.bottom, surface.bottom)) / 2;
+      const stack = document.elementsFromPoint(x, y);
+      const panel = stack.indexOf(fixedRoot);
+      return panel >= 0 && stack.indexOf(el) > panel;
+    }
+    function behindPanel(el, box) {
+      if (!overlaps(box) || box.top >= surface.bottom || box.bottom <= surface.top) return false;
+      if (box.left >= surface.left && box.right <= surface.right && box.bottom < innerHeight) return false;
+      return underneath(el, box);
+    }
+    function inlineBehind(child) {
+      if (getComputedStyle(child).display !== 'inline') return false;
+      const box = child.getBoundingClientRect();
+      return !overlaps(box) || underneath(child, box);
+    }
+    function continuesBehind(el, paddingEdge = 0, bottom = 0) {
+      if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
+        const box = contentBounds(el);
+        return overlaps(box) && (box.bottom > innerHeight ||
+          paddingEdge > innerHeight && behindPanel(el.parentElement, box));
       }
+      if (el.nodeType !== Node.ELEMENT_NODE || el === layer) return false;
+      const style = getComputedStyle(el);
+      if (el.contains(layer)) {
+        if (parseFloat(style.paddingBottom) > 0) paddingEdge = Math.max(paddingEdge, el.getBoundingClientRect().bottom);
+      } else {
+        if (style.position === 'fixed' || style.display === 'none') return false;
+        if (style.position === 'absolute') paddingEdge = 0;
+        const box = el.getBoundingClientRect();
+        if (paddingEdge > innerHeight && behindPanel(el, box)) {
+          if (box.bottom >= innerHeight && [...el.children].every(inlineBehind)) return true;
+          if (!el.childElementCount && overlaps(contentBounds(el))) return true;
+        }
+        const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+        bottom = Math.max(bottom, box.bottom + overflow);
+        if (!el.childElementCount || style.overflowY !== 'visible')
+          return overlaps(box) && bottom > innerHeight;
+      }
+      return [...el.childNodes].some(child => continuesBehind(child, paddingEdge, bottom));
     }
-    return fixedRoot;
+    return continuesBehind(document.body) ? doc : fixedRoot;
   }, { x, y });
 
   let index = 0;

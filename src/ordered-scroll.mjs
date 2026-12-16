@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import pngjs from 'pngjs';
 import { sampleCSSHints } from './animation-css-hints.mjs';
 import { probePaintedInteraction } from './animation-painted-probe.mjs';
-import { sceneTarget, stalledInput, swipeScene } from './scene-input.mjs';
+import { sceneTarget, stalledInput, swipeScene, targetSelection } from './scene-input.mjs';
 import { startMotionRecording } from './motion-recording.mjs';
 import { observeEntry } from './entry-availability.mjs';
 const { PNG } = pngjs;
@@ -284,5 +284,5 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   if(failure)return { status:frames.length?'partial':'unavailable',termination,inputMethod,reason:failure,expectedViewport,cssHints,consent,paintedInteractions,frames,...(motionVideo&&{motionVideo}),...(lateInteractionReplay&&{lateInteractionReplay}) };
   const stationaryPaint=await sampleStationaryPaint(frames,out,profile);
   const viewportDrift=frames.some(f=>f.horizontalOverflow>1||f.viewport.some((v,i)=>Math.abs(v-expectedViewport[i])>1));
-  return { status:termination==='bottom'&&!viewportDrift?'captured':'partial', termination, ...(termination==='stalled'&&{reason:stalledInput}), inputMethod, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
+  return { status:termination==='bottom'&&!viewportDrift?'captured':'partial', termination, ...(termination==='stalled'&&{reason:stalledInput}), targetSelection, inputMethod, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
 }
