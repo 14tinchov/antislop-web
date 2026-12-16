@@ -67,6 +67,16 @@ test('native journeys around a fixed panel', async t => {
       'body {padding-top:90px;overflow:hidden} section {height:200px} nav {position:fixed;inset:45% 0} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
     ['short page', content + panel,
       'section:last-child {height:90px} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
+    ['short painted page', '<section>Opening</section><section></section>' + panel,
+      'section:nth-child(2) {height:40px;background:navy} aside div::after {content:"";display:block;height:200vh}', 'document', 40],
+    ['empty portal inside page', '<section>First section<div id="portal"></div></section>' + panel,
+      'section {height:800px} aside div::after {content:"";display:block;height:800px}'],
+    ['offset panel above a painted page', '<section>First section</section>' + panel,
+      `body {height:400px;padding-bottom:400px} aside {top:48px}
+       aside div::after {content:"";display:block;height:800px}`],
+    ['padded painted section', '<section><h2>Title</h2></section>' + panel,
+      `body {height:400px;padding-bottom:400px} h2 {text-align:right}
+       aside div::after {content:"";display:block;height:200vh}`],
     ['fixed app', `<div id="app">${sections}</div>`, '#app {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['fixed app with margins', `<div id="app">${sections}</div>`,
       'body {margin:8px;height:100vh} #app {position:fixed;inset:0;overflow:auto}', 'nested'],
@@ -75,6 +85,9 @@ test('native journeys around a fixed panel', async t => {
     ...['visible', 'hidden'].map(overflow => [`padded sidebar ${overflow}`, `<header><nav>Sidebar</nav></header>${content}`,
       `body {margin:8px;height:100vh;padding-bottom:24px;overflow:${overflow}} nav {width:72px;height:100vh}
        main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested']),
+    ['painted sidebar wrapper', `<header><nav>Sidebar</nav></header>${content}`,
+      `body {margin:8px;height:100vh;padding-bottom:24px} header {background:white} nav {width:72px;height:100vh}
+       main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested'],
     ['branded sidebar', `<header>Brand<nav>Sidebar</nav></header>${content}`,
       `body {margin:8px;height:100vh;padding-bottom:24px;overflow:hidden} nav {width:72px;height:calc(100vh - 24px)}
        main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested'],
@@ -119,17 +132,50 @@ test('native journeys around a fixed panel', async t => {
          footer {height:24px;position:relative;z-index:1} main {position:fixed;inset:0;overflow:auto;padding-bottom:24px}`, 'nested', 424],
     );
   }
-  for (const [layout, body, style] of [
+  const recorders = ['desktop', 'desktop narrative', 'mobile'];
+  const shell = `<header>Application title</header><nav>Sidebar</nav>${content}`;
+  const shellStyle = `body {margin:8px;height:100vh;padding-bottom:24px}
+    header {height:48px} nav {width:72px;height:calc(100vh - 48px)}
+    main {position:fixed;inset:48px 0 0 80px;overflow:auto}`;
+  const appStart = { document: [0, 40], main: [0, 448], lastVisible: false };
+  const appEnd = { document: [0, 40], main: [448, 448], lastVisible: true };
+  const panelStyle = 'aside div {line-height:20px} aside div::after {content:"";display:block;height:800px}';
+  for (const recorder of recorders) {
+    for (const overflow of ['visible', 'hidden']) {
+      cases.push([`combined shell ${overflow} ${recorder}`, shell,
+        `${shellStyle} body {overflow:${overflow}}`, 'nested', 448, { recorder, end: appEnd }]);
+    }
+    cases.push([`40px page ${recorder}`, content + panel,
+      `${panelStyle} section:last-child {height:40px}`, 'document', 40, { recorder }]);
+    cases.push([`ambiguous layers ${recorder}`, '<section>Page</section>' + panel,
+      `${panelStyle} section {height:800px;pointer-events:none}`, null, 0, { recorder }]);
+    cases.push([`unexplained document range ${recorder}`, panel,
+      `${panelStyle} body {height:800px}`, null, 0, { recorder }]);
+    if (recorder === 'mobile') continue;
+    for (const [name, onWheel, end] of [
+      ['detached', "document.querySelector('main')?.remove()", { ...appStart, main: null }],
+      ['competing only', 'window.scrollBy(0, innerHeight)', { ...appStart, document: [40, 40] }],
+    ]) {
+      cases.push([`${name} ${recorder}`, content, shellStyle, 'nested', 448, { recorder, onWheel, end }]);
+    }
+  }
+  for (const [layout, body, style, extra = '', panelMax = 420] of [
     ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
     ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
+    ['exposed footer', '<section>First section</section><footer>Read the last section</footer>',
+      'height:400px;padding-bottom:400px', 'footer {width:max-content;margin-left:auto}'],
+    ['transparent section behind offset panel', '<section>First section</section>',
+      'height:400px;padding-bottom:400px', 'aside {top:48px} section {background:none}', 468],
+    ['empty portal after page', '<section>First section</section><div id="portal"></div>', 'height:400px;padding-bottom:400px'],
+    ['out-of-flow footer', '<section>First section</section><footer style="position:absolute;right:0;bottom:0">Copyright</footer>', 'height:400px;padding-bottom:400px'],
+    ['boxless wrapper', '<main style="display:contents"><section>First section</section></main>', 'height:400px;padding-bottom:400px'],
     ['wrapped text with padding', '<section><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
     ['right aligned text with padding', '<section style="text-align:right"><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
   ]) {
-    for (const locked of [false, true]) for (const recorder of ['desktop', 'desktop narrative', 'mobile']) {
+    for (const locked of [false, true]) for (const recorder of recorders) {
       const name = `${layout} ${locked ? 'locked' : 'unlocked'} ${recorder}`;
-      const css = `body {${style};overflow:${locked ? 'hidden' : 'visible'}}
-        aside div {line-height:20px} aside div::after {content:"";display:block;height:800px}`;
-      cases.push([name, body + panel, css, 'document', 400, { recorder, locked }]);
+      const css = `body {${style};overflow:${locked ? 'hidden' : 'visible'}} ${panelStyle} ${extra}`;
+      cases.push([name, body + panel, css, 'document', 400, { recorder, locked, panelMax }]);
     }
   }
   for (const [name, markup, css = '', root = 'document', max = 400, journey] of cases) {
@@ -152,13 +198,23 @@ test('native journeys around a fixed panel', async t => {
         </style>
         ${markup}<script>
           const panel = document.querySelector('aside');
-          if (window.reportOffsets) {
+          function readOffsets() {
             const position = el => [el.scrollTop, el.scrollHeight - el.clientHeight];
-            const report = () => reportOffsets({
-              document: position(document.scrollingElement), panel: position(panel.firstElementChild)
-            });
+            const offsets = { document: position(document.scrollingElement) };
+            if (panel) return { ...offsets, panel: position(panel.firstElementChild) };
+            const main = document.querySelector('main');
+            const hit = document.elementFromPoint(innerWidth / 2, innerHeight - 1);
+            return { ...offsets, main: main && position(main), lastVisible: !!hit.closest('main section:last-child') };
+          }
+          if (window.reportOffsets) {
+            const report = () => reportOffsets(readOffsets());
             addEventListener('load', report);
             addEventListener('scroll', report, true);
+            ${!journey?.onWheel ? '' : `addEventListener('wheel', event => {
+              event.preventDefault();
+              ${journey.onWheel};
+              report();
+            }, { passive: false });`}
           }
           addEventListener('scroll', () => {
             if (panel && (!panel.isConnected || !panel.checkVisibility() || panel.offsetWidth !== 390))
@@ -171,10 +227,19 @@ test('native journeys around a fixed panel', async t => {
       const errors = [];
       context.on('weberror', error => errors.push(error.error().message));
       const url = journey ? new URL('https://journey.test/') : pathToFileURL(file);
-      let offsets;
+      let opening, offsets;
       if (journey) {
         await context.route(url.href, route => route.fulfill({ path: file }));
-        await context.exposeFunction('reportOffsets', value => { offsets = value; });
+        if (markup === shell && recorder === 'desktop') {
+          const page = await context.newPage();
+          await page.goto(url.href);
+          await page.mouse.move(300, 200);
+          await page.mouse.wheel(0, 600);
+          await page.waitForFunction(() => document.querySelector('main').scrollTop > 0);
+          assert.deepEqual(await page.evaluate(() => readOffsets()), appEnd);
+          await page.close();
+        }
+        await context.exposeFunction('reportOffsets', value => { opening ??= value; offsets = value; });
       }
       const result = narrative
         ? await captureNarrativeVideo(context, url, dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
@@ -183,18 +248,33 @@ test('native journeys around a fixed panel', async t => {
       const samples = narrative ? result.samples : result.frames;
       const last = samples.at(-1);
       assert.deepEqual(errors, []);
+      if (root === null) {
+        assert.equal(result.status, 'partial');
+        assert.ok(result.reason);
+        assert.deepEqual(offsets, { document: [0, 400], panel: [0, 420] });
+        if (narrative) assert.equal(result.coverage.complete, false);
+        return;
+      }
       assert.ok(last, result.reason);
       if (journey) {
-        assert.deepEqual(offsets, { document: [journey.locked ? 0 : 400, 400], panel: [0, 420] });
         assert.equal(samples[0].y, 0);
+        if (root === 'nested') assert.deepEqual(opening, appStart);
+        assert.deepEqual(offsets, journey.end ?? { document: [journey.locked ? 0 : max, max], panel: [0, journey.panelMax ?? 420] });
       }
-      assert.equal(last.max, max);
-      assert.ok(samples.every(s => s.root === root));
+      if (journey?.onWheel) {
+        assert.equal(samples[0].root, root);
+        assert.notEqual(result.termination, 'bottom');
+      } else {
+        assert.equal(last.max, max);
+        assert.ok(samples.every(s => s.root === root));
+      }
       if (name === 'nested' || name === 'wrapped panel') assert.ok(samples.every(s => s.documentY === 0));
-      if (journey?.locked || ['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
+      if (journey?.onWheel || journey?.locked || ['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
         assert.equal(result.status, 'partial');
-        assert.equal(result.termination, 'stalled');
-        assert.equal(last.y, 0);
+        if (!journey?.onWheel) {
+          assert.equal(result.termination, 'stalled');
+          assert.equal(last.y, 0);
+        }
         assert.ok(result.reason);
         if (narrative) assert.equal(result.coverage.complete, false);
         else assert.equal(summarizeOrderedScroll(result).coverage, 'partial');

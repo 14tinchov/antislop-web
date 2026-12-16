@@ -119,6 +119,32 @@ test('dropping primary rows invalidates the sampled journey', async () => {
   }
 });
 
+test('the same document travel can expose the last section or leave a fixed app untouched', () => {
+  const viewport = [600, 400];
+  const settings = { fullScroll: true, motionVideo: true, profiles: { desktop: viewport } };
+  for (const moves of [true, false]) {
+    const frames = [0, 40].map((y, id) => ({
+      id, ms: id * 100, phase: id ? 'end' : 'opening', y, max: 40, root: 'document', viewport,
+      regions: [
+        { id: 1, box: [8, 8 - y, 584, 400] },
+        { id: 2, box: [80, 48 - (moves ? y : 0), 520, 352] },
+      ],
+    }));
+    const legacy = { status: 'captured', termination: 'bottom', targetSelection: 'flow-v9' };
+    const orderedScroll = { ...legacy, frames, expectedViewport: viewport, motionVideo: { status: 'captured' } };
+    const narrativeVideo = { ...legacy, samples: frames, video: 'desktop-narrative.webm', coverage: { complete: true } };
+    const desktop = { status: 'captured', viewport, samples: [{ inViewport: true }], orderedScroll, narrativeVideo };
+    const { profiles } = assessCoverage({ runs: { desktop }, settings });
+    for (const phase of ['orderedScroll', 'narrativeVideo'])
+      assert.equal(profiles.desktop[phase].status, moves ? 'measured' : 'unverified');
+    assert.equal(captureGaps('desktop', desktop, settings, { checkOpening: false }).length, moves ? 0 : 2);
+    if (moves) {
+      for (const frame of frames) frame.rows = [{ id: 3, position: 'fixed', box: [80, 48, 520, 352] }];
+      assert.equal(assessCoverage({ runs: { desktop }, settings }).profiles.desktop.orderedScroll.status, 'unverified');
+    }
+  }
+});
+
 test('legacy panel travel cannot prove narrative coverage or qualify for resume', () => {
   const viewport = [800, 600];
   const settings = { fullScroll: true, motionVideo: true, profiles: { desktop: viewport } };

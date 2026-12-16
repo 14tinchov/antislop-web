@@ -122,8 +122,8 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   }
   if (options.motionVideo && name === 'desktop') {
     const video = run.narrativeVideo;
-    if (video?.status !== 'captured') gaps.push(scrollGap('narrative video', video?.termination));
-    else if (unverifiedTarget(video)) gaps.push('narrative video unverified-target');
+    if ((video?.status === 'captured' || video?.termination === 'bottom') && unverifiedTarget(video)) gaps.push('narrative video unverified-target');
+    else if (video?.status !== 'captured') gaps.push(scrollGap('narrative video', video?.termination));
   }
   return gaps;
 }
