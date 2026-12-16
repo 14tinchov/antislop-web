@@ -9,10 +9,44 @@ export const menuObservationMs = menuPhases.reduce((total, [, delay]) => total +
 const safeMenuButton = el => !el.closest('form, label, [form], [formaction], [href], a, input, select, textarea, [contenteditable], [inert], [aria-disabled="true"], :disabled, [type="submit"], [type="reset"]')
   && !el.querySelector('form, label, button, a, input, select, textarea, [contenteditable], [role="button"], [role="link"]');
 
-async function state(page) {
-  return page.evaluate(() => ({
+export function consentPanels() {
+  const visible = el => {
+    const b = el.getBoundingClientRect();
+    return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 && b.top < innerHeight &&
+      b.left < innerWidth && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  };
+  const controls = 'button,[role="button"],input[type="button"],input[type="submit"],a[href]';
+  const choice = /^(?:(?:accept|allow|decline|reject)(?: all| optional| non-essential)?(?: cookies)?|only necessary|manage (?:cookies|preferences)|(?:cookie )?(?:preferences|settings)|(?:aceptar|rechazar)(?: todo| todas)?)$/i;
+  const notice = /(?:^|[.!?:]\s+)(?:we use|this (?:web)?site uses|usamos|utilizamos) (?:third-party |optional |essential )?cookies\b/i;
+  const heading = /^(?:cookie (?:consent|notice|preferences|settings)|consentimiento de cookies)\b/i;
+  const panels = [];
+  for (const el of [...document.querySelectorAll('body *')].reverse()) {
+    if (!el.matches('dialog,[role="dialog"]') && getComputedStyle(el).position !== 'fixed') continue;
+    if (!visible(el) || el.matches('article,main') || el.querySelector('article,main') ||
+        panels.some(panel => el.contains(panel))) continue;
+    const words = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.parentElement.closest(controls) && visible(node.parentElement)) words.push(node.data);
+    }
+    const text = words.join(' ').replace(/\s+/g, ' ').trim();
+    if (heading.test(text) || notice.test(text) || words.some(word => notice.test(word.trim()))) {
+      panels.push(el);
+      continue;
+    }
+    if (!/^(?:cookies?|consentimiento)[.:!?]?$/i.test(text)) continue;
+    const hasChoice = [...el.querySelectorAll(controls)].some(control => visible(control) &&
+      choice.test((control.ariaLabel || control.innerText || control.value || '').trim()));
+    if (hasChoice) panels.push(el);
+  }
+  return panels;
+}
+
+async function state(page, panels, original = panels) {
+  return page.evaluate(({ panels, original }) => ({
     viewport: [innerWidth, innerHeight], scroll: [scrollX, scrollY], height: document.documentElement.scrollHeight,
-    dialogs: [...document.querySelectorAll('[role="dialog"],dialog')].filter(e => {
+    dialogs: [...new Set([...panels, ...original])].filter(e => {
       const b = e.getBoundingClientRect();
       return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 && b.top < innerHeight &&
         b.left < innerWidth && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
@@ -20,20 +54,41 @@ async function state(page) {
       const b = e.getBoundingClientRect();
       return { box: [b.x, b.y, b.width, b.height], buttons: e.querySelectorAll('button').length };
     }).slice(0, 12),
-  }));
+  }), { panels, original });
 }
 
 const comparable = (a, b) => a.viewport.every((n, i) => n === b.viewport[i]) &&
   a.scroll.every((n, i) => Math.abs(n - b.scroll[i]) <= 2) && a.height === b.height;
 
 export async function observeConsent(page, screenshot = async () => null) {
-  const dialog = page.getByRole('dialog').filter({ hasText: consentText });
-  const button = dialog.getByRole('button', { name: rejection }).filter({ visible: true });
-  if (await button.count() !== 1) return { status: 'not-observed' };
-  const el = button.first();
-  if (await el.evaluate(e => e.closest('form') !== null || e.disabled)) return { status: 'not-observed' };
-  const before = await state(page);
-  const beforeScreenshot = await screenshot('consent-before');
+  const panels = await page.evaluateHandle(consentPanels);
+  let buttons = [];
+  try {
+    const before = await state(page, panels);
+    if (!before.dialogs.length) return { status: 'not-observed' };
+    const beforeScreenshot = await screenshot('consent-before');
+    const unresolved = { status: 'changed-or-inconclusive', before, beforeScreenshot };
+    if (before.dialogs.length !== 1) return unresolved;
+    const dialog = page.getByRole('dialog').filter({ hasText: consentText });
+    buttons = await dialog.getByRole('button', { name: rejection }).filter({ visible: true }).elementHandles();
+    if (buttons.length !== 1) return unresolved;
+    const [button] = buttons;
+    if (!await button.evaluate(safeMenuButton)) return unresolved;
+    const label = await button.evaluate((el, panels) => {
+      if (!el.matches('button') || el.closest('dialog,[role="dialog"]') !== panels[0] ||
+          !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
+      const b = el.getBoundingClientRect();
+      if (!el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))) return null;
+      return el.innerText.trim().replace(/\s+/g, ' ');
+    }, panels);
+    if (!rejection.test(label)) return unresolved;
+    return await rejectConsent(page, button, panels, unresolved, screenshot);
+  } finally {
+    await Promise.all([panels, ...buttons].map(handle => handle.dispose()));
+  }
+}
+
+async function rejectConsent(page, el, panels, unresolved, screenshot) {
   const context = page.context();
   const guard = route => {
     const r = route.request();
@@ -43,12 +98,13 @@ export async function observeConsent(page, screenshot = async () => null) {
   try {
     await el.click({ timeout: 1200 });
     await page.waitForTimeout(650);
-    const after = await state(page);
+    const current = await page.evaluateHandle(consentPanels);
+    const after = await state(page, current, panels).finally(() => current.dispose());
     const afterScreenshot = await screenshot('consent-after');
-    return { status: comparable(before, after) && after.dialogs.length < before.dialogs.length ?
-      'dismissed-comparable' : 'changed-or-inconclusive', before, after, beforeScreenshot, afterScreenshot };
+    const dismissed = !after.dialogs.length && comparable(unresolved.before, after);
+    return { ...unresolved, after, afterScreenshot, status: dismissed ? 'dismissed-comparable' : unresolved.status };
   } catch {
-    return { status: 'changed-or-inconclusive', before, beforeScreenshot };
+    return unresolved;
   } finally {
     await context.unroute('**/*', guard);
   }
@@ -60,10 +116,12 @@ export function consentFact(value) {
 }
 
 async function navigationState(page, options = {}) {
-  return page.evaluate(({open,close,trigger,collect,controlled,parents,trackChoices}) => {
+  const panels = await page.evaluateHandle(consentPanels);
+  return page.evaluate(({open,close,trigger,collect,controlled,parents,trackChoices,panels}) => {
     const triggerNames = [new RegExp(open,'i'),new RegExp(close,'i')];
     const candidates = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"],[role="menuitem"]')];
     const controls = candidates.filter(e => {
+      if (panels.some(panel => panel.contains(e))) return false;
       const b = e.getBoundingClientRect();
       const left = Math.max(0,b.left), top = Math.max(0,b.top);
       const right = Math.min(innerWidth,b.right), bottom = Math.min(innerHeight,b.bottom);
@@ -129,7 +187,7 @@ async function navigationState(page, options = {}) {
         [label, element.getAttribute('href'), probe(element).selector, targets.some(target => target.contains(element))]))}),
       ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null}),
       ...(probes && {probes})};
-  }, {open:openMenu.source,close:closeMenu.source,...options});
+  }, {open:openMenu.source,close:closeMenu.source,panels,...options}).finally(() => panels.dispose());
 }
 
 async function withoutPaint(page, selector, clip) {

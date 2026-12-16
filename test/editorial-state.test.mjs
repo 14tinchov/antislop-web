@@ -412,6 +412,10 @@ test('a fixed consent region is observable without granting permission to click'
         assert.equal((await observeConsent(page)).status, status);
         assert.equal(await page.locator('section').count(), 1);
       }
+      await page.setContent(`<section style="position:fixed;bottom:0">We use cookies
+        <button onclick="this.remove()">Menu</button></section>`);
+      await observeNamedNavigation(page, async () => null, width === 390);
+      assert.equal(await page.getByRole('button').count(), 1);
     }
   } finally { await browser.close(); }
 });

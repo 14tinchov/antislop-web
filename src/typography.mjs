@@ -1,9 +1,11 @@
+import { consentPanels } from './editorial-state.mjs';
+
 const roles = ['headline', 'body', 'control'];
 const sampleLimit = 4;
 const faceLimit = 24;
 const round = n => Math.round(n * 100) / 100;
 
-function openingTypography({ roleNames, limit, faceCap, withNodes }) {
+function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
   const roles = Object.fromEntries(roleNames.map(role => [role, []]));
   const heading = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
   const control = 'a[href],button,summary,input,textarea,select,[role="button"],[role="link"],[role="tab"]';
@@ -39,6 +41,7 @@ function openingTypography({ roleNames, limit, faceCap, withNodes }) {
   const scanLimit = 12000;
   for (let i = 0; i < Math.min(elements.length, scanLimit); i++) {
     const node = elements[i];
+    if (panels.some(panel => panel.contains(node))) continue;
     const direct = [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim());
     const field = node.matches('input:not([type="hidden"]),textarea,select');
     if (!direct.length && !field) continue;
@@ -101,7 +104,7 @@ export async function captureTypography(page) {
   try {
     cdp = await page.context().newCDPSession(page);
     const { result } = await cdp.send('Runtime.evaluate', {
-      expression: `(${openingTypography})(${JSON.stringify({ ...options, withNodes: true })})`,
+      expression: `(${openingTypography})({...${JSON.stringify(options)}, withNodes:true, panels:(${consentPanels})()})`,
       objectGroup: 'style-typography',
     });
     const { result: properties } = await cdp.send('Runtime.getProperties', { objectId: result.objectId, ownProperties: true });
@@ -123,7 +126,8 @@ export async function captureTypography(page) {
     }));
   } catch {
     if (!data) {
-      data = await page.evaluate(openingTypography, options).catch(() => null);
+      const panels = await page.evaluateHandle(consentPanels);
+      data = await page.evaluate(openingTypography, { ...options, panels }).catch(() => null);
     }
   } finally {
     await cdp?.detach().catch(() => {});

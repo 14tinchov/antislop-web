@@ -1,5 +1,5 @@
 import { sampleStationaryPaint } from './stationary-paint.mjs';
-import { observeConsent } from './editorial-state.mjs';
+import { consentPanels, observeConsent } from './editorial-state.mjs';
 import { centralPaint } from './painted-trajectory.mjs';
 import { probeLateControls } from './late-detail-probe.mjs';
 import { join } from 'node:path';
@@ -11,7 +11,8 @@ import { startMotionRecording } from './motion-recording.mjs';
 import { observeEntry } from './entry-availability.mjs';
 const { PNG } = pngjs;
 
-export function sampleChoreography(surface) {
+export function sampleChoreography(surface, panels = []) {
+  const editorial = el => !panels.some(panel => panel.contains(el));
   const round = n => Math.round(n * 100) / 100;
   const root = document.scrollingElement ?? document.documentElement;
   const state = window.__antislopOrderedScroll ??= { ids: new WeakMap(), next: 0, root: null };
@@ -25,7 +26,7 @@ export function sampleChoreography(surface) {
   const stageFacts = new Map();
   const supplementalLimit = 160; let supplementalCapped = false;
   const safe = value => String(value ?? '').replace(/url\([^)]*\)/gi, '[resource]').slice(0, 240);
-  const animations = document.getAnimations().slice(0, 250).map(a => ({
+  const animations = document.getAnimations().filter(a => editorial(a.effect?.target)).slice(0, 250).map(a => ({
     target: a.effect?.target instanceof Element ? id(a.effect.target) : null,
     timeline: a.timeline?.constructor?.name ?? null,
     time: typeof a.currentTime === 'number' ? round(a.currentTime) : String(a.currentTime),
@@ -36,6 +37,7 @@ export function sampleChoreography(surface) {
   const runtimeHints = { three: !!window.THREE, gsap: !!window.gsap, scrollTrigger: !!window.ScrollTrigger, lenis: !!window.Lenis };
   let inspected = 0, truncated = false;
   for (const el of document.querySelectorAll('body *')) {
+    if (!editorial(el)) continue;
     if (++inspected > 12000) { supplementalCapped = true; break; }
     const b = bounds(el);
     const vector = el instanceof SVGGeometryElement;
@@ -128,7 +130,7 @@ export function sampleChoreography(surface) {
       pathLengthAttribute: vector && el.hasAttribute('pathLength') ? Number(el.getAttribute('pathLength')) : null,
       pathLength: vector ? (() => { try { return round(el.getTotalLength()); } catch { return null; } })() : null, color: effectiveColor, opacity: Number(css.opacity), transform: css.transform, translate: css.translate, scale: css.scale, position: css.position, fontSize: round(parseFloat(css.fontSize) || 0), clip: safe(css.clipPath), backgroundSize: css.backgroundSize });
   }
-  const regions = [...document.querySelectorAll('main,section,article,footer,[role="region"],[role="contentinfo"]')].slice(0, 80)
+  const regions = [...document.querySelectorAll('main,section,article,footer,[role="region"],[role="contentinfo"]')].filter(editorial).slice(0, 80)
     .map(el => ({ id: id(el), tag: el.localName, box: bounds(el), hasHeading: !!el.querySelector('h1,h2,h3,h4,[role="heading"]'),
       textLength: Math.min(10000, el.innerText?.trim().length ?? 0), artCount: Math.min(100, el.querySelectorAll('img,svg,canvas,video').length),
       ...(stageFacts.get(id(el))??{}) }))
@@ -198,9 +200,10 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     cssHints = await page.evaluate(sampleCSSHints);
     cdp = profile === 'mobile' ? await context.newCDPSession(page) : null;
     const surface = await sceneTarget(page, Math.round(width / 2), height / 2);
+    const panels = await page.evaluateHandle(consentPanels);
     const sample = async (phase, input, screenshot = false) => {
       if (page.url() !== initialUrl) throw Error('URL changed during ordered scroll');
-      const data = await surface.root.evaluate(sampleChoreography);
+      const data = await surface.root.evaluate(sampleChoreography, panels);
       const frame = { id:frames.length, phase, input, ...data, horizontalOverflow:Math.max(0,data.scrollWidth-width) };
       if (screenshot) {
         const name = `${profile}-ordered-scroll-${String(frame.id).padStart(3,'0')}.png`;
@@ -209,7 +212,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
         const png = PNG.sync.read(bytes);
         frame.surfacePalette = surfacePalette(png);
         frame.centralPaint = centralPaint(png);
-        const after = await surface.root.evaluate(sampleChoreography);
+        const after = await surface.root.evaluate(sampleChoreography, panels);
         frame.afterY = after.y; frame.afterClock = after.clock;
       }
       frames.push(frame); recording?.event('ordered-sample',{frame:frame.id,phase,y:frame.y,max:frame.max}); return frame;
@@ -270,7 +273,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     }
     await sample('end',0,true); recording?.event('traversal-end',{termination});
     // Separate replay after the original temporal trace; only local fixture captures.
-    if(target.protocol==='file:') lateInteractionReplay=await probeLateControls(page,frames,profile);
+    if(target.protocol==='file:') lateInteractionReplay=await probeLateControls(page,frames,profile,{panels});
   } catch (error) {
     failure=String(error.message).split('\n')[0]; termination='error';
   } finally {

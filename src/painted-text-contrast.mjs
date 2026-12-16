@@ -24,9 +24,10 @@ export function comparePaintedText(before,hidden,restored,box) {
   if(!total||stable/total<.85||!values.length)return {status:'inconclusive',stableFraction:total?stable/total:0,tiles:values.length};
   return {status:'sampled',stableFraction:Math.round(stable/total*1000)/1000,tiles:values.length,lowestTileP90:Math.min(...values),highestTileP90:Math.max(...values),limitation:'Raster proxy for stable changed pixels, not a WCAG conformance judgment; antialiasing and unrelated paint can affect samples.'};
 }
-export async function measureHeading(page) {
+export async function measureHeading(page, panels) {
   const heading=page.locator('h1').first();
   if(!await heading.count()||!await heading.isVisible())return {status:'unavailable'};
+  if(panels && await heading.evaluate((el, roots) => roots.some(root => root.contains(el)), panels)) return {status:'unavailable'};
   const rect=await heading.boundingBox();
   if(!rect)return {status:'unavailable'};
   const prior=await heading.evaluate(e=>({value:e.style.getPropertyValue('visibility'),priority:e.style.getPropertyPriority('visibility')}));
