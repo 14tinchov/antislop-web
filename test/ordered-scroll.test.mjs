@@ -119,16 +119,38 @@ test('native journeys around a fixed panel', async t => {
          footer {height:24px;position:relative;z-index:1} main {position:fixed;inset:0;overflow:auto;padding-bottom:24px}`, 'nested', 424],
     );
   }
+  const recorders = ['desktop', 'desktop narrative', 'mobile'];
+  const shell = `<header>Application title</header><nav>Sidebar</nav>${content}`;
+  const shellStyle = `body {margin:8px;height:100vh;padding-bottom:24px}
+    header {height:48px} nav {width:72px;height:calc(100vh - 48px)}
+    main {position:fixed;inset:48px 0 0 80px;overflow:auto}`;
+  const appStart = { document: [0, 40], main: [0, 448], lastVisible: false };
+  const appEnd = { document: [0, 40], main: [448, 448], lastVisible: true };
+  const panelStyle = 'aside div {line-height:20px} aside div::after {content:"";display:block;height:800px}';
+  for (const recorder of recorders) {
+    for (const overflow of ['visible', 'hidden']) {
+      cases.push([`combined shell ${overflow} ${recorder}`, shell,
+        `${shellStyle} body {overflow:${overflow}}`, 'nested', 448, { recorder, end: appEnd }]);
+    }
+    cases.push([`40px page ${recorder}`, content + panel,
+      `${panelStyle} section:last-child {height:40px}`, 'document', 40, { recorder }]);
+    if (recorder === 'mobile') continue;
+    for (const [name, onWheel, end] of [
+      ['detached', "document.querySelector('main')?.remove()", { ...appStart, main: null }],
+      ['competing only', 'window.scrollBy(0, innerHeight)', { ...appStart, document: [40, 40] }],
+    ]) {
+      cases.push([`${name} ${recorder}`, content, shellStyle, 'nested', 448, { recorder, onWheel, end }]);
+    }
+  }
   for (const [layout, body, style] of [
     ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
     ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
     ['wrapped text with padding', '<section><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
     ['right aligned text with padding', '<section style="text-align:right"><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
   ]) {
-    for (const locked of [false, true]) for (const recorder of ['desktop', 'desktop narrative', 'mobile']) {
+    for (const locked of [false, true]) for (const recorder of recorders) {
       const name = `${layout} ${locked ? 'locked' : 'unlocked'} ${recorder}`;
-      const css = `body {${style};overflow:${locked ? 'hidden' : 'visible'}}
-        aside div {line-height:20px} aside div::after {content:"";display:block;height:800px}`;
+      const css = `body {${style};overflow:${locked ? 'hidden' : 'visible'}} ${panelStyle}`;
       cases.push([name, body + panel, css, 'document', 400, { recorder, locked }]);
     }
   }
@@ -152,13 +174,23 @@ test('native journeys around a fixed panel', async t => {
         </style>
         ${markup}<script>
           const panel = document.querySelector('aside');
-          if (window.reportOffsets) {
+          function readOffsets() {
             const position = el => [el.scrollTop, el.scrollHeight - el.clientHeight];
-            const report = () => reportOffsets({
-              document: position(document.scrollingElement), panel: position(panel.firstElementChild)
-            });
+            const offsets = { document: position(document.scrollingElement) };
+            if (panel) return { ...offsets, panel: position(panel.firstElementChild) };
+            const main = document.querySelector('main');
+            const hit = document.elementFromPoint(innerWidth / 2, innerHeight - 1);
+            return { ...offsets, main: main && position(main), lastVisible: !!hit.closest('main section:last-child') };
+          }
+          if (window.reportOffsets) {
+            const report = () => reportOffsets(readOffsets());
             addEventListener('load', report);
             addEventListener('scroll', report, true);
+            ${!journey?.onWheel ? '' : `addEventListener('wheel', event => {
+              event.preventDefault();
+              ${journey.onWheel};
+              report();
+            }, { passive: false });`}
           }
           addEventListener('scroll', () => {
             if (panel && (!panel.isConnected || !panel.checkVisibility() || panel.offsetWidth !== 390))
@@ -171,10 +203,19 @@ test('native journeys around a fixed panel', async t => {
       const errors = [];
       context.on('weberror', error => errors.push(error.error().message));
       const url = journey ? new URL('https://journey.test/') : pathToFileURL(file);
-      let offsets;
+      let opening, offsets;
       if (journey) {
         await context.route(url.href, route => route.fulfill({ path: file }));
-        await context.exposeFunction('reportOffsets', value => { offsets = value; });
+        if (markup === shell && recorder === 'desktop') {
+          const page = await context.newPage();
+          await page.goto(url.href);
+          await page.mouse.move(300, 200);
+          await page.mouse.wheel(0, 600);
+          await page.waitForFunction(() => document.querySelector('main').scrollTop > 0);
+          assert.deepEqual(await page.evaluate(() => readOffsets()), appEnd);
+          await page.close();
+        }
+        await context.exposeFunction('reportOffsets', value => { opening ??= value; offsets = value; });
       }
       const result = narrative
         ? await captureNarrativeVideo(context, url, dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
@@ -185,16 +226,24 @@ test('native journeys around a fixed panel', async t => {
       assert.deepEqual(errors, []);
       assert.ok(last, result.reason);
       if (journey) {
-        assert.deepEqual(offsets, { document: [journey.locked ? 0 : 400, 400], panel: [0, 420] });
         assert.equal(samples[0].y, 0);
+        if (root === 'nested') assert.deepEqual(opening, appStart);
+        assert.deepEqual(offsets, journey.end ?? { document: [journey.locked ? 0 : max, max], panel: [0, 420] });
       }
-      assert.equal(last.max, max);
-      assert.ok(samples.every(s => s.root === root));
+      if (journey?.onWheel) {
+        assert.equal(samples[0].root, root);
+        assert.notEqual(result.termination, 'bottom');
+      } else {
+        assert.equal(last.max, max);
+        assert.ok(samples.every(s => s.root === root));
+      }
       if (name === 'nested' || name === 'wrapped panel') assert.ok(samples.every(s => s.documentY === 0));
-      if (journey?.locked || ['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
+      if (journey?.onWheel || journey?.locked || ['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
         assert.equal(result.status, 'partial');
-        assert.equal(result.termination, 'stalled');
-        assert.equal(last.y, 0);
+        if (!journey?.onWheel) {
+          assert.equal(result.termination, 'stalled');
+          assert.equal(last.y, 0);
+        }
         assert.ok(result.reason);
         if (narrative) assert.equal(result.coverage.complete, false);
         else assert.equal(summarizeOrderedScroll(result).coverage, 'partial');

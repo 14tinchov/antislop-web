@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
 import { capture } from '../src/capture.mjs';
 import { observeProfileOpening } from '../src/entry-availability.mjs';
@@ -77,21 +77,27 @@ test('a screenshot failure retains the opening history and original error', asyn
   assert.equal(entry.selected, null);
 });
 
-test('resume retries a legacy nested journey once and reuses the legacy document journey', async t => {
+test('resume retries a false flow-v9 document and a legacy nested journey but reuses a real document', async t => {
   const root = await mkdtemp(join(tmpdir(), 'antislop-resume-scroll-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  let legacyPage = true;
   const server = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(`<!doctype html><meta name="viewport" content="width=device-width">
       <style>
-        body {margin:0;line-height:20px}
-        section {height:100vh}
-        @media (width:600px) {
-          main {position:fixed;inset:0 35% 0 0;overflow:auto;overscroll-behavior:contain}
-          section {height:800px}
-        }
+        body {margin:0}
+        header,aside {display:none}
+        section {height:calc(50vh + 20px)}
+        ${legacyPage ? '' : `@media (width:600px) {
+          body {margin:8px;height:100vh;padding-bottom:24px}
+          header {display:block;height:48px}
+          aside {display:block;width:72px;height:calc(100vh - 48px)}
+          main {position:fixed;inset:48px 0 0 80px;overflow:auto}
+          section {height:100vh}
+        }`}
       </style>
-      <main>Opening<section>Content</section></main>`);
+      <header>Application title</header><aside>Menu</aside>
+      <main><section>Opening</section><section>Last section</section></main>`);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -100,36 +106,76 @@ test('resume retries a legacy nested journey once and reuses the legacy document
   const env = { ...process.env, STYLE_CHROME: '0' };
   const args = [cli, 'extract', url, '--full-scroll', '--viewport', 'desktop=600x400', '--settle-ms', '0'];
   const legacy = join(root, 'legacy');
-  const recovered = join(root, 'recovered');
   await run(process.execPath, [...args, '--out', legacy], { env });
+  legacyPage = false;
   const manifest = async dir => JSON.parse(await readFile(join(dir, 'manifest.json')));
-  const saved = await manifest(legacy);
-  for (const [name, expected] of [['desktop', 'nested'], ['mobile', 'document']]) {
-    const file = `${name}-run.json`;
-    const snapshot = JSON.parse(await readFile(join(legacy, file)));
-    assert.equal(saved.profiles[name].eligible, true);
-    assert.equal(snapshot.run.orderedScroll.frames.at(-1).root, expected);
-    delete snapshot.run.orderedScroll.targetSelection;
-    const bytes = JSON.stringify(snapshot);
-    await writeFile(join(legacy, file), bytes);
-    saved.profiles[name].artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
-  }
-  await writeFile(join(legacy, 'manifest.json'), JSON.stringify(saved));
+  const evidence = async dir => JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
+  const coverage = async dir => {
+    const { stdout } = await run(process.execPath, [cli, 'coverage', dir], { env });
+    return JSON.parse(stdout).profiles;
+  };
+  const corrected = join(root, 'corrected');
+  for (const [from, out, version] of [
+    [legacy, corrected, 'flow-v9'],
+    [corrected, join(root, 'recovered'), undefined],
+  ]) {
+    const saved = await manifest(from);
+    const previous = await evidence(from);
+    for (const name of ['desktop', 'mobile']) {
+      const file = `${name}-run.json`;
+      const snapshot = JSON.parse(await readFile(join(from, file)));
+      assert.equal(saved.profiles[name].eligible, true);
+      const trace = snapshot.run.orderedScroll;
+      assert.equal(trace.status, 'captured');
+      assert.equal(trace.termination, 'bottom');
+      const last = trace.frames.at(-1);
+      assert.deepEqual([last.root, last.y, last.max], name === 'desktop' && !version
+        ? ['nested', 448, 448] : ['document', 40, 40]);
+      trace.targetSelection = version;
+      delete trace.ownership;
+      if (name === 'desktop' && version === 'flow-v9') {
+        for (const frame of trace.frames) frame.regions = trace.frames[0].regions;
+      }
+      previous.runs[name].orderedScroll = trace;
+      const bytes = JSON.stringify(snapshot);
+      await writeFile(join(from, file), bytes);
+      saved.profiles[name].artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
+    }
+    const bytes = gzipSync(JSON.stringify(previous));
+    await writeFile(join(from, 'evidence.json.gz'), bytes);
+    saved.derived['evidence.json.gz'].sha256 = createHash('sha256').update(bytes).digest('hex');
+    await writeFile(join(from, 'manifest.json'), JSON.stringify(saved));
 
-  await run(process.execPath, [...args, '--resume', legacy, '--out', recovered], { env });
-  const { profiles } = await manifest(recovered);
-  assert.equal(profiles.desktop.provenance, 'captured');
-  assert.equal(profiles.mobile.provenance, 'reused');
-  assert.equal(profiles.tablet.provenance, 'reused');
-  const { runs } = JSON.parse(gunzipSync(await readFile(join(recovered, 'evidence.json.gz'))));
-  assert.equal(runs.desktop.orderedScroll.frames.at(-1).root, 'nested');
-  const { stdout } = await run(process.execPath, [cli, 'coverage', recovered], { env });
-  const coverage = JSON.parse(stdout).profiles;
-  assert.equal(coverage.desktop.orderedScroll.status, 'measured');
-  assert.equal(coverage.mobile.orderedScroll.status, 'measured');
-  await run(process.execPath, [...args, '--resume', recovered, '--out', join(root, 'offline')], {
-    env: { ...env, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
-  });
+    await run(process.execPath, [...args, '--resume', from, '--out', out], { env });
+    const { profiles } = await manifest(out);
+    assert.equal(profiles.desktop.provenance, 'captured');
+    assert.equal(profiles.desktop.eligible, true);
+    for (const name of ['mobile', 'tablet']) {
+      assert.equal(profiles[name].provenance, 'reused');
+      assert.deepEqual(profiles[name].artifacts, saved.profiles[name].artifacts);
+    }
+    const prior = await coverage(from);
+    assert.equal(prior.desktop.orderedScroll.status, 'unverified');
+    assert.equal(prior.mobile.orderedScroll.status, 'measured');
+    const { runs } = await evidence(out);
+    assert.equal(runs.mobile.captureId, previous.runs.mobile.captureId);
+    assert.notEqual(runs.desktop.captureId, previous.runs.desktop.captureId);
+    const trace = runs.desktop.orderedScroll;
+    const end = trace.frames.at(-1);
+    assert.deepEqual([end.root, end.y, end.max, end.documentY], ['nested', 448, 448, 0]);
+    const measured = await coverage(out);
+    assert.equal(measured.desktop.orderedScroll.status, 'measured');
+    assert.equal(measured.mobile.orderedScroll.status, 'measured');
+    const offline = `${out}-offline`;
+    await run(process.execPath, [...args, '--resume', out, '--out', offline], {
+      env: { ...env, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
+    });
+    const reused = await manifest(offline);
+    for (const name of ['desktop', 'mobile', 'tablet']) {
+      assert.equal(reused.profiles[name].provenance, 'reused');
+      assert.deepEqual(reused.profiles[name].artifacts, profiles[name].artifacts);
+    }
+  }
 });
 
 test('extract resumes interrupted captures into a new directory', async t => {
