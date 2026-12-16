@@ -430,6 +430,8 @@ test('a fixed consent region is observable without granting permission to click'
         '<div role="region"><header>Privacy choices</header><p>We use cookies</p><footer><button>Accept all</button></footer></div>',
         '<div role="region"><p>We use cookies</p><nav><a href="#">Privacy policy</a><a href="#">Cookie policy</a></nav><button>Accept all</button></div>',
         '<div role="region"><p>We use cookies</p><nav><a href="#">Learn more</a><button>Accept all</button></nav></div>',
+        '<section aria-label="Cookie notice"><p>We use cookies</p><nav><a href="#">Learn more</a></nav><button>Accept all</button></section>',
+        '<section role="region">We <strong>use cookies</strong><button>Accept all</button></section>',
       ]) {
         await page.setContent(`<header style="position:fixed;top:0">
           <nav><a href="#">Settings</a><button>Menu</button></nav><div>${notice}</div></header>`);
@@ -469,7 +471,7 @@ test('consent controls stay out of editorial measurements and both prompts', asy
       <nav><a href="#shop">Shop</a><button>Menu</button></nav>
       <section aria-label="Cookie notice">
         <h2>Cookie notice</h2><p style="font:16px NoticeFont">We use cookies to personalize content.</p>
-        <nav><a href="#">Privacy policy</a></nav>
+        <nav><a href="#">Learn more</a></nav>
         <button id="private-notice" style="font:32px NoticeFont" onfocus="throw Error('notice focused')">OK</button>
       </section>
       </header>
