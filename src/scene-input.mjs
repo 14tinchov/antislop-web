@@ -6,14 +6,17 @@ function legacyDocumentMoved(first, last) {
   const travel = last.y - first.y;
   if (first.root !== 'document' || !(travel > 0) || !first.viewport) return false;
   if (!Array.isArray(first.regions) || !Array.isArray(last.regions)) return false;
-  return first.regions.some(region => {
-    if (!Number.isInteger(region?.id) || !Array.isArray(region.box)) return false;
+  const center = first.viewport[0] / 2;
+  const continuing = first.regions.filter(region => {
+    if (!Array.isArray(region?.box)) return false;
+    const [left, top, width, height] = region.box;
+    return left <= center && left + width >= center && top + height > first.viewport[1];
+  });
+  return continuing.length > 0 && continuing.every(region => {
+    if (!Number.isInteger(region.id)) return false;
     const end = last.regions.find(other => other?.id === region.id);
     if (!Array.isArray(end?.box)) return false;
-    const [left, top, width, height] = region.box;
-    const center = first.viewport[0] / 2;
-    return left <= center && left + width >= center && top + height > first.viewport[1] &&
-      Math.abs(top - end.box[1] - travel) <= 2;
+    return Math.abs(region.box[1] - end.box[1] - travel) <= 2;
   });
 }
 
@@ -33,12 +36,19 @@ export function unverifiedTarget(trace) {
     !Array.isArray(inputs) || !inputs.some(row => (row?.input ?? row?.delta) > 0);
 }
 
-function watchContent(root) {
+function watchContent({ root, witness }) {
   const doc = document.scrollingElement ?? document.documentElement;
   const nested = root !== doc;
   const container = nested ? root : document.body;
   const anchors = [];
-  for (const node of container.childNodes) {
+  function* renderedChildren(parent) {
+    for (const node of parent.childNodes) {
+      if (node.nodeType === Node.ELEMENT_NODE && getComputedStyle(node).display === 'contents')
+        yield* renderedChildren(node);
+      else yield node;
+    }
+  }
+  for (const node of witness ? [witness] : renderedChildren(container)) {
     let anchor = node;
     if (node.nodeType === Node.TEXT_NODE && node.data.trim()) {
       anchor = document.createRange();
@@ -80,7 +90,7 @@ function watchContent(root) {
 }
 
 export async function sceneTarget(page, x, y) {
-  const root = await page.evaluateHandle(({ x, y }) => {
+  const selection = await page.evaluateHandle(({ x, y }) => {
     const doc = document.scrollingElement ?? document.documentElement;
     const viewportBody = getComputedStyle(document.documentElement).overflow === 'visible';
     let fixedRoot, layer;
@@ -101,10 +111,10 @@ export async function sceneTarget(page, x, y) {
         if (nested) { fixedRoot = nested; layer = fixed; }
         continue;
       }
-      if (nested) return nested;
-      if (!fixedRoot) return doc;
+      if (nested) return { root: nested };
+      if (!fixedRoot) return { root: doc };
     }
-    if (!fixedRoot) return doc;
+    if (!fixedRoot) return { root: doc };
     const surface = fixedRoot.getBoundingClientRect();
     const range = document.createRange();
     function intersect(a, b) {
@@ -135,7 +145,10 @@ export async function sceneTarget(page, x, y) {
       }
       if (parseFloat(style.paddingBottom) > 0) padding = Math.max(padding, Math.min(box.bottom, clip.bottom));
       if (style.display !== 'inline' && style.display !== 'contents' && !el.contains(layer)) {
-        flow = { el, box: intersect(box, clip), end: Math.max(flow?.end ?? 0, Math.min(box.bottom, clip.bottom)) };
+        const bounds = intersect(box, clip);
+        const frame = bounds && bounds.left <= x && x < bounds.right && bounds.top <= y && y < bounds.bottom
+          ? { el, bounds } : flow?.frame;
+        flow = { el, box: bounds, frame, end: Math.max(flow?.end ?? 0, Math.min(box.bottom, clip.bottom)) };
       }
       const children = [...el.childNodes].filter(child => {
         if (child.nodeType === Node.TEXT_NODE) return child.data.trim();
@@ -144,30 +157,35 @@ export async function sceneTarget(page, x, y) {
         return css.display !== 'none' && css.position !== 'fixed';
       });
       const inline = children.every(child => child.nodeType === Node.TEXT_NODE || getComputedStyle(child).display === 'inline');
-      function* observe(rects) {
+      function* observe(rects, witness) {
         if (style.visibility !== 'visible') return;
         for (const rect of rects) {
           const fragment = intersect(rect, clip);
           if (!fragment) continue;
           const section = inline ? flow?.box : undefined;
           const overlap = intersect(fragment, surface);
-          const aligned = section && section.left <= x && x < section.right && section.top <= y && y < section.bottom &&
-            intersect({ ...section, top: fragment.top, bottom: fragment.bottom }, surface);
-          const paint = overlap ? paintOrder(el, overlap) : aligned && paintOrder(flow.el, aligned);
-          yield { fragment, section, paint, end: inline ? flow?.end : undefined, padding };
+          const frame = inline && flow?.frame;
+          const aligned = frame && intersect({ ...frame.bounds, top: fragment.top, bottom: fragment.bottom }, surface);
+          const paint = overlap ? paintOrder(el, overlap) : aligned && paintOrder(frame.el, aligned);
+          yield { fragment, section, paint, end: inline ? flow?.end : undefined, padding, witness };
         }
       }
-      const paintedBlock = flow?.el === el && (style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)') &&
+      const paintedBlock = !children.length && flow?.el === el &&
+        (style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)') &&
         (box.bottom > innerHeight || box.top <= y && y < box.bottom);
       if (paintedBlock || el.matches('img,video,canvas,svg,iframe'))
-        yield* observe([box]);
-      for (const child of children) {
+        yield* observe([box], el);
+      let trailing = true;
+      for (const child of children.reverse()) {
         if (child.nodeType === Node.TEXT_NODE) {
           range.selectNodeContents(child);
-          yield* observe(range.getClientRects());
+          yield* observe(range.getClientRects(), child);
         } else {
-          const trailing = inline || child === children.at(-1);
-          yield* fragments(child, clip, trailing ? flow : undefined, trailing ? padding : 0);
+          const inherits = inline || trailing;
+          for (const part of fragments(child, clip, inherits ? flow : undefined, inherits ? padding : 0)) {
+            trailing = false;
+            yield part;
+          }
         }
       }
     }
@@ -181,17 +199,18 @@ export async function sceneTarget(page, x, y) {
         return paint === 'behind' ? 'page' : 'unknown';
       return 'shell';
     }
-    let target = fixedRoot;
+    let target = { root: fixedRoot };
     for (const observation of fragments(document.body, { left: 0, right: innerWidth, top: 0, bottom: Infinity })) {
       const ownership = continuation(observation);
-      if (ownership === 'page') return doc;
+      if (ownership === 'page') return { root: doc, witness: observation.witness };
       if (ownership === 'unknown') target = null;
     }
     return target;
   }, { x, y });
 
-  if (!root.asElement()) return null;
-  const witness = await root.evaluateHandle(watchContent);
+  if (await selection.evaluate(value => value === null)) return null;
+  const root = await selection.getProperty('root');
+  const witness = await selection.evaluateHandle(watchContent);
   let index = 0;
   async function point(distance = 0, retry = false) {
     const candidate = await root.evaluate((root, { x, y, distance, start }) => {

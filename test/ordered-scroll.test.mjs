@@ -80,6 +80,9 @@ test('native journeys around a fixed panel', async t => {
     ...['visible', 'hidden'].map(overflow => [`padded sidebar ${overflow}`, `<header><nav>Sidebar</nav></header>${content}`,
       `body {margin:8px;height:100vh;padding-bottom:24px;overflow:${overflow}} nav {width:72px;height:100vh}
        main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested']),
+    ['painted sidebar wrapper', `<header><nav>Sidebar</nav></header>${content}`,
+      `body {margin:8px;height:100vh;padding-bottom:24px} header {background:white} nav {width:72px;height:100vh}
+       main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested'],
     ['branded sidebar', `<header>Brand<nav>Sidebar</nav></header>${content}`,
       `body {margin:8px;height:100vh;padding-bottom:24px;overflow:hidden} nav {width:72px;height:calc(100vh - 24px)}
        main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested'],
@@ -152,6 +155,8 @@ test('native journeys around a fixed panel', async t => {
   for (const [layout, body, style] of [
     ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
     ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
+    ['empty portal after page', '<section>First section</section><div id="portal"></div>', 'height:400px;padding-bottom:400px'],
+    ['boxless wrapper', '<main style="display:contents"><section>First section</section></main>', 'height:400px;padding-bottom:400px'],
     ['wrapped text with padding', '<section><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
     ['right aligned text with padding', '<section style="text-align:right"><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
   ]) {

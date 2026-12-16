@@ -125,7 +125,10 @@ test('the same document travel can expose the last section or leave a fixed app 
   for (const moves of [true, false]) {
     const frames = [0, 40].map((y, id) => ({
       id, ms: id * 100, phase: id ? 'end' : 'opening', y, max: 40, root: 'document', viewport,
-      regions: [{ id: 1, box: [80, 48 - (moves ? y : 0), 520, 400] }],
+      regions: [
+        { id: 1, box: [8, 8 - y, 584, 400] },
+        { id: 2, box: [80, 48 - (moves ? y : 0), 520, 400] },
+      ],
     }));
     const legacy = { status: 'captured', termination: 'bottom', targetSelection: 'flow-v9' };
     const orderedScroll = { ...legacy, frames, expectedViewport: viewport, motionVideo: { status: 'captured' } };
