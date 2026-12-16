@@ -127,7 +127,7 @@ test('the same document travel can expose the last section or leave a fixed app 
       id, ms: id * 100, phase: id ? 'end' : 'opening', y, max: 40, root: 'document', viewport,
       regions: [
         { id: 1, box: [8, 8 - y, 584, 400] },
-        { id: 2, box: [80, 48 - (moves ? y : 0), 520, 400] },
+        { id: 2, box: [80, 48 - (moves ? y : 0), 520, 352] },
       ],
     }));
     const legacy = { status: 'captured', termination: 'bottom', targetSelection: 'flow-v9' };

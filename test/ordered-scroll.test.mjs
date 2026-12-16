@@ -69,6 +69,8 @@ test('native journeys around a fixed panel', async t => {
       'section:last-child {height:90px} aside div::after {content:"";display:block;height:200vh}', 'document', 90],
     ['short painted page', '<section>Opening</section><section></section>' + panel,
       'section:nth-child(2) {height:40px;background:navy} aside div::after {content:"";display:block;height:200vh}', 'document', 40],
+    ['empty portal inside page', '<section>First section<div id="portal"></div></section>' + panel,
+      'section {height:800px} aside div::after {content:"";display:block;height:800px}'],
     ['padded painted section', '<section><h2>Title</h2></section>' + panel,
       `body {height:400px;padding-bottom:400px} h2 {text-align:right}
        aside div::after {content:"";display:block;height:200vh}`],

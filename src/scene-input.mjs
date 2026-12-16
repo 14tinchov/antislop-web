@@ -6,13 +6,14 @@ function legacyDocumentMoved(first, last) {
   const travel = last.y - first.y;
   if (first.root !== 'document' || !(travel > 0) || !first.viewport) return false;
   if (!Array.isArray(first.regions) || !Array.isArray(last.regions)) return false;
-  const center = first.viewport[0] / 2;
-  const continuing = first.regions.filter(region => {
+  const [width, height] = first.viewport;
+  const central = first.regions.filter(region => {
     if (!Array.isArray(region?.box)) return false;
-    const [left, top, width, height] = region.box;
-    return left <= center && left + width >= center && top + height > first.viewport[1];
+    const [left, top, w, h] = region.box;
+    return left <= width / 2 && left + w >= width / 2 && top + h >= height / 2;
   });
-  return continuing.length > 0 && continuing.every(region => {
+  if (!central.some(({ box }) => box[1] + box[3] > height)) return false;
+  return central.every(region => {
     if (!Number.isInteger(region.id)) return false;
     const end = last.regions.find(other => other?.id === region.id);
     if (!Array.isArray(end?.box)) return false;
@@ -150,13 +151,16 @@ export async function sceneTarget(page, x, y) {
           ? { el, bounds } : flow?.frame;
         flow = { el, box: bounds, frame, end: Math.max(flow?.end ?? 0, Math.min(box.bottom, clip.bottom)) };
       }
-      const children = [...el.childNodes].filter(child => {
-        if (child.nodeType === Node.TEXT_NODE) return child.data.trim();
-        if (child.nodeType !== Node.ELEMENT_NODE) return false;
-        const css = getComputedStyle(child);
-        return css.display !== 'none' && css.position !== 'fixed';
-      });
-      const inline = children.every(child => child.nodeType === Node.TEXT_NODE || getComputedStyle(child).display === 'inline');
+      let inline = true, rendered = false;
+      for (let child = el.lastElementChild; child; child = child.previousElementSibling) {
+        const childInline = getComputedStyle(child).display === 'inline';
+        const inherits = !rendered || (inline && childInline);
+        for (const part of fragments(child, clip, inherits ? flow : undefined, inherits ? padding : 0)) {
+          inline &&= childInline;
+          rendered = true;
+          yield part;
+        }
+      }
       function* observe(rects, witness) {
         if (style.visibility !== 'visible') return;
         for (const rect of rects) {
@@ -170,24 +174,19 @@ export async function sceneTarget(page, x, y) {
           yield { fragment, section, paint, end: inline ? flow?.end : undefined, padding, witness };
         }
       }
-      const paintedBlock = !children.length && flow?.el === el &&
+      for (const node of el.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || !node.data.trim()) continue;
+        range.selectNodeContents(node);
+        for (const part of observe(range.getClientRects(), node)) {
+          rendered = true;
+          yield part;
+        }
+      }
+      const paintedBlock = !rendered && flow?.el === el &&
         (style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)') &&
         (box.bottom > innerHeight || box.top <= y && y < box.bottom);
       if (paintedBlock || el.matches('img,video,canvas,svg,iframe'))
         yield* observe([box], el);
-      let trailing = true;
-      for (const child of children.reverse()) {
-        if (child.nodeType === Node.TEXT_NODE) {
-          range.selectNodeContents(child);
-          yield* observe(range.getClientRects(), child);
-        } else {
-          const inherits = inline || trailing;
-          for (const part of fragments(child, clip, inherits ? flow : undefined, inherits ? padding : 0)) {
-            trailing = false;
-            yield part;
-          }
-        }
-      }
     }
     function continuation({ fragment, section, paint, end, padding }) {
       const lane = section || fragment;
