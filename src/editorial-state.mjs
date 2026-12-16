@@ -27,27 +27,31 @@ export function consentPanels() {
   const isChoice = control => visible(control) &&
     choice.test((control.ariaLabel || control.innerText || control.value || '').trim());
   const hasChoice = root => [...root.querySelectorAll(controls)].some(isChoice);
-  const policyLink = control => control.matches('a[href]') &&
-    /^(?:privacy(?: policy)?|cookie policy|privacidad)$/i.test(control.innerText.trim());
+  const auxiliary = control => control.matches('a[href]')
+    ? /^(?:privacy(?: policy)?|cookie policy|privacidad)$/i.test(control.innerText.trim())
+    : /^(?:close|dismiss|×)$/i.test((control.ariaLabel || control.innerText || control.value || '').trim());
   const panels = [];
   for (const el of [...document.querySelectorAll('body *')].reverse()) {
     const dialog = el.matches('dialog,[role="dialog"]');
     if (!dialog && getComputedStyle(el).position !== 'fixed') continue;
     if (!visible(el) || el.matches('article,main') || panels.some(panel => el.contains(panel))) continue;
     const copy = new Map();
+    const prose = new Set();
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
       if (!node.data.trim() || node.parentElement.closest(buttons) || !visible(node.parentElement)) continue;
       const owner = node.parentElement.closest(editorial);
       if (owner && el.contains(owner)) continue;
+      const link = node.parentElement.closest('a[href]');
       for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        if (!link) prose.add(parent);
         if (!copy.has(parent)) copy.set(parent, []);
         copy.get(parent).push(node.data);
         if (parent === el) break;
       }
     }
-    const texts = [...copy].map(([node, parts]) => [node, parts.join(' ').replace(/\s+/g, ' ').trim()]);
+    const texts = [...prose].map(node => [node, copy.get(node).join(' ').replace(/\s+/g, ' ').trim()]);
     const signal = texts.find(([, text]) => explicit(text)) ?? texts.find(([, text]) => shortLabel.test(text));
     const dialogTopic = dialog && texts.some(([, text]) => /\b(?:cookies?|consentimiento)\b/i.test(text));
     if (!signal && !dialogTopic) continue;
@@ -57,7 +61,7 @@ export function consentPanels() {
       while (panel !== el) {
         const parent = panel.parentElement;
         if (parent.querySelector('article,main')) break;
-        const siblings = [...parent.querySelectorAll(controls)].filter(node => !panel.contains(node) && !policyLink(node));
+        const siblings = [...parent.querySelectorAll(controls)].filter(node => !panel.contains(node) && !auxiliary(node));
         const ownsChoice = siblings.some(isChoice);
         if (panel.matches(region) && !ownsChoice) break;
         if (siblings.some(node => {
@@ -66,8 +70,7 @@ export function consentPanels() {
           if (group.matches('header,[role="banner"]')) return true;
           return !ownsChoice && !(parent.matches(region) && !hasChoice(panel));
         })) break;
-        if (parent.matches('header,[role="banner"]') && siblings.some(control =>
-          !isChoice(control) && !/^(?:close|dismiss|×)$/i.test((control.ariaLabel || control.innerText).trim()))) break;
+        if (parent.matches('header,[role="banner"]') && siblings.some(control => !isChoice(control))) break;
         panel = parent;
       }
     }
