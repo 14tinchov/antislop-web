@@ -1,5 +1,5 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'flow-v6';
+export const targetSelection = 'flow-v7';
 
 export function unverifiedTarget(trace) {
   const first = trace.frames?.[0] ?? trace.samples?.[0];
@@ -49,7 +49,7 @@ export async function sceneTarget(page, x, y) {
     function continuesBehind(el, paddingEdge = 0, bottom = 0) {
       if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
         const box = contentBounds(el);
-        return overlaps(box) && (Math.max(bottom, box.bottom) > innerHeight ||
+        return overlaps(box) && (box.bottom > innerHeight ||
           paddingEdge > innerHeight && behindPanel(el.parentElement, box));
       }
       if (el.nodeType !== Node.ELEMENT_NODE || el === layer) return false;

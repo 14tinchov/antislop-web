@@ -78,6 +78,9 @@ test('native journeys around a fixed panel', async t => {
     ['branded sidebar', `<header>Brand<nav>Sidebar</nav></header>${content}`,
       `body {margin:8px;height:100vh;padding-bottom:24px;overflow:hidden} nav {width:72px;height:calc(100vh - 24px)}
        main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested'],
+    ...['visible', 'hidden'].map(overflow => [`brand above app ${overflow}`, `<header>Application name<nav>Sidebar</nav></header>${content}`,
+      `body {margin:8px;height:100vh;padding-bottom:24px;overflow:${overflow}} header {line-height:24px}
+       nav {width:72px;height:calc(100vh - 24px)} main {position:fixed;inset:32px 0 0 80px;overflow:auto}`, 'nested', 432]),
     ...['visible', 'hidden'].map(overflow => [`separate brand ${overflow}`, `<header>Brand</header><nav>Sidebar</nav>${content}`,
       `body {margin:8px;height:100vh;padding-bottom:24px;overflow:${overflow}} nav {width:72px;height:calc(100vh - 24px)}
        main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested']),
