@@ -31,7 +31,7 @@ export async function captureNarrativeVideo(context, target, out, {
   const page = await context.newPage(), video = page.video(), start = performance.now();
   const { width, height } = page.viewportSize(), viewport = [width, height];
   const samples = [], inputs = [];
-  let termination = 'limit', reason, saved = false, timer, pending, surface, ownership;
+  let termination = 'limit', reason, saved = false, surface, ownership;
   const errors = [];
   page.on('pageerror', error => errors.push(String(error.message).slice(0, 300)));
   const x = Math.round(width * .15), y = Math.round(height * .60);
@@ -67,29 +67,28 @@ export async function captureNarrativeVideo(context, target, out, {
     if (!surface) return { version: 1, status: 'partial', termination: 'stalled', reason: uncertainTarget,
       coverage: narrativeCoverage(samples, inputs, viewport, 'stalled'), samples, inputs, viewport };
     const cdp = await context.newCDPSession(page);
-    let previous = await sample(), stalls = 0, footerHits = 0, checked = samples.length;
+    let previous = await sample(), footerHits = 0;
     const virtual = previous.max <= 2;
     let point = virtual ? { x, y } : await surface.point();
     if (point) await page.mouse.move(point.x, point.y);
     const began = performance.now(), targetSpeed = Math.max(300, previous.max * 1000 / targetDurationMs);
     const samplingMs = virtual ? 500 : Math.min(150, Math.max(50, intervalMs));
-    timer = setInterval(() => {
-      if (!pending) pending = sample().catch(error => errors.push(String(error.message).slice(0,300))).finally(() => { pending = undefined; });
-    }, samplingMs);
+    let lastProgress = previous.ms;
     while (performance.now() - began < maxDurationMs) {
       if (page.url() !== initialUrl) { termination = 'navigation-changed'; break; }
-      if (samples.length !== checked) {
-        const current = samples.at(-1);
-        checked = samples.length;
+      const nested = !virtual && previous.root === 'nested';
+      if (inputs.length && (nested || performance.now() - start - previous.ms >= samplingMs)) {
+        const current = await sample();
         if (current.root !== previous.root) { termination = 'root-changed'; break; }
         if (!virtual && current.max > 0 && current.y >= current.max) { termination = 'bottom'; break; }
         const geometry = s => JSON.stringify(s.regions.map(r => [r.id,r.box[0],r.box[1]]));
-        stalls = (virtual ? geometry(current) === geometry(previous) : Math.abs(current.y - previous.y) < 2) ? stalls + 1 : 0;
+        const stalled = virtual ? geometry(current) === geometry(previous) : Math.abs(current.y - previous.y) < 2;
         const footer = current.regions.some(r => r.footer && r.visible && r.box[1]+r.box[3] <= height+4);
         footerHits = virtual && footer ? footerHits + 1 : 0;
         if (footerHits >= 2) { termination = 'footer-observed'; break; }
-        if (stalls >= Math.ceil(3500 / samplingMs)) { termination = 'stalled'; break; }
-        if (!virtual) point = await surface.point(0, stalls > 0);
+        if (!stalled) lastProgress = current.ms;
+        if (current.ms - lastProgress >= 3500) { termination = 'stalled'; break; }
+        if (!virtual) point = await surface.point(0, stalled);
         previous = current;
       }
       if (!point) { termination = 'stalled'; break; }
@@ -98,8 +97,6 @@ export async function captureNarrativeVideo(context, target, out, {
       await cdp.send('Input.dispatchMouseEvent', { type:'mouseWheel', x:point.x,y:point.y,deltaX:0,deltaY:delta });
       await page.waitForTimeout(intervalMs);
     }
-    clearInterval(timer);
-    await pending;
     await page.waitForTimeout(800);
     await sample();
     if (!virtual) ownership = await surface.evidence();
@@ -108,8 +105,6 @@ export async function captureNarrativeVideo(context, target, out, {
     termination = 'error';
     reason = String(error.message).split('\n')[0];
   } finally {
-    clearInterval(timer);
-    await pending;
     await page.close().catch(() => {});
     if (video) {
       try {
@@ -129,5 +124,5 @@ export async function captureNarrativeVideo(context, target, out, {
   return { version: 1, status: saved ? coverage.complete ? 'captured' : 'partial' : 'unavailable',
     ...trace, ...(reason && { reason }), ...(saved && { video: filename }), viewport,
     errors, durationMs: Math.round(performance.now() - start),
-    limitations: 'Forward-only desktop wheel traversal; asynchronous geometry samples and approximate video clock. Region visitation does not prove painted visibility, interaction coverage, or continuous motion fidelity.' };
+    limitations: 'Forward-only desktop wheel traversal; sampled geometry and approximate video clock. Region visitation does not prove painted visibility, interaction coverage, or continuous motion fidelity.' };
 }
