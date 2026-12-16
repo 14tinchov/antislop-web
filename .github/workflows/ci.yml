@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         check: ['1/2', '2/2', tarball]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, ARM64, antislop-web]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -49,6 +49,6 @@ jobs:
   test:
     needs: checks
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, ARM64, antislop-web]
     steps:
       - run: test "${{ needs.checks.result }}" = success
