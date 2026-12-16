@@ -20,37 +20,39 @@ export function consentPanels() {
   const notice = /(?:^|[.!?:]\s+)(?:we use|(?:this|our|the) (?:web)?site uses|usamos|utilizamos) (?:third-party |optional |essential )?cookies\b|\b(?:agree|consent) to (?:our|the) use of cookies\b/i;
   const heading = /^(?:cookie (?:consent|notice)|consentimiento de cookies)[.:!?]?$/i;
   const shortLabel = /^(?:cookies?|cookie (?:preferences|settings)|consentimiento)[.:!?]?$/i;
+  const editorial = 'article,main,nav,[role="navigation"]';
+  const explicit = value => notice.test(value) || heading.test(value);
+  const isChoice = control => visible(control) &&
+    choice.test((control.ariaLabel || control.innerText || control.value || '').trim());
   const panels = [];
   for (const el of [...document.querySelectorAll('body *')].reverse()) {
     const dialog = el.matches('dialog,[role="dialog"]');
     if (!dialog && getComputedStyle(el).position !== 'fixed') continue;
     if (!visible(el) || el.matches('article,main') || panels.some(panel => el.contains(panel))) continue;
-    const choices = [...el.querySelectorAll(controls)].filter(control => visible(control) &&
-      choice.test((control.ariaLabel || control.innerText || control.value || '').trim()));
     const words = [];
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
       if (!node.data.trim() || node.parentElement.closest(controls) || !visible(node.parentElement)) continue;
-      const article = node.parentElement.closest('article,main');
-      if (!article || !el.contains(article)) words.push(node);
+      const owner = node.parentElement.closest(editorial);
+      if (!owner || !el.contains(owner)) words.push(node);
     }
     const text = words.map(node => node.data).join(' ').replace(/\s+/g, ' ').trim();
-    const explicit = value => notice.test(value) || heading.test(value);
-    const signal = words.find(node => explicit(node.data.trim())) ??
-      (choices.length && words.find(node => shortLabel.test(node.data.trim())));
-    const dialogChoice = dialog && choices.length && /\b(?:cookies?|consentimiento)\b/i.test(text);
-    if (!signal && !explicit(text) && !dialogChoice) continue;
+    const signal = words.find(node => explicit(node.data.trim())) ?? words.find(node => shortLabel.test(node.data.trim()));
+    const dialogTopic = dialog && /\b(?:cookies?|consentimiento)\b/i.test(text);
+    if (!signal && !explicit(text) && !dialogTopic) continue;
     let panel = el;
     if (!dialog && signal) {
       panel = signal.parentElement;
-      if (choices.length) {
-        while (panel !== el && choices.some(control => !panel.contains(control))) panel = panel.parentElement;
+      while (panel !== el && !panel.parentElement.querySelector(editorial)) {
+        if (panel.matches('section,aside,[role="region"]') &&
+            [...panel.parentElement.querySelectorAll(controls)].some(control => !panel.contains(control) && !isChoice(control))) break;
+        panel = panel.parentElement;
       }
-      while (panel !== el && !panel.matches('section,aside,[role="region"]') &&
-          !panel.parentElement.querySelector('nav,[role="navigation"],main,article')) panel = panel.parentElement;
     }
-    if (!panel.querySelector('article,main')) panels.push(panel);
+    if (panel.querySelector(editorial)) continue;
+    const hasChoice = [...panel.querySelectorAll(controls)].some(isChoice);
+    if (explicit(text) || (signal && explicit(signal.data.trim())) || hasChoice) panels.push(panel);
   }
   return panels;
 }

@@ -425,11 +425,11 @@ test('a fixed consent region is observable without granting permission to click'
         '<section>We use cookies</section><footer><button>Accept all</button></footer>',
       ]) {
         await page.setContent(`<header style="position:fixed;top:0">
-          <nav><a href="#">Shop</a><button>Menu</button></nav><div>${notice}</div></header>`);
+          <nav><a href="#">Settings</a><button>Menu</button></nav><div>${notice}</div></header>`);
         assert.equal((await observeConsent(page)).status, 'changed-or-inconclusive');
         const panels = await page.evaluateHandle(consentPanels);
         const { samples } = await page.evaluate(inspect, panels);
-        assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Shop', 'Menu']);
+        assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Settings', 'Menu']);
       }
     }
   } finally { await browser.close(); }
