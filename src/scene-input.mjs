@@ -1,5 +1,5 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'flow-v10';
+export const targetSelection = 'flow-v11';
 export const uncertainTarget = 'Could not verify that native input advanced the intended content.';
 
 function legacyDocumentMoved(first, last) {
@@ -32,12 +32,13 @@ export function unverifiedTarget(trace) {
   if (trace.targetSelection === undefined) return first?.root === 'nested';
   if (!first || !last) return true;
   if (trace.termination === 'footer-observed' && trace.coverage?.coordinate === 'visual-regions')
-    return !['flow-v9', targetSelection].includes(trace.targetSelection);
+    return !['flow-v9', 'flow-v10', targetSelection].includes(trace.targetSelection);
   if (trace.targetSelection === 'flow-v9') return !legacyDocumentMoved(first, last);
+  if (trace.targetSelection === 'flow-v10' && first.root !== 'document') return true;
   const proof = trace.ownership;
   const travel = last.y - first.y;
   const inputs = trace.frames ?? trace.inputs;
-  return trace.targetSelection !== targetSelection || proof?.state !== 'supported' ||
+  return !['flow-v10', targetSelection].includes(trace.targetSelection) || proof?.state !== 'supported' ||
     proof.root !== first.root || !(travel > 0) || !(Math.abs(proof.contentShift - travel) <= 2) ||
     !Array.isArray(inputs) || !inputs.some(row => (row?.input ?? row?.delta) > 0);
 }
@@ -123,6 +124,7 @@ export async function sceneTarget(page, x, y) {
     if (!fixedRoot) return { root: doc };
     const surface = fixedRoot.getBoundingClientRect();
     const range = document.createRange();
+    const coversOpening = box => box && box.left <= x && x < box.right && box.top <= y && y < box.bottom;
     function intersect(a, b) {
       const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right);
       const top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom);
@@ -134,7 +136,7 @@ export async function sceneTarget(page, x, y) {
       if (panel < 0 || content < 0) return 'unknown';
       return content > panel ? 'behind' : 'ahead';
     }
-    function* fragments(el, clip, flow, padding = 0) {
+    function* fragments(el, clip, flow, padding = 0, trailing = true) {
       const style = getComputedStyle(el);
       if (style.position === 'fixed' || style.position === 'absolute' || style.display === 'none' || style.opacity === '0' ||
           style.contentVisibility === 'hidden') return;
@@ -151,15 +153,15 @@ export async function sceneTarget(page, x, y) {
       if (parseFloat(style.paddingBottom) > 0) padding = Math.max(padding, Math.min(box.bottom, clip.bottom));
       if (style.display !== 'inline' && style.display !== 'contents' && !el.contains(layer)) {
         const bounds = intersect(box, clip);
-        const frame = bounds && bounds.left <= x && x < bounds.right && bounds.top <= y && y < bounds.bottom
-          ? { el, bounds } : flow?.frame;
+        const frame = coversOpening(bounds) ? { el, bounds } : flow?.frame;
         flow = { el, box: bounds, frame, end: Math.max(flow?.end ?? 0, Math.min(box.bottom, clip.bottom)) };
       }
+      if (!trailing && !flow?.frame) padding = 0;
       let inline = true, rendered = false;
       for (let child = el.lastElementChild; child; child = child.previousElementSibling) {
         const childInline = getComputedStyle(child).display === 'inline';
         const inherits = !rendered || (inline && childInline);
-        for (const part of fragments(child, clip, inherits ? flow : undefined, inherits ? padding : 0)) {
+        for (const part of fragments(child, clip, inherits ? flow : undefined, padding, inherits)) {
           inline &&= childInline;
           rendered = true;
           yield part;
@@ -173,8 +175,8 @@ export async function sceneTarget(page, x, y) {
           const section = inline ? flow?.box : undefined;
           const overlap = intersect(fragment, surface);
           const frame = inline && flow?.frame;
-          const aligned = frame && intersect({ ...frame.bounds, top: fragment.top, bottom: fragment.bottom }, surface);
-          const paint = overlap ? paintOrder(el, overlap) : aligned && paintOrder(frame.el, aligned);
+          const frameOverlap = frame && intersect(frame.bounds, surface);
+          const paint = overlap ? paintOrder(el, overlap) : frameOverlap && paintOrder(frame.el, frameOverlap);
           yield { fragment, section, paint, end: inline ? flow?.end : undefined, padding, witness };
         }
       }
@@ -202,13 +204,18 @@ export async function sceneTarget(page, x, y) {
         return paint === 'behind' ? 'page' : 'unknown';
       return 'shell';
     }
-    let target = { root: fixedRoot };
+    let unresolved = false;
     for (const observation of fragments(document.body, { left: 0, right: innerWidth, top: 0, bottom: Infinity })) {
       const ownership = continuation(observation);
       if (ownership === 'page') return { root: doc, witness: observation.witness };
-      if (ownership === 'unknown') target = null;
+      if (ownership === 'unknown') unresolved = true;
     }
-    return target;
+    if (unresolved) return null;
+    const body = getComputedStyle(document.body);
+    const spacing = ['marginTop', 'marginBottom', 'paddingTop', 'paddingBottom']
+      .reduce((sum, edge) => sum + parseFloat(body[edge]), 0);
+    const documentRange = doc.scrollHeight - doc.clientHeight;
+    return coversOpening(surface) && documentRange <= Math.round(spacing) ? { root: fixedRoot } : null;
   }, { x, y });
 
   if (await selection.evaluate(value => value === null)) return null;
