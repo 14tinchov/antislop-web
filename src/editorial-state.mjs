@@ -43,12 +43,20 @@ export function consentPanels() {
     if (!signal && !explicit(text) && !dialogTopic) continue;
     let panel = el;
     if (!dialog && signal) {
-      panel = signal.parentElement;
-      while (panel !== el && !panel.parentElement.querySelector(editorial)) {
-        panel = panel.parentElement;
+      const region = signal.parentElement.closest('[role="region"]');
+      if (region && el.contains(region)) {
+        panel = region;
+      } else {
+        panel = signal.parentElement;
+        while (panel !== el && !panel.parentElement.querySelector(editorial)) {
+          const parent = panel.parentElement;
+          if (parent.matches('header,[role="banner"]') &&
+              [...parent.querySelectorAll(controls)].some(control => !panel.contains(control) && !isChoice(control))) break;
+          panel = parent;
+        }
       }
     }
-    if (panel.querySelector(editorial)) continue;
+    if (panel.querySelector('article,main')) continue;
     const hasChoice = [...panel.querySelectorAll(controls)].some(isChoice);
     if (explicit(text) || (signal && explicit(signal.data.trim())) || hasChoice) panels.push(panel);
   }

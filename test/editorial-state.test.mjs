@@ -432,6 +432,14 @@ test('a fixed consent region is observable without granting permission to click'
         const { samples } = await page.evaluate(inspect, panels);
         assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Settings', 'Menu']);
       }
+      await page.setContent(`<header style="position:fixed;top:0">
+        <a href="/">Home</a><button>Menu</button>
+        <section role="region"><p>We use cookies</p>
+          <nav><a href="#">Privacy policy</a></nav><button>Accept all</button>
+        </section></header>`);
+      const roots = await page.evaluateHandle(consentPanels);
+      const { samples } = await page.evaluate(inspect, roots);
+      assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Home', 'Menu']);
     }
   } finally { await browser.close(); }
 });
@@ -446,6 +454,7 @@ test('consent controls stay out of editorial measurements and both prompts', asy
       <nav><a href="#shop">Shop</a><button>Menu</button></nav>
       <section role="region">
         <h2>Cookie notice</h2><p style="font:16px NoticeFont">We use cookies to personalize content.</p>
+        <nav><a href="#">Privacy policy</a></nav>
         <button id="private-notice" style="font:32px NoticeFont" onfocus="throw Error('notice focused')">OK</button>
       </section>
       </header>
