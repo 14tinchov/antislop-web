@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { observeConsent, observeNamedNavigation, navigationFact, singleScreenFact } from '../src/editorial-state.mjs';
+import { consentPanels, observeConsent, observeNamedNavigation, navigationFact, singleScreenFact } from '../src/editorial-state.mjs';
 import { interactionProbes, wheelProbe, touchProbe } from '../src/probe.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
@@ -419,6 +419,18 @@ test('a fixed consent region is observable without granting permission to click'
         <button onclick="this.remove()">Menu</button></section>`);
       await observeNamedNavigation(page, async () => null, width === 390);
       assert.equal(await page.getByRole('button').count(), 1);
+      for (const notice of [
+        'By continuing, you agree to our use of cookies.<button>Accept all</button>',
+        'We use cookies<button>Accept all</button>',
+        '<section>We use cookies</section><footer><button>Accept all</button></footer>',
+      ]) {
+        await page.setContent(`<header style="position:fixed;top:0">
+          <nav><a href="#">Shop</a><button>Menu</button></nav><div>${notice}</div></header>`);
+        assert.equal((await observeConsent(page)).status, 'changed-or-inconclusive');
+        const panels = await page.evaluateHandle(consentPanels);
+        const { samples } = await page.evaluate(inspect, panels);
+        assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Shop', 'Menu']);
+      }
     }
   } finally { await browser.close(); }
 });
