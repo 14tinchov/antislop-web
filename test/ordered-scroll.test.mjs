@@ -71,6 +71,9 @@ test('native journeys around a fixed panel', async t => {
       'section:nth-child(2) {height:40px;background:navy} aside div::after {content:"";display:block;height:200vh}', 'document', 40],
     ['empty portal inside page', '<section>First section<div id="portal"></div></section>' + panel,
       'section {height:800px} aside div::after {content:"";display:block;height:800px}'],
+    ['offset panel above a painted page', '<section>First section</section>' + panel,
+      `body {height:400px;padding-bottom:400px} aside {top:48px}
+       aside div::after {content:"";display:block;height:800px}`],
     ['padded painted section', '<section><h2>Title</h2></section>' + panel,
       `body {height:400px;padding-bottom:400px} h2 {text-align:right}
        aside div::after {content:"";display:block;height:200vh}`],
@@ -158,6 +161,7 @@ test('native journeys around a fixed panel', async t => {
     ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
     ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
     ['empty portal after page', '<section>First section</section><div id="portal"></div>', 'height:400px;padding-bottom:400px'],
+    ['out-of-flow footer', '<section>First section</section><footer style="position:absolute;right:0;bottom:0">Copyright</footer>', 'height:400px;padding-bottom:400px'],
     ['boxless wrapper', '<main style="display:contents"><section>First section</section></main>', 'height:400px;padding-bottom:400px'],
     ['wrapped text with padding', '<section><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
     ['right aligned text with padding', '<section style="text-align:right"><span>First section</span></section>', 'height:400px;padding-bottom:400px'],

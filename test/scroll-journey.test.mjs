@@ -138,6 +138,10 @@ test('the same document travel can expose the last section or leave a fixed app 
     for (const phase of ['orderedScroll', 'narrativeVideo'])
       assert.equal(profiles.desktop[phase].status, moves ? 'measured' : 'unverified');
     assert.equal(captureGaps('desktop', desktop, settings, { checkOpening: false }).length, moves ? 0 : 2);
+    if (moves) {
+      for (const frame of frames) frame.rows = [{ id: 3, position: 'fixed', box: [80, 48, 520, 352] }];
+      assert.equal(assessCoverage({ runs: { desktop }, settings }).profiles.desktop.orderedScroll.status, 'unverified');
+    }
   }
 });
 

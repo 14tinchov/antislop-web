@@ -7,6 +7,11 @@ function legacyDocumentMoved(first, last) {
   if (first.root !== 'document' || !(travel > 0) || !first.viewport) return false;
   if (!Array.isArray(first.regions) || !Array.isArray(last.regions)) return false;
   const [width, height] = first.viewport;
+  if (Array.isArray(first.rows) && first.rows.some(row => {
+    if (row?.position !== 'fixed' || !Array.isArray(row.box)) return false;
+    const [left, top, w, h] = row.box;
+    return left <= width / 2 && left + w >= width / 2 && top <= height / 2 && top + h >= height / 2;
+  })) return false;
   const central = first.regions.filter(region => {
     if (!Array.isArray(region?.box)) return false;
     const [left, top, w, h] = region.box;
@@ -131,10 +136,9 @@ export async function sceneTarget(page, x, y) {
     }
     function* fragments(el, clip, flow, padding = 0) {
       const style = getComputedStyle(el);
-      if (style.position === 'fixed' || style.display === 'none' || style.opacity === '0' ||
+      if (style.position === 'fixed' || style.position === 'absolute' || style.display === 'none' || style.opacity === '0' ||
           style.contentVisibility === 'hidden') return;
       const box = el.getBoundingClientRect();
-      if (style.position === 'absolute') { flow = undefined; padding = 0; }
       if (!(viewportBody && el === document.body) && style.display !== 'inline') {
         clip = intersect(clip, {
           left: style.overflowX === 'visible' ? clip.left : box.left + el.clientLeft,
@@ -182,7 +186,7 @@ export async function sceneTarget(page, x, y) {
           yield part;
         }
       }
-      const paintedBlock = !rendered && flow?.el === el &&
+      const paintedBlock = inline && flow?.el === el &&
         (style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)') &&
         (box.bottom > innerHeight || box.top <= y && y < box.bottom);
       if (paintedBlock || el.matches('img,video,canvas,svg,iframe'))
