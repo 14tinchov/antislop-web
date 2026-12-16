@@ -449,7 +449,7 @@ test('a fixed consent region is observable without granting permission to click'
       const roots = await page.evaluateHandle(consentPanels);
       const { samples } = await page.evaluate(inspect, roots);
       assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Home', 'Menu']);
-      await page.setContent(`<div style="position:fixed;top:0">
+      await page.setContent(`<div role="region" aria-label="Site tools" style="position:fixed;top:0">
         <header><a href="/">Home</a><button>Menu</button></header>
         <div>We use cookies<button>Accept all</button></div></div>`);
       const shared = await page.evaluate(inspect, await page.evaluateHandle(consentPanels));

@@ -52,23 +52,19 @@ export function consentPanels() {
     if (!signal && !dialogTopic) continue;
     let panel = el;
     if (!dialog) {
-      const [source] = signal;
-      const regions = [];
-      for (let named = source.closest(region); named && el.contains(named); named = named.parentElement?.closest(region)) {
-        if (named.querySelector('article,main')) break;
-        regions.push(named);
-      }
-      panel = regions.find(hasChoice) ?? regions[0] ?? source;
+      panel = signal[0];
       while (panel !== el) {
         const parent = panel.parentElement;
         if (parent.querySelector('article,main')) break;
         const siblings = [...parent.querySelectorAll(controls)].filter(node => !panel.contains(node) && !policyLink(node));
+        const ownsChoice = siblings.some(isChoice);
+        if (panel.matches(region) && !ownsChoice) break;
         if (siblings.some(node => {
           const group = node.closest('header,nav,[role="navigation"],[role="banner"]');
-          return group && group !== parent && parent.contains(group) &&
-            !siblings.some(control => group.contains(control) && isChoice(control));
+          if (!group || group === parent || !parent.contains(group)) return false;
+          if (group.matches('header,[role="banner"]')) return true;
+          return !ownsChoice && !(parent.matches(region) && !hasChoice(panel));
         })) break;
-        if (panel.matches(region) && !siblings.some(isChoice)) break;
         if (parent.matches('header,[role="banner"]') && siblings.some(control => !isChoice(control))) break;
         panel = parent;
       }
