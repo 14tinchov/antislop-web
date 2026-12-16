@@ -403,6 +403,9 @@ test('a fixed consent region is observable without granting permission to click'
       for (const [notice, status] of [
         ['We use cookies<button>Accept</button>', 'changed-or-inconclusive'],
         ['We use cookies<button>Decline</button>', 'changed-or-inconclusive'],
+        ['Our website uses cookies to personalize content.', 'changed-or-inconclusive'],
+        ['Cookie notice', 'changed-or-inconclusive'],
+        ['<h2>Cookie settings explained</h2><a href="#">Read more</a>', 'not-observed'],
         ['<article>Cookie recipes<button>Save</button></article>', 'not-observed'],
         ['<div hidden>We use cookies<button>Decline</button></div>', 'not-observed'],
         ['Newsletter<button>Decline</button>', 'not-observed'],
@@ -456,6 +459,9 @@ test('consent rejection is scoped to a named visible dialog and preserves geomet
     const result=await observeConsent(page,phase=>{phases.push(phase);return phase+'.png';});
     assert.equal(result.status,'dismissed-comparable');
     assert.deepEqual(phases,['consent-before','consent-after']);
+    await page.setContent(`<div role="dialog">Our website uses cookies to personalize content.
+      <button onclick="this.parentNode.remove()">Decline</button></div>`);
+    assert.equal((await observeConsent(page)).status, 'dismissed-comparable');
     await page.setContent('<div role="dialog">Delete account<button onclick="this.parentElement.remove()">Decline</button></div>');
     assert.equal((await observeConsent(page)).status,'not-observed');
     assert.equal(await page.getByRole('dialog').count(),1);

@@ -21,7 +21,7 @@ const validationModel = 'openai/gpt-6.2-astra-ultrafast';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string' && value.trim() && value.length <= maxDescription;
-const consent = /\b(?:cookiebot|consent(?:ment|imiento)?|privacy preferences|témoin(?:s)?|cookies? (?:banner|notice|preferences|settings|panel|dialog|overlay|prompt|region|wall)|(?:accept|reject|decline|manage) (?:all )?cookies?)\b/iu;
+const consent = /\b(?:cookiebot|consent(?:ment|imiento)?|privacy preferences|témoin(?:s)?|cookies? (?:banner|notice|preferences|settings|panel|dialog|overlay|pop-?up|prompt|region|wall)|(?:accept|allow|reject|decline|manage) (?:all )?cookies?)\b/iu;
 const siteCheck = ({ location, trait }) => !consent.test(`${location} ${trait}`);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const entries = object => Object.entries(object).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);

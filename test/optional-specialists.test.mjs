@@ -120,4 +120,13 @@ test('English validation checks retain profile IDs and exclude consent dialogs',
   assert.deepEqual(plan.profiles.desktop.visualChecks, [{ id: 'desktop-1', ...check }]);
   assert.deepEqual(plan.profiles.desktop.suggestedActions, [{ ...article, status: 'untested' }]);
   assert.equal(plan.profiles.mobile.reason, 'profile-not-captured');
+  const custom = await planValidation({ capture: { version: 1, runs: { desktop } }, directory,
+    run: async () => JSON.stringify({
+      opening: 'useful',
+      visualChecks: [check, { ...check, location: 'Fixed cookie popup' }],
+      suggestedActions: [{ ...article, target: 'Allow cookies button' }],
+    }),
+  });
+  assert.deepEqual(custom.profiles.desktop.visualChecks, [{ id: 'desktop-1', ...check }]);
+  assert.deepEqual(custom.profiles.desktop.suggestedActions, []);
 });

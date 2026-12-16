@@ -17,8 +17,8 @@ export function consentPanels() {
   };
   const controls = 'button,[role="button"],input[type="button"],input[type="submit"],a[href]';
   const choice = /^(?:(?:accept|allow|decline|reject)(?: all| optional| non-essential)?(?: cookies)?|only necessary|manage (?:cookies|preferences)|(?:cookie )?(?:preferences|settings)|(?:aceptar|rechazar)(?: todo| todas)?)$/i;
-  const notice = /(?:^|[.!?:]\s+)(?:we use|this (?:web)?site uses|usamos|utilizamos) (?:third-party |optional |essential )?cookies\b/i;
-  const heading = /^(?:cookie (?:consent|notice|preferences|settings)|consentimiento de cookies)\b/i;
+  const notice = /(?:^|[.!?:]\s+)(?:we use|(?:this|our|the) (?:web)?site uses|usamos|utilizamos) (?:third-party |optional |essential )?cookies\b/i;
+  const heading = /^(?:cookie (?:consent|notice|preferences|settings)|consentimiento de cookies)[.:!?]?$/i;
   const panels = [];
   for (const el of [...document.querySelectorAll('body *')].reverse()) {
     if (!el.matches('dialog,[role="dialog"]') && getComputedStyle(el).position !== 'fixed') continue;
@@ -31,11 +31,13 @@ export function consentPanels() {
       if (!node.parentElement.closest(controls) && visible(node.parentElement)) words.push(node.data);
     }
     const text = words.join(' ').replace(/\s+/g, ' ').trim();
-    if (heading.test(text) || notice.test(text) || words.some(word => notice.test(word.trim()))) {
+    if (notice.test(text) || words.some(word => notice.test(word.trim())) ||
+        /^(?:cookie notice|cookie consent|consentimiento de cookies)[.:!?]?$/i.test(text)) {
       panels.push(el);
       continue;
     }
-    if (!/^(?:cookies?|consentimiento)[.:!?]?$/i.test(text)) continue;
+    if (!heading.test(text) && !/^(?:cookies?|consentimiento)[.:!?]?$/i.test(text) &&
+        !words.some(word => heading.test(word.trim()))) continue;
     const hasChoice = [...el.querySelectorAll(controls)].some(control => visible(control) &&
       choice.test((control.ariaLabel || control.innerText || control.value || '').trim()));
     if (hasChoice) panels.push(el);
