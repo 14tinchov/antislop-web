@@ -391,6 +391,27 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
   });
 }
 
+test('a fixed consent region is observable without granting permission to click', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [1280, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 800 } });
+      for (const [notice, status] of [
+        ['We use cookies<button>Accept</button>', 'changed-or-inconclusive'],
+        ['We use cookies<button>Decline</button>', 'changed-or-inconclusive'],
+        ['<article>Cookie recipes<button>Save</button></article>', 'not-observed'],
+        ['<div hidden>We use cookies<button>Decline</button></div>', 'not-observed'],
+        ['Newsletter<button>Decline</button>', 'not-observed'],
+      ]) {
+        await page.setContent(`<article>Cookies<button>Read more</button></article>
+          <section role="region" style="position:fixed;bottom:0" onclick="this.remove()">${notice}</section>`);
+        assert.equal((await observeConsent(page)).status, status);
+        assert.equal(await page.locator('section').count(), 1);
+      }
+    }
+  } finally { await browser.close(); }
+});
+
 test('consent rejection is scoped to a named visible dialog and preserves geometry', async () => {
   const browser = await chromium.launch();
   try {
@@ -403,6 +424,17 @@ test('consent rejection is scoped to a named visible dialog and preserves geomet
     await page.setContent('<div role="dialog">Delete account<button onclick="this.parentElement.remove()">Decline</button></div>');
     assert.equal((await observeConsent(page)).status,'not-observed');
     assert.equal(await page.getByRole('dialog').count(),1);
+    for (const action of ['other.remove()', 'document.body.style.height="2000px";this.parentNode.remove()']) {
+      await page.setContent(`<div role="dialog" style="position:fixed;bottom:0">Cookies<button onclick='${action}'>Decline</button></div>
+        <div role="dialog" id="other">Other</div>`);
+      assert.equal((await observeConsent(page)).status, 'changed-or-inconclusive');
+    }
+    for (const controls of ['<button>Accept</button>', '<button disabled>Decline</button>',
+      '<form><button>Decline</button></form>', '<button>Decline</button><button>Reject all</button>']) {
+      await page.setContent(`<div role="dialog" onclick="this.remove()">We use cookies${controls}</div>`);
+      assert.equal((await observeConsent(page)).status, 'changed-or-inconclusive');
+      assert.equal(await page.getByRole('dialog').count(), 1);
+    }
   } finally { await browser.close(); }
 });
 
