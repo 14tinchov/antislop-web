@@ -119,6 +119,21 @@ test('dropping primary rows invalidates the sampled journey', async () => {
   }
 });
 
+test('legacy panel travel cannot prove narrative coverage or qualify for resume', () => {
+  const viewport = [800, 600];
+  const settings = { fullScroll: true, motionVideo: true, profiles: { desktop: viewport } };
+  const orderedScroll = { ...capture(), expectedViewport: viewport, motionVideo: { status: 'captured' } };
+  for (const root of ['document', 'nested']) {
+    const samples = [0, 400].map(y => ({ root, y, ms: y, max: 400 }));
+    const narrativeVideo = { status: 'captured', termination: 'bottom', video: 'desktop-narrative.webm',
+      coverage: { complete: true }, samples };
+    const desktop = { status: 'captured', viewport, samples: [{ inViewport: true }], orderedScroll, narrativeVideo };
+    const coverage = assessCoverage({ runs: { desktop }, settings });
+    assert.equal(coverage.profiles.desktop.narrativeVideo.status, root === 'document' ? 'measured' : 'unverified');
+    assert.equal(captureGaps('desktop', desktop, settings, { checkOpening: false }).length, root === 'document' ? 0 : 1);
+  }
+});
+
 test('missing, interrupted or unproven cycles do not earn scroll guidance', () => {
   assert.equal(summarizeOrderedScroll().architecture.scrollJourney.interruption, 'missing');
   const interrupted = summarizeOrderedScroll({...capture(.75), termination:'limit'}).architecture.scrollJourney;
@@ -144,6 +159,7 @@ test('missing, interrupted or unproven cycles do not earn scroll guidance', () =
     t => t.frames[4].id++,
     t => t.frames[4].viewport[0] += 2,
     t => t.frames[4].root = 'nested',
+    t => t.frames.forEach(frame => frame.root = 'nested'),
     t => t.frames[4].rows[0].parent++,
     t => t.frames[4].y = 200,
     t => t.frames[4].rows[0].box[2] += 30,

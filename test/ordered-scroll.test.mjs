@@ -83,9 +83,21 @@ test('native journeys around a fixed panel', async t => {
       aside {position:absolute;pointer-events:auto}
       aside div::after {content:"";display:block;height:200vh}`, 'nested'],
   ];
-  for (const [name, markup, css = '', root = 'document', max = 400] of cases) {
+  for (const [layout, body, style] of [
+    ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
+    ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
+  ]) {
+    for (const locked of [false, true]) for (const recorder of ['desktop', 'desktop narrative', 'mobile']) {
+      const name = `${layout} ${locked ? 'locked' : 'unlocked'} ${recorder}`;
+      const css = `body {${style};overflow:${locked ? 'hidden' : 'visible'}}
+        aside div {line-height:20px} aside div::after {content:"";display:block;height:800px}`;
+      cases.push([name, body + panel, css, 'document', 400, { recorder, locked }]);
+    }
+  }
+  for (const [name, markup, css = '', root = 'document', max = 400, journey] of cases) {
     await t.test(name, async t => {
-      const mobile = name === 'mobile', narrative = name === 'desktop narrative';
+      const recorder = journey?.recorder ?? name;
+      const mobile = recorder === 'mobile', narrative = recorder === 'desktop narrative';
       const context = await browser.newContext({
         viewport, isMobile: mobile, hasTouch: mobile, ...(narrative && { recordVideo: { dir, size: viewport } }),
       });
@@ -100,9 +112,16 @@ test('native journeys around a fixed panel', async t => {
           aside div {height:100%;overflow:auto;overscroll-behavior:contain}
           ${css}
         </style>
-        ${markup}
-        <script>
+        ${markup}<script>
           const panel = document.querySelector('aside');
+          if (window.reportOffsets) {
+            const position = el => [el.scrollTop, el.scrollHeight - el.clientHeight];
+            const report = () => reportOffsets({
+              document: position(document.scrollingElement), panel: position(panel.firstElementChild)
+            });
+            addEventListener('load', report);
+            addEventListener('scroll', report, true);
+          }
           addEventListener('scroll', () => {
             if (panel && (!panel.isConnected || !panel.checkVisibility() || panel.offsetWidth !== 390))
               throw Error('Panel changed');
@@ -113,22 +132,34 @@ test('native journeys around a fixed panel', async t => {
         </script>`);
       const errors = [];
       context.on('weberror', error => errors.push(error.error().message));
+      const url = journey ? new URL('https://journey.test/') : pathToFileURL(file);
+      let offsets;
+      if (journey) {
+        await context.route(url.href, route => route.fulfill({ path: file }));
+        await context.exposeFunction('reportOffsets', value => { offsets = value; });
+      }
       const result = narrative
-        ? await captureNarrativeVideo(context, pathToFileURL(file), dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
-        : await captureOrderedScroll(context, pathToFileURL(file), dir, mobile ? 'mobile' : 'desktop',
+        ? await captureNarrativeVideo(context, url, dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
+        : await captureOrderedScroll(context, url, dir, mobile ? 'mobile' : 'desktop',
           { settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
       const samples = narrative ? result.samples : result.frames;
       const last = samples.at(-1);
       assert.deepEqual(errors, []);
       assert.ok(last, result.reason);
+      if (journey) {
+        assert.deepEqual(offsets, { document: [journey.locked ? 0 : 400, 400], panel: [0, 420] });
+        assert.equal(samples[0].y, 0);
+      }
       assert.equal(last.max, max);
       assert.ok(samples.every(s => s.root === root));
       if (name === 'nested' || name === 'wrapped panel') assert.ok(samples.every(s => s.documentY === 0));
-      if (['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
+      if (journey?.locked || ['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
         assert.equal(result.status, 'partial');
         assert.equal(result.termination, 'stalled');
         assert.equal(last.y, 0);
         assert.ok(result.reason);
+        if (narrative) assert.equal(result.coverage.complete, false);
+        else assert.equal(summarizeOrderedScroll(result).coverage, 'partial');
         return;
       }
       assert.equal(result.termination, 'bottom');
