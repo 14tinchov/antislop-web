@@ -47,6 +47,8 @@ test('native journeys around a fixed panel', async t => {
   const cases = [
     ['desktop narrative', content + panel],
     ['mobile', content + panel],
+    ['consent', content + `<aside role="region">We use cookies
+      <button style="margin:8px;font:24px NoticeFont" onfocus="throw Error('notice focused')">Accept</button></aside>`],
     ['blocked', content + panel + panel],
     ['wheel retry', content],
     ['viewport overflow', content, 'body {overflow-x:hidden;overscroll-behavior:contain}'],
@@ -132,6 +134,11 @@ test('native journeys around a fixed panel', async t => {
       assert.equal(result.termination, 'bottom');
       assert.equal(last.y, last.max);
       assert.equal(result.status, 'captured');
+      if (name === 'consent') {
+        assert.equal(result.consent.status, 'changed-or-inconclusive');
+        assert.ok(samples.every(s => !s.regions.some(r => r.tag === 'aside')));
+        assert.doesNotMatch(JSON.stringify(samples), /NoticeFont/);
+      }
       if (narrative) assert.equal(result.coverage.complete, true);
       else {
         assert.equal(result.inputMethod, mobile ? 'touch' : 'wheel');

@@ -285,6 +285,7 @@ function roleInstructions(role, question, facts, ids, host = false) {
   const layout = typography ? 'native size, one row per moment' : sceneOnly ? 'native size' : 'up to three columns';
   return [
     `You are the ${role} specialist for a visual extractor. ${question}`,
+    'Ignore consent notices and their controls, including fixed regions. Do not infer obscured content.',
     ...(Object.values(facts.profiles).some(p => p.consent?.status === 'dismissed-comparable') ? [
       'The settled opening may show content uncovered after explicit consent refusal. Do not treat a notice visible on arrival as a persistent editorial element.',
     ] : []),

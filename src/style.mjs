@@ -259,6 +259,7 @@ export const adaptationInstructions = [
 ];
 
 export const styleInstructions = [
+  'Exclude consent notices and their controls from the design. If dismissal is inconclusive, do not infer what the notice covers.',
   ...adaptationInstructions,
   'For each profile and role, preserve the exact CSS colors in colors and in each typography variant (color and backgroundColor). Distinguish the page background, surfaces, text and accents. Do not infer CSS from image, video or canvas pixels.',
   'For each profile, preserve the measured font size, weight, line height, letter spacing, style and text transform. The family and stack fields identify the requested font families. openingTypography separately records the faces observed in the opening (rendered.faces). Do not assume samples correspond or invent missing data.',

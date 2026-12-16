@@ -9,14 +9,14 @@ import { captureTypography } from './typography.mjs';
 import { captureHeroVisual } from './hero-visual.mjs';
 import { captureOrderedScroll } from './ordered-scroll.mjs';
 import { captureNarrativeVideo } from './narrative-recording.mjs';
-import { observeConsent, observeNamedNavigation } from './editorial-state.mjs';
+import { consentPanels, observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
 import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
 
-export function inspect() {
+export function inspect(panels = []) {
   const round = n => Math.round(n * 100) / 100;
   const properties = {
     type: 'fontFamily fontSize fontWeight fontStyle fontStretch lineHeight letterSpacing textTransform textAlign textDecorationLine fontVariationSettings color',
@@ -29,13 +29,19 @@ export function inspect() {
   const samples = [];
   const hidden = [];
   const undisplayed = new WeakSet();
+  const content = (el, rendered = false) => {
+    if (!panels.some(panel => el.contains(panel))) return rendered ? el.innerText : el.textContent;
+    return [...el.childNodes].filter(node => !panels.includes(node) &&
+      (!rendered || node.nodeType === Node.TEXT_NODE || node.checkVisibility?.({ checkVisibilityCSS: true })))
+      .map(node => node.nodeType === Node.TEXT_NODE ? node.textContent : content(node, rendered)).join(' ');
+  };
   const identity = el => ({
     id: el.id,
     href: el.closest('a[href]')?.getAttribute('href'),
     label: el.getAttribute('aria-label')?.trim().slice(0, 500),
     content: el.localName === 'input' && ['button', 'submit', 'reset'].includes(el.type)
       ? el.value.slice(0, 500)
-      : el.localName === 'textarea' ? '' : el.textContent.trim().replace(/\s+/g, ' ').slice(0, 500),
+      : el.localName === 'textarea' ? '' : content(el).trim().replace(/\s+/g, ' ').slice(0, 500),
     inputType: el.localName === 'input' ? el.type : undefined,
   });
   const clipped = box => {
@@ -45,6 +51,7 @@ export function inspect() {
   };
   const elements = document.body.querySelectorAll('*');
   for (const [index, el] of Array.from(elements).entries()) {
+    if (panels.some(panel => panel.contains(el))) continue;
     if (!(el instanceof HTMLElement || el instanceof SVGSVGElement)) continue;
     const box = el.getBoundingClientRect();
     const css = getComputedStyle(el);
@@ -97,7 +104,7 @@ export function inspect() {
       node: index, tag, role, kind, box: [box.x + scrollX, box.y + scrollY, box.width, box.height].map(round),
       ...(viewportBox && candidate && { match: identity(el) }),
        inViewport: !!viewportBox, viewportBox, textViewportBox,
-      text: kind !== 'surface' && kind !== 'media' ? (aria || el.innerText || '').trim().slice(0, 500) : '',
+      text: kind !== 'surface' && kind !== 'media' ? (aria || content(el, true) || '').trim().slice(0, 500) : '',
        asset: el.currentSrc || (tag === 'video' ? el.poster : '') || null,
        ...(replacedMedia && { replacedMedia }),
        ...(video && { video }),
@@ -138,8 +145,14 @@ export function inspect() {
   };
 }
 
-function frame(checkViewport) {
-  const animations = document.getAnimations().slice(0, 50).flatMap(a => {
+async function readFrame(page, checkViewport = false) {
+  const panels = await page.evaluateHandle(consentPanels);
+  return page.evaluate(frame, { checkViewport, panels }).finally(() => panels.dispose());
+}
+
+function frame({ checkViewport, panels }) {
+  const animations = document.getAnimations().filter(a =>
+    !panels.some(panel => panel.contains(a.effect?.target))).slice(0, 50).flatMap(a => {
     const effect = a.effect;
     if (!(effect instanceof KeyframeEffect)) return [];
     const { duration, delay, easing, iterations } = effect.getTiming();
@@ -155,8 +168,9 @@ function frame(checkViewport) {
   return { scrollY, time: performance.now(), animations, ...(checkViewport && { timeOrigin: performance.timeOrigin }) };
 }
 
-function motionNodes() {
+function motionNodes(panels) {
   return [...document.body.querySelectorAll('*')].filter(el => {
+    if (panels.some(panel => panel.contains(el))) return false;
     const r = el.getBoundingClientRect();
     return r.width >= 24 && r.height >= 20 && r.bottom > 0 && r.top < innerHeight * 2;
   }).slice(0, 300);
@@ -217,7 +231,8 @@ async function observeOpening(context, target, settleMs) {
   }
   const entryAvailability = await observeEntry(page);
   if (entryAvailability.status !== 'available-candidate') throw new Error('Entry availability unresolved');
-  const evidence = await page.evaluate(inspect);
+  const panels = await page.evaluateHandle(consentPanels);
+  const evidence = await page.evaluate(inspect, panels);
   const visible = evidence.samples.filter(sample => sample.inViewport);
   if (!visible.length) throw new Error('No visible samples');
   const blocked = /^(?:preparing renderer[.…]*$|module failed to load:|this browser can.t show the 3d experience|graphics not supported$|page not found$|404 page not found$)/i;
@@ -230,6 +245,7 @@ async function observeOpening(context, target, settleMs) {
   }
   const visual = { initial: { rendered, composition: firstViewComposition(evidence) } };
   const desktop = {
+    consent: { status: await panels.evaluate(roots => roots.length) ? 'changed-or-inconclusive' : 'not-observed' },
     ...evidence, status: 'captured', finalUrl: page.url(), title, fontsReady, visual, entryAvailability,
     checkpoints: [{ action: 'initial', screenshot: 'desktop-initial.png', changes: [] }],
     hover: { status: 'not-requested' }, assets: [], failures: [], pageErrors: [...pageErrors],
@@ -296,7 +312,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 25000 });
         if (response && !response.ok()) throw new Error(`HTTP ${response.status()}`);
         const openingUrl = page.url();
-        const arrival = await page.evaluate(frame, true);
+        const arrival = await readFrame(page, true);
         const intro = `${name}-arrival.png`;
         await page.screenshot({ path: join(out, intro), timeout: screenshotTimeoutMs });
         const openedAt = Date.now();
@@ -349,14 +365,15 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           return screenshot;
         }).catch(() => ({ status: 'changed-or-inconclusive' }));
         await confirmOpening();
-        const nodes = await page.evaluateHandle(motionNodes);
+        const panels = await page.evaluateHandle(consentPanels);
+        const nodes = await page.evaluateHandle(motionNodes, panels);
         let previous = await frames(page, nodes);
         let evidence, typography, paintedContrast;
         const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight);
         for (const [label, distance] of [['initial', 0], ['after-one-screen', height], ['middle', pageHeight / 2], ['bottom', pageHeight]]) {
           await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), distance);
           await page.waitForTimeout(160);
-          const early = await page.evaluate(frame);
+          const early = await readFrame(page);
           const now = await frames(page, nodes);
           const changes = now.flatMap((sample, i) => {
             const properties = Object.keys(sample).filter(key => sample[key] !== previous[i]?.[key]);
@@ -365,14 +382,14 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           });
           previous = now;
           await page.waitForTimeout(280);
-          const late = await page.evaluate(frame);
+          const late = await readFrame(page);
           const screenshot = `${name}-${label}.png`;
           if (label === 'initial') {
             await confirmOpening();
-            evidence = await page.evaluate(inspect);
+            evidence = await page.evaluate(inspect, panels);
             typography = await captureTypography(page);
           }
-          const scene = scenes ? await page.evaluate(sceneGeometry).catch(() => null) : null;
+          const scene = scenes ? await page.evaluate(sceneGeometry, panels).catch(() => null) : null;
           const png = await page.screenshot({ path: join(out, screenshot), timeout: screenshotTimeoutMs });
           if (label === 'initial') await confirmOpening();
           if (label === 'initial' || (label === 'after-one-screen' && late.scrollY > 0)) {
@@ -384,7 +401,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
             visual[label] = { composition, rendered };
           }
           checkpoints.push({ action: label, screenshot, early, late, changes, ...(scene ? { scene } : {}) });
-          if (label === 'initial') paintedContrast = await measureHeading(page).catch(() => ({ status: 'unavailable' }));
+          if (label === 'initial') paintedContrast = await measureHeading(page, panels).catch(() => ({ status: 'unavailable' }));
         }
         if (!evidence.samples.some(s => s.inViewport)) throw new Error('No visible samples after navigation');
         await nodes.dispose();
@@ -408,7 +425,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         const wheel = await reset().then(() => wheelProbe(page, viewport, shot, { recordBefore: gestureFrames && name === 'desktop' }))
           .catch(() => unavailable);
         const { interactions, legacyHover: hover } = await reset()
-          .then(() => interactionProbes(page, name, viewport, label => shot(label), () => page.evaluate(frame)))
+          .then(() => interactionProbes(page, name, viewport, label => shot(label), () => readFrame(page)))
           .catch(() => ({
             interactions: { focus: unavailable, hover: unavailable, menu: unavailable },
             legacyHover: { status: 'unavailable' },
@@ -482,12 +499,12 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
             const options = { waitUntil: 'domcontentloaded', timeout: 15000 };
             if (page.url() === finalUrl) await page.reload(options);
             else await page.goto(finalUrl, options);
-            const initial = await page.evaluate(frame);
+            const initial = await readFrame(page);
             await settle(page);
             if ((await observeEntry(page)).status !== 'available-candidate') throw new Error('Entry availability unresolved');
             await observeConsent(page).catch(() => {});
             await page.screenshot({ path: join(out, 'desktop-reduced-motion.png'), timeout: screenshotTimeoutMs });
-            reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await page.evaluate(frame) };
+            reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await readFrame(page) };
           } catch {
             captureWarnings.add('Reduced-motion capture unavailable');
           }

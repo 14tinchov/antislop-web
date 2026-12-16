@@ -1,12 +1,13 @@
 // Bounded local-only late control replay. Does not click, type into controls or navigate.
 // Revisit positions AFTER the ordered traversal, so interaction probing never alters its samples.
 const keys=['color','backgroundColor','opacity','transform','textDecorationLine','outlineColor','outlineWidth','borderTopColor','boxShadow'];
-function findControls(){
+function findControls(panels = []){
   const state=window.__antislopOrderedScroll;
   if(!state?.root)return [];
   const rows=[];
   for(const el of document.querySelectorAll('button,a[href],[role="button"],[role="link"]')){
     if(rows.length>=20)break;
+    if(panels.some(panel => panel.contains(el)))continue;
     if(el.closest('form,[inert],[aria-disabled="true"],[contenteditable]')||el.matches(':disabled'))continue;
     const b=el.getBoundingClientRect();
     if(b.width<24||b.height<20||b.left<1||b.top<1||b.right>innerWidth-1||b.bottom>innerHeight-1||
@@ -47,7 +48,7 @@ async function settleAt(page,y){
   }
   return false;
 }
-export async function probeLateControls(page,frames,profile,{maxControls=6,maxPositions=12}={}){
+export async function probeLateControls(page,frames,profile,{maxControls=6,maxPositions=12,panels}={}){
   const originalUrl=page.url(),seen=new Set();
   const unique=new Map();
   for(const f of frames.filter(f=>f.y>=f.viewport[1]*.7&&f.phase!=='reverse').sort((a,b)=>b.y-a.y)){
@@ -62,7 +63,7 @@ export async function probeLateControls(page,frames,profile,{maxControls=6,maxPo
     positionAttempts++;
     if(!await settleAt(page,frame.y))continue;
     if(!check())break;
-    const candidates=await page.evaluate(findControls);
+    const candidates=await page.evaluate(findControls,panels);
     for(const control of candidates){
       if(attempted>=maxControls||!check())break;
       if(seen.has(control.id))continue;

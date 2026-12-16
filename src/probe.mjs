@@ -1,7 +1,7 @@
 import { PNG } from 'pngjs';
-import { cursorKeywords, menuObservationMs, paintedDisclosure } from './editorial-state.mjs';
+import { consentPanels, cursorKeywords, menuObservationMs, paintedDisclosure } from './editorial-state.mjs';
 
-export function sceneGeometry() {
+export function sceneGeometry(panels = []) {
   const viewport = [innerWidth, innerHeight];
   const visual = visualViewport;
   const [left, top, width, height] = visual
@@ -24,6 +24,7 @@ export function sceneGeometry() {
     .slice(0, n).map(({ score, ...item }) => item);
   let scanned = 0, el;
   while ((el = walk.nextNode()) && scanned < 4500) {
+    if (panels.some(panel => panel.contains(el))) continue;
     scanned++;
     const box = clip(el.getBoundingClientRect());
     if (!box || area(box) < 9 || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
@@ -347,6 +348,8 @@ async function controlTrace(page, el, box, viewport, kind, screenshot, frame) {
 }
 
 export async function interactionProbes(page, profile, viewport, screenshot, frame) {
+  const panels = await page.evaluateHandle(consentPanels);
+  const inNotice = el => el.evaluate((node, roots) => roots.some(root => root.contains(node)), panels, { timeout: 500 });
   const unavailable = reason => ({ status: 'unavailable', reason });
   const interactions = {
     hover: unavailable(profile === 'mobile' ? 'touch-profile' : 'no-first-view-control'),
@@ -369,7 +372,7 @@ export async function interactionProbes(page, profile, viewport, screenshot, fra
         const el = controls.nth(i);
         try {
           const box = await el.boundingBox({ timeout: 500 });
-          if (!inView(box) || await forms.and(el).count()) continue;
+          if (!inView(box) || await forms.and(el).count() || await inNotice(el)) continue;
           if (++attempts > 4) break;
           const role = await buttons.or(page.locator('button')).and(el).count() ? 'button' : 'link';
           const isPopup = await popupButtons.and(el).count();
@@ -399,7 +402,7 @@ export async function interactionProbes(page, profile, viewport, screenshot, fra
     for (let i = 0, count = Math.min(8, await disclosures.count()); i < count; i++) {
       const el = disclosures.nth(i);
       try {
-        if (await forms.and(el).count() || !inView(await el.boundingBox({ timeout: 500 }))) continue;
+        if (await forms.and(el).count() || !inView(await el.boundingBox({ timeout: 500 })) || await inNotice(el)) continue;
         const details = await el.evaluateHandle(summary => summary.parentElement, null, { timeout: 500 });
         try {
           const before = await details.evaluate(node => node.open);
@@ -424,5 +427,6 @@ export async function interactionProbes(page, profile, viewport, screenshot, fra
       }
     }
   }
+  await panels.dispose();
   return { interactions, legacyHover };
 }

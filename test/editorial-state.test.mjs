@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { observeConsent, observeNamedNavigation, navigationFact, singleScreenFact } from '../src/editorial-state.mjs';
+import { consentPanels, observeConsent, observeNamedNavigation, navigationFact, singleScreenFact } from '../src/editorial-state.mjs';
 import { interactionProbes, wheelProbe, touchProbe } from '../src/probe.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
-import { inspect } from '../src/capture.mjs';
+import { capture, inspect } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { compositingFacts } from '../src/optical-compositing.mjs';
 import { measureHeading, portablePaintedContrast } from '../src/painted-text-contrast.mjs';
@@ -391,6 +395,115 @@ for (const [profile, width] of [['desktop', 1280], ['mobile', 390]]) {
   });
 }
 
+test('a fixed consent region is observable without granting permission to click', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [1280, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 800 } });
+      for (const [notice, status] of [
+        ['We use cookies<button>Accept</button>', 'changed-or-inconclusive'],
+        ['We use cookies<button>Decline</button>', 'changed-or-inconclusive'],
+        ['Our website uses cookies to personalize content.', 'changed-or-inconclusive'],
+        ['Cookie notice', 'changed-or-inconclusive'],
+        ['<h2>Cookie settings explained</h2><a href="#">Read more</a>', 'not-observed'],
+        ['<h1>Cookies</h1><nav><a href="#">Settings</a></nav>', 'not-observed'],
+        ['<a href="/">Home</a><a href="#">Cookie settings</a>', 'not-observed'],
+        ['<article>Cookie recipes<button>Save</button></article>', 'not-observed'],
+        ['<div hidden>We use cookies<button>Decline</button></div>', 'not-observed'],
+        ['Newsletter<button>Decline</button>', 'not-observed'],
+      ]) {
+        await page.setContent(`<article>Cookies<button>Read more</button></article>
+          <section role="region" style="position:fixed;bottom:0" onclick="this.remove()">${notice}</section>`);
+        assert.equal((await observeConsent(page)).status, status);
+        assert.equal(await page.locator('section').count(), 1);
+      }
+      await page.setContent(`<section style="position:fixed;bottom:0">We use cookies
+        <button onclick="this.remove()">Menu</button></section>`);
+      await observeNamedNavigation(page, async () => null, width === 390);
+      assert.equal(await page.getByRole('button').count(), 1);
+      for (const notice of [
+        'By continuing, you agree to our use of cookies.<button>Accept all</button>',
+        'We use cookies<button>Accept all</button>',
+        '<section>We use cookies</section><footer><button>Accept all</button></footer>',
+        '<section>We use cookies</section><footer><a href="#">Privacy policy</a><button>Accept all</button></footer>',
+        '<p>We use cookies</p><nav><a href="#">Privacy policy</a></nav><button>Accept all</button>',
+        '<div role="region"><section aria-label="Details">We use cookies</section><footer><button>Accept all</button></footer></div>',
+        '<div role="region"><header>Privacy choices</header><p>We use cookies</p><footer><button>Accept all</button></footer></div>',
+        '<div role="region"><p>We use cookies</p><nav><a href="#">Privacy policy</a><a href="#">Cookie policy</a></nav><button>Accept all</button></div>',
+        '<div role="region"><p>We use cookies</p><nav><a href="#">Learn more</a><button>Accept all</button></nav></div>',
+        '<section aria-label="Cookie notice"><p>We use cookies</p><nav><a href="#">Learn more</a></nav><button>Accept all</button></section>',
+        '<section role="region">We <strong>use cookies</strong><button>Accept all</button></section>',
+        '<div role="region"><section aria-label="Details">We use cookies</section><nav><a href="#">Learn more</a></nav><button>Accept all</button></div>',
+        '<div role="region"><header><h2>Cookie notice</h2><button>Close</button></header><button>Accept all</button></div>',
+        '<div role="region"><header><button>Close</button></header><p>We use <a href="#">cookies</a></p><button>Accept</button></div>',
+      ]) {
+        await page.setContent(`<header style="position:fixed;top:0">
+          <nav><a href="#">Settings</a><button>Menu</button></nav><div>${notice}</div></header>`);
+        assert.equal((await observeConsent(page)).status, 'changed-or-inconclusive');
+        const panels = await page.evaluateHandle(consentPanels);
+        const { samples } = await page.evaluate(inspect, panels);
+        assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Settings', 'Menu']);
+      }
+      await page.setContent(`<header style="position:fixed;top:0">
+        <a href="/">Home</a><button>Menu</button>
+        <section role="region"><p>We use cookies</p>
+          <nav><a href="#">Privacy policy</a></nav><button>Accept all</button>
+        </section></header>`);
+      const roots = await page.evaluateHandle(consentPanels);
+      const { samples } = await page.evaluate(inspect, roots);
+      assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Home', 'Menu']);
+      await page.setContent(`<div role="region" aria-label="Site tools" style="position:fixed;top:0">
+        <header><a href="/">Home</a><button>Menu</button></header>
+        <div>We use cookies<button>Accept all</button></div></div>`);
+      const shared = await page.evaluate(inspect, await page.evaluateHandle(consentPanels));
+      assert.deepEqual(shared.samples.filter(s => s.kind === 'control').map(s => s.text), ['Home', 'Menu']);
+      await page.setContent(`<div style="position:fixed;top:0"><button>Live chat</button>
+        <section aria-label="Cookie notice">We use cookies</section></div>`);
+      const chat = await page.evaluate(inspect, await page.evaluateHandle(consentPanels));
+      assert.deepEqual(chat.samples.filter(s => s.kind === 'control').map(s => s.text), ['Live chat']);
+    }
+  } finally { await browser.close(); }
+});
+
+test('consent controls stay out of editorial measurements and both prompts', async t => {
+  const out = await mkdtemp(join(tmpdir(), 'editorial-'));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const file = join(out, 'article.html');
+  await writeFile(file, `<!doctype html><meta name="viewport" content="width=device-width">
+    <style>
+      @keyframes pulse { from {opacity:.9} to {opacity:1} }
+      #private-notice { animation:pulse 4321ms infinite }
+      article h1 { animation:pulse 1234ms infinite }
+    </style>
+    <main>Magazine
+      <header style="position:fixed;bottom:0;background:white;z-index:5">
+      <nav><a href="#shop">Shop</a><button>Menu</button></nav>
+      <section aria-label="Cookie notice">
+        <h2>Cookie notice</h2><p style="font:16px NoticeFont">We use cookies to personalize content.</p>
+        <nav><a href="#">Learn more</a></nav>
+        <button id="private-notice" style="font:32px NoticeFont" onfocus="throw Error('notice focused')">OK</button>
+      </section>
+      </header>
+      <article><h1>How cookies work</h1><button style="padding:12px">Read more</button></article>
+    </main>`);
+  const profiles = { desktop: [1280, 800], mobile: [390, 844] };
+  const result = await capture(pathToFileURL(file), out, { profiles, settleMs: 100 });
+  for (const run of Object.values(result.runs)) {
+    assert.equal(run.status, 'captured', run.reason);
+    assert.deepEqual(run.pageErrors, []);
+    assert.deepEqual(run.samples.filter(s => s.kind === 'control').map(s => s.text), ['Shop', 'Menu', 'Read more']);
+    assert.ok(run.samples.some(s => s.text === 'How cookies work'));
+    assert.doesNotMatch(JSON.stringify([run.samples, run.typography]), /private-notice|NoticeFont|We use cookies|Accept all/);
+    assert.equal(run.consent.status, 'changed-or-inconclusive');
+  }
+  for (const prompt of capturePrompts(result.runs)) {
+    assert.match(prompt, /changed-or-inconclusive/);
+    assert.match(prompt, /"durationMs":\s*1234\b/);
+    assert.doesNotMatch(prompt, /"durationMs":\s*4321\b/);
+    assert.doesNotMatch(prompt, /private-notice|NoticeFont|We use cookies|Accept all/);
+  }
+});
+
 test('consent rejection is scoped to a named visible dialog and preserves geometry', async () => {
   const browser = await chromium.launch();
   try {
@@ -400,9 +513,29 @@ test('consent rejection is scoped to a named visible dialog and preserves geomet
     const result=await observeConsent(page,phase=>{phases.push(phase);return phase+'.png';});
     assert.equal(result.status,'dismissed-comparable');
     assert.deepEqual(phases,['consent-before','consent-after']);
+    await page.setContent(`<div role="dialog">We use <a href="#policy">cookies</a> to personalize content.
+      <button onclick="this.parentNode.remove()">Decline</button></div>`);
+    assert.equal((await observeConsent(page)).status, 'dismissed-comparable');
+    await page.setContent(`<div role="dialog">Our website uses cookies to personalize content.
+      <button onclick="this.parentNode.remove()">Decline</button></div>`);
+    assert.equal((await observeConsent(page)).status, 'dismissed-comparable');
+    await page.setContent(`<div role="dialog">By continuing, you agree to our use of cookies.
+      <button onclick="this.parentNode.remove()">Decline</button></div>`);
+    assert.equal((await observeConsent(page)).status, 'dismissed-comparable');
     await page.setContent('<div role="dialog">Delete account<button onclick="this.parentElement.remove()">Decline</button></div>');
     assert.equal((await observeConsent(page)).status,'not-observed');
     assert.equal(await page.getByRole('dialog').count(),1);
+    for (const action of ['other.remove()', 'document.body.style.height="2000px";this.parentNode.remove()']) {
+      await page.setContent(`<div role="dialog" style="position:fixed;bottom:0">Cookies<button onclick='${action}'>Decline</button></div>
+        <div role="dialog" id="other">Other</div>`);
+      assert.equal((await observeConsent(page)).status, 'changed-or-inconclusive');
+    }
+    for (const controls of ['<button>Accept</button>', '<button disabled>Decline</button>',
+      '<form><button>Decline</button></form>', '<button>Decline</button><button>Reject all</button>']) {
+      await page.setContent(`<div role="dialog" onclick="this.remove()">We use cookies${controls}</div>`);
+      assert.equal((await observeConsent(page)).status, 'changed-or-inconclusive');
+      assert.equal(await page.getByRole('dialog').count(), 1);
+    }
   } finally { await browser.close(); }
 });
 
