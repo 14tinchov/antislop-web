@@ -1,5 +1,5 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'flow-v3';
+export const targetSelection = 'flow-v4';
 
 export function unverifiedTarget(trace) {
   const first = trace.frames?.[0] ?? trace.samples?.[0];
@@ -41,6 +41,10 @@ export async function sceneTarget(page, x, y) {
       const panel = stack.indexOf(fixedRoot);
       return panel >= 0 && stack.indexOf(el) > panel;
     }
+    function inlineContent(node) {
+      if (node.nodeType === Node.TEXT_NODE) return node.data.trim().length > 0;
+      return node.nodeType === Node.ELEMENT_NODE && getComputedStyle(node).display === 'inline';
+    }
     function continuesBehind(el, paddingEdge = 0, bottom = 0) {
       if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
         const range = document.createRange();
@@ -57,7 +61,10 @@ export async function sceneTarget(page, x, y) {
         if (style.position === 'fixed' || style.display === 'none') return false;
         if (style.position === 'absolute') paddingEdge = 0;
         const box = el.getBoundingClientRect();
-        if (paddingEdge > innerHeight && behindPanel(el, box)) bottom = Math.max(bottom, paddingEdge);
+        if (paddingEdge > innerHeight && behindPanel(el, box)) {
+          if ([...el.childNodes].some(inlineContent)) return true;
+          bottom = Math.max(bottom, paddingEdge);
+        }
         const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
         bottom = Math.max(bottom, box.bottom + overflow);
         if (!el.childElementCount || style.overflowY !== 'visible')

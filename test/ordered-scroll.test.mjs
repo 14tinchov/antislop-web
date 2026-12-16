@@ -102,6 +102,7 @@ test('native journeys around a fixed panel', async t => {
     ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
     ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
     ['wrapped text with padding', '<section><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
+    ['right aligned text with padding', '<section style="text-align:right"><span>First section</span></section>', 'height:400px;padding-bottom:400px'],
   ]) {
     for (const locked of [false, true]) for (const recorder of ['desktop', 'desktop narrative', 'mobile']) {
       const name = `${layout} ${locked ? 'locked' : 'unlocked'} ${recorder}`;
