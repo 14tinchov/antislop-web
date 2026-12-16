@@ -16,7 +16,7 @@ export function consentPanels() {
       b.left < innerWidth && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   };
   const controls = 'button,[role="button"],input[type="button"],input[type="submit"],a[href]';
-  const choice = /^(?:(?:accept|allow|decline|reject)(?: all| optional| non-essential)?(?: cookies)?|only necessary|manage (?:cookies|preferences)|(?:cookie )?(?:preferences|settings)|(?:aceptar|rechazar)(?: todo| todas)?)$/i;
+  const choice = /^(?:(?:accept|allow|decline|reject)(?: all| optional| non-essential)?(?: cookies)?|only necessary|manage (?:cookies|preferences)|cookie (?:preferences|settings)|(?:aceptar|rechazar)(?: todo| todas)?)$/i;
   const notice = /(?:^|[.!?:]\s+)(?:we use|(?:this|our|the) (?:web)?site uses|usamos|utilizamos) (?:third-party |optional |essential )?cookies\b|\b(?:agree|consent) to (?:our|the) use of cookies\b/i;
   const heading = /^(?:cookie (?:consent|notice)|consentimiento de cookies)[.:!?]?$/i;
   const shortLabel = /^(?:cookies?|cookie (?:preferences|settings)|consentimiento)[.:!?]?$/i;
@@ -52,7 +52,8 @@ export function consentPanels() {
         const siblings = [...parent.querySelectorAll(controls)].filter(node => !panel.contains(node) && !policyLink(node));
         if (siblings.some(node => {
           const group = node.closest('header,nav,[role="navigation"],[role="banner"]');
-          return group && group !== parent && parent.contains(group) && !isChoice(node);
+          return group && group !== parent && parent.contains(group) &&
+            !siblings.some(control => group.contains(control) && isChoice(control));
         })) break;
         if (panel.matches('[role="region"],section[aria-label],section[aria-labelledby]') &&
             !siblings.some(isChoice)) break;

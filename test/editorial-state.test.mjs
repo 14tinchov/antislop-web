@@ -406,6 +406,7 @@ test('a fixed consent region is observable without granting permission to click'
         ['Our website uses cookies to personalize content.', 'changed-or-inconclusive'],
         ['Cookie notice', 'changed-or-inconclusive'],
         ['<h2>Cookie settings explained</h2><a href="#">Read more</a>', 'not-observed'],
+        ['<h1>Cookies</h1><nav><a href="#">Settings</a></nav>', 'not-observed'],
         ['<article>Cookie recipes<button>Save</button></article>', 'not-observed'],
         ['<div hidden>We use cookies<button>Decline</button></div>', 'not-observed'],
         ['Newsletter<button>Decline</button>', 'not-observed'],
@@ -428,6 +429,7 @@ test('a fixed consent region is observable without granting permission to click'
         '<div role="region"><section aria-label="Details">We use cookies</section><footer><button>Accept all</button></footer></div>',
         '<div role="region"><header>Privacy choices</header><p>We use cookies</p><footer><button>Accept all</button></footer></div>',
         '<div role="region"><p>We use cookies</p><nav><a href="#">Privacy policy</a><a href="#">Cookie policy</a></nav><button>Accept all</button></div>',
+        '<div role="region"><p>We use cookies</p><nav><a href="#">Learn more</a><button>Accept all</button></nav></div>',
       ]) {
         await page.setContent(`<header style="position:fixed;top:0">
           <nav><a href="#">Settings</a><button>Menu</button></nav><div>${notice}</div></header>`);
