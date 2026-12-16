@@ -25,6 +25,7 @@ export function consentPanels() {
   const explicit = value => notice.test(value) || heading.test(value);
   const isChoice = control => visible(control) &&
     choice.test((control.ariaLabel || control.innerText || control.value || '').trim());
+  const hasChoice = root => [...root.querySelectorAll(controls)].some(isChoice);
   const policyLink = control => control.matches('a[href]') &&
     /^(?:privacy(?: policy)?|cookie policy|privacidad)$/i.test(control.innerText.trim());
   const panels = [];
@@ -52,8 +53,12 @@ export function consentPanels() {
     let panel = el;
     if (!dialog) {
       const [source] = signal;
-      const named = source.closest(region);
-      panel = named && el.contains(named) && !named.querySelector('article,main') ? named : source;
+      const regions = [];
+      for (let named = source.closest(region); named && el.contains(named); named = named.parentElement?.closest(region)) {
+        if (named.querySelector('article,main')) break;
+        regions.push(named);
+      }
+      panel = regions.find(hasChoice) ?? regions[0] ?? source;
       while (panel !== el) {
         const parent = panel.parentElement;
         if (parent.querySelector('article,main')) break;
@@ -69,8 +74,7 @@ export function consentPanels() {
       }
     }
     if (panel.querySelector('article,main')) continue;
-    const hasChoice = [...panel.querySelectorAll(controls)].some(isChoice);
-    if ((signal && explicit(signal[1])) || hasChoice) panels.push(panel);
+    if ((signal && explicit(signal[1])) || hasChoice(panel)) panels.push(panel);
   }
   return panels;
 }
