@@ -1,9 +1,10 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'flow-v2';
+export const targetSelection = 'flow-v3';
 
 export function unverifiedTarget(trace) {
   const first = trace.frames?.[0] ?? trace.samples?.[0];
-  return first?.root === 'nested' && trace.targetSelection !== targetSelection;
+  if (trace.targetSelection === undefined) return first?.root === 'nested';
+  return trace.targetSelection !== targetSelection;
 }
 
 export async function sceneTarget(page, x, y) {
@@ -40,28 +41,29 @@ export async function sceneTarget(page, x, y) {
       const panel = stack.indexOf(fixedRoot);
       return panel >= 0 && stack.indexOf(el) > panel;
     }
-    function continuesBehind(el, padded = false, bottom = 0) {
+    function continuesBehind(el, paddingEdge = 0, bottom = 0) {
       if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
         const range = document.createRange();
         range.selectNodeContents(el);
         const box = range.getBoundingClientRect();
-        return overlaps(box) && (Math.max(bottom, box.bottom) > innerHeight || padded && behindPanel(el.parentElement, box));
+        return overlaps(box) && (Math.max(bottom, box.bottom) > innerHeight ||
+          paddingEdge > innerHeight && behindPanel(el.parentElement, box));
       }
       if (el.nodeType !== Node.ELEMENT_NODE || el === layer) return false;
       const style = getComputedStyle(el);
       if (el.contains(layer)) {
-        padded ||= parseFloat(style.paddingBottom) > 0 && el.getBoundingClientRect().bottom > innerHeight;
+        if (parseFloat(style.paddingBottom) > 0) paddingEdge = Math.max(paddingEdge, el.getBoundingClientRect().bottom);
       } else {
         if (style.position === 'fixed' || style.display === 'none') return false;
-        if (style.position === 'absolute') padded = false;
+        if (style.position === 'absolute') paddingEdge = 0;
         const box = el.getBoundingClientRect();
-        if (padded && behindPanel(el, box)) return true;
+        if (paddingEdge > innerHeight && behindPanel(el, box)) bottom = Math.max(bottom, paddingEdge);
         const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
         bottom = Math.max(bottom, box.bottom + overflow);
         if (!el.childElementCount || style.overflowY !== 'visible')
           return overlaps(box) && bottom > innerHeight;
       }
-      return [...el.childNodes].some(child => continuesBehind(child, padded, bottom));
+      return [...el.childNodes].some(child => continuesBehind(child, paddingEdge, bottom));
     }
     return continuesBehind(document.body) ? doc : fixedRoot;
   }, { x, y });
