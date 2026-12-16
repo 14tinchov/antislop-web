@@ -1,5 +1,5 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'flow-v5';
+export const targetSelection = 'flow-v6';
 
 export function unverifiedTarget(trace) {
   const first = trace.frames?.[0] ?? trace.samples?.[0];
@@ -32,6 +32,11 @@ export async function sceneTarget(page, x, y) {
     if (!fixedRoot) return doc;
     const surface = fixedRoot.getBoundingClientRect();
     const overlaps = box => box.right > surface.left && box.left < surface.right;
+    function contentBounds(node) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect();
+    }
     function behindPanel(el, box) {
       if (!overlaps(box) || box.top >= surface.bottom || box.bottom <= surface.top) return false;
       if (box.left >= surface.left && box.right <= surface.right && box.bottom < innerHeight) return false;
@@ -43,9 +48,7 @@ export async function sceneTarget(page, x, y) {
     }
     function continuesBehind(el, paddingEdge = 0, bottom = 0) {
       if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const box = range.getBoundingClientRect();
+        const box = contentBounds(el);
         return overlaps(box) && (Math.max(bottom, box.bottom) > innerHeight ||
           paddingEdge > innerHeight && behindPanel(el.parentElement, box));
       }
@@ -58,7 +61,8 @@ export async function sceneTarget(page, x, y) {
         if (style.position === 'absolute') paddingEdge = 0;
         const box = el.getBoundingClientRect();
         if (paddingEdge > innerHeight && behindPanel(el, box) &&
-            [...el.children].every(child => getComputedStyle(child).display === 'inline')) return true;
+            [...el.children].every(child => getComputedStyle(child).display === 'inline') &&
+            (box.bottom >= innerHeight || overlaps(contentBounds(el)))) return true;
         const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
         bottom = Math.max(bottom, box.bottom + overflow);
         if (!el.childElementCount || style.overflowY !== 'visible')
