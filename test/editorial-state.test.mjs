@@ -423,6 +423,7 @@ test('a fixed consent region is observable without granting permission to click'
         'By continuing, you agree to our use of cookies.<button>Accept all</button>',
         'We use cookies<button>Accept all</button>',
         '<section>We use cookies</section><footer><button>Accept all</button></footer>',
+        '<section>We use cookies</section><footer><a href="#">Privacy policy</a><button>Accept all</button></footer>',
       ]) {
         await page.setContent(`<header style="position:fixed;top:0">
           <nav><a href="#">Settings</a><button>Menu</button></nav><div>${notice}</div></header>`);

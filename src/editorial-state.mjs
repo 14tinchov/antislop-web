@@ -45,8 +45,6 @@ export function consentPanels() {
     if (!dialog && signal) {
       panel = signal.parentElement;
       while (panel !== el && !panel.parentElement.querySelector(editorial)) {
-        if (panel.matches('section,aside,[role="region"]') &&
-            [...panel.parentElement.querySelectorAll(controls)].some(control => !panel.contains(control) && !isChoice(control))) break;
         panel = panel.parentElement;
       }
     }
