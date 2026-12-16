@@ -1,14 +1,12 @@
 import { chromium } from 'playwright';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { firstViewComposition, renderedTone } from './visual.mjs';
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
 import { captureHeroVisual } from './hero-visual.mjs';
-import { captureOrderedScroll } from './ordered-scroll.mjs';
-import { captureNarrativeVideo } from './narrative-recording.mjs';
+import { requireCoreCapture } from './capture-scope.mjs';
 import { consentPanels, observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
 import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
@@ -253,9 +251,10 @@ async function observeOpening(context, target, settleMs) {
   return { desktop, screenshot };
 }
 
-export async function capture(target, out, { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false,
-  fullScroll = false, motionVideo = false, profiles = defaultProfiles, openingAttempts } = {}, attempt) {
-  fullScroll ||= motionVideo;
+export async function capture(target, out, options = {}, attempt) {
+  requireCoreCapture(options);
+  const { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false,
+    profiles = defaultProfiles, openingAttempts } = options;
   const channel = browserChannel;
   let browser;
   const runs = {};
@@ -453,45 +452,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
             await tab?.close().catch(() => {});
           }
         }
-        const heroVisual = (name === 'desktop' || (fullScroll && name === 'mobile')) ? await captureHeroVisual(context, target, out, name) : undefined;
-        let orderedScroll;
-        if (fullScroll && name !== 'tablet') {
-          if (motionVideo) {
-            const videoDir=await mkdtemp(join(tmpdir(),'style-motion-video-'));
-            let videoContext;
-            try {
-              videoContext=await browser.newContext({...contextOptions,storageState:await context.storageState(),recordVideo:{dir:videoDir,size:{width,height}}});
-              await isolateLocal(videoContext);
-              orderedScroll=await captureOrderedScroll(videoContext,target,out,name,{settleMs,screenshotTimeoutMs,recordMotion:true});
-            } catch {
-              captureWarnings.add('Motion video unavailable; capturing ordered evidence without recording');
-            } finally {
-              await videoContext?.close().catch(()=>{});
-              await rm(videoDir,{recursive:true,force:true});
-            }
-          }
-          if(!orderedScroll) {
-            orderedScroll=await captureOrderedScroll(context,target,out,name,{settleMs,screenshotTimeoutMs});
-            if(motionVideo)orderedScroll.motionVideo={version:1,status:'unavailable',reason:'Recording context unavailable'};
-          }
-        }
-        let narrativeVideo;
-        if (motionVideo && name === 'desktop') {
-          const videoDir = await mkdtemp(join(tmpdir(), 'style-narrative-video-'));
-          let narrativeContext, narrativeBrowser;
-          try {
-            if (channel !== 'chromium') narrativeBrowser = await chromium.launch({channel:'chromium'});
-            narrativeContext = await (narrativeBrowser ?? browser).newContext({...contextOptions, screen:{width,height}, storageState:await context.storageState(), recordVideo:{dir:videoDir,size:{width,height}}});
-            await isolateLocal(narrativeContext);
-            narrativeVideo = await captureNarrativeVideo(narrativeContext,target,out,{settleMs});
-          } catch {
-            narrativeVideo = {version:1,status:'unavailable',reason:'Narrative recording context unavailable'};
-          } finally {
-            await narrativeContext?.close().catch(()=>{});
-            await narrativeBrowser?.close().catch(()=>{});
-            await rm(videoDir,{recursive:true,force:true});
-          }
-        }
+        const heroVisual = name === 'desktop' ? await captureHeroVisual(context, target, out, name) : undefined;
         let reduced = null;
         if (name === 'desktop') {
           try {
@@ -514,7 +475,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         clearTimeout(timer);
         runs[name] = { status: 'captured', captureId: randomUUID(), finalUrl, fontsReady, entryAvailability, ...evidence, typography, consent, paintedContrast, navigation,
           arrival: { ...arrival, screenshot: intro }, checkpoints, hover, reduced, visual, wheel, touch, interactions, runtimeSignals,
-          ...(heroVisual && { heroVisual }), ...(orderedScroll && { orderedScroll }), ...(narrativeVideo && { narrativeVideo }),
+          ...(heroVisual && { heroVisual }),
           assets: [...assets.values()], failures: [...failures], pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } catch (e) {
         runs[name] = { status: 'failed', reason: e.message, entryAvailability, checkpoints, failures: [...failures],
@@ -525,7 +486,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
       }
     }
     return { version: 1, browser: browser?.version() ?? attempt.browser, capturedAt: new Date().toISOString(), target: target.href,
-       settings: { channel, profiles, deviceScaleFactor: 1, firstViewWaitMs: settleMs, ...(gestureFrames && { gestureFrames }), ...(fullScroll && { fullScroll }), ...(motionVideo && { motionVideo, narrativeVideo: true }),
+       settings: { channel, profiles, deviceScaleFactor: 1, firstViewWaitMs: settleMs, ...(gestureFrames && { gestureFrames }),
         checkScrollDelayMs: [160, 440], reducedMotionProfile: 'desktop' }, runs };
   } finally {
     await browser?.close();

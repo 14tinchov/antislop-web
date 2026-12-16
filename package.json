@@ -17,6 +17,7 @@
     "src/brief-agent-evidence.mjs",
     "src/brief-agents.mjs",
     "src/capture.mjs",
+    "src/capture-scope.mjs",
     "src/cli.mjs",
     "src/compose.mjs",
     "src/control-checks.mjs",

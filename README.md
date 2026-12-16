@@ -111,6 +111,26 @@ The check does not install software or contact a model provider. Optional
 vision support depends on your host and model. You can run the local example
 without either.
 
+## Capture limits in v0.0.1
+
+`extract` and `compare` sample scroll checkpoints on desktop, tablet, and
+mobile. They also sample opening motion and reduced motion on desktop.
+`--gesture-frames` saves images before and after a desktop wheel gesture
+and a mobile swipe. These images do not show the entire scroll sequence.
+
+The CLI rejects these inputs with exit code 1 instead of dropping evidence:
+
+- `--full-scroll` or `--motion-video` on `extract` or `compare`.
+- Older runs that used either mode, even without the flags. This includes
+  `--resume`, `--reference`, `--holdout`, and commands that read private
+  evidence such as `coverage`, `prepare`, `analyze`, `compose`, and `export-spec`.
+- Portable specifications with `scroll` tracks passed to `reuse`.
+- Visual plans passed to `visual-check` with a non-null `scroll` value in
+  any profile under `journeys.profiles`.
+
+Use a compatible extraction or make a new authorized capture, then regenerate
+the specification or plan.
+
 ## Resume a private extraction
 
 Set `URL` to the authorized page. If the first command stops, run the
@@ -128,9 +148,9 @@ Missing or damaged captures can cause the CLI to visit the page again.
 The previous directory stays intact.
 
 To change only the mobile size, add `--viewport mobile=400x860` to the
-second command. Repeat the original capture flags, such as `--full-scroll`,
-to keep the same scope. Start a separate authorized extraction to add a
-capture mode or to refresh a page that changed at the same URL.
+second command. If you used `--gesture-frames`, repeat it on resume.
+Start a separate authorized extraction to add gesture frames or to refresh
+a page that changed at the same URL.
 
 If a loader or a large paint transition hides the opening, allow another
 observation on the same page:
@@ -168,7 +188,7 @@ Each state has a status and a reason:
 - `unverified` means the run requested the state but the evidence is missing
   or inconclusive. A persistent loader can leave the opening unverified.
 - `not-applicable` means the state was outside the recorded scope. For example,
-  a basic run skips ordered scroll, and mobile skips hover.
+  mobile skips hover and timed hero frames even when the opening is measured.
 
 `next` recommends one measurement and explains the gap. It is `null` when
 there are no outstanding measurements. A successful command means the report
@@ -197,8 +217,8 @@ To restrict the analysis, add these options to `prepare` or `analyze`:
 - `--no-model` rules out all model calls.
 
 `analyze` saves `specialist-plan.json` before the first call. A failed
-call counts toward the limit. With any of these options, `analyze` skips
-automatic scroll and narrative analysis and rejects experimental add-ons.
+call counts toward the limit. With any of these options, `analyze` rejects
+experimental add-ons.
 Without these options, add-ons can make calls outside the specialist plan.
 
 Each `ready` role lists its sheet relative to the packet directory,
@@ -307,9 +327,8 @@ engine. Changing the version number does not convert the file.
 Version 1 groups measurements by viewport profile, role and state. Each
 property has a value and a unit. `initial` describes the opening, `sampled`
 describes styles across samples and `checkpoints` records observed changes.
-Optional `channels` contain opening samples in milliseconds. `scroll` contains
-verified intervals at normalized scroll positions, with displacements in CSS
-pixels. Missing channels do not establish that the page was static.
+Optional `channels` contain desktop opening samples in milliseconds.
+Missing channels do not establish that the page was static.
 
 The export keeps generic font categories and supported CSS measurements.
 It converts recognized findings such as "Fine strokes" to fixed labels.
@@ -354,7 +373,7 @@ project. The manifest lists inputs. It does not restrict filesystem access.
 Keep the extraction, reference URL, and evaluation plan outside that session.
 
 > Use antislop-web to build the page from build.json. Run it locally.
-> Test the controls and network requests on desktop and mobile. Report
+> Test motion, controls, and network requests on desktop and mobile. Report
 > what you could not verify. Do not deploy.
 
 ## Extract and compare
@@ -366,18 +385,14 @@ npm run style -- compare examples/synthetic.html --reference runs/first --out ru
 ```
 
 Inspect `runs/comparison/comparison.json` for per-profile differences.
-A completed comparison still requires visual review. For an authorized website,
-replace `URL` below with its HTTP or HTTPS address. Use `--full-scroll` for
-ordered desktop and mobile captures.
+For an authorized website, set `URL` to its HTTP or HTTPS address:
 
 ```sh
-npm run style -- extract URL --out runs/reference --full-scroll
-npm test
+npm run style -- extract "$URL" --out runs/reference --gesture-frames
 ```
 
 `extract` and `compare` run locally. Both accept `--settle-ms`,
-`--screenshot-timeout-ms`, `--gesture-frames`, `--full-scroll`, and
-`--motion-video` (which enables full scroll). Exit code 2 means incomplete
+`--screenshot-timeout-ms`, and `--gesture-frames`. Exit code 2 means incomplete
 capture coverage. Check the reported profiles before using the results.
 
 The CLI, comparison reports, specialist instructions, response fields,
@@ -420,33 +435,36 @@ Static checks alone cannot establish motion or a whole-page match.
 
 ### Check motion and interactions
 
-Before generation, capture the same authorized URL again with `compare`.
-Reserve this second run for verification. Keep it and the plan out of the
-generator's inputs. Use `--full-scroll` on both replays for desktop and mobile
-scroll evidence and mobile entry samples.
+Before generation, capture the authorized URL from `runs/reference` again.
+Reserve this second run for independent checks. Keep it and the plan out of
+the generator's inputs.
 
 ```sh
-npm run style -- compare "$REFERENCE_URL" --reference runs/first --full-scroll --out runs/reserved
-npm run --silent style -- visual-plan runs/first --holdout runs/reserved > runs/journeys.json
+npm run style -- compare "$URL" --reference runs/reference --gesture-frames --out runs/reserved
+npm run --silent style -- visual-plan runs/reference --holdout runs/reserved > runs/journeys.json
 ```
 
 After generation, capture the candidate with the same settings:
 
 ```sh
-npm run style -- compare candidate.html --reference runs/first --full-scroll --out runs/candidate
-npm run --silent style -- visual-check runs/candidate --plan runs/journeys.json > runs/report.json
+npm run style -- compare candidate.html --reference runs/reference --gesture-frames --out runs/candidate
+npm run --silent style -- visual-check runs/candidate --plan runs/journeys.json > runs/journey-report.json
 ```
 
 Inspect `journeys` separately from `checks`. Each result names a profile and
-phase. Check the entry order and timing, scroll reversal and return, focus,
-and controls. Between entry samples, the check uses the range of the two
+phase. Check desktop entry order and timing, focus, and controls where
+measured. Between entry samples, the check uses the range of the two
 neighboring values. It cannot distinguish curves within that range.
 A functional pass does not establish a visual match. A missing
 sample or incompatible capture leaves the affected check `unverified`.
 If you resume an extraction, only newly captured profiles can serve as
 independent evidence. A new run timestamp does not make reused samples new.
-Tablet has no full scroll or entry recording. Without `--holdout`, the plan
-and report cover static checks only.
+Without `--holdout`, the plan and report cover static checks only.
+
+A human must compare motion and controls on both desktop and mobile.
+Watch each opening, scroll in both directions, and exercise the controls.
+The CLI does not record timed mobile hero frames or verify a full scroll
+sequence. Report any behavior you could not observe as unverified.
 
 ### Correct a measured difference
 
