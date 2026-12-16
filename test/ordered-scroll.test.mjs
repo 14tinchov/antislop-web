@@ -57,6 +57,8 @@ test('native journeys around a fixed panel', async t => {
     ['scrollable panel', content + panel, 'aside div::after {content:"";display:block;height:200vh}'],
     ['visible overflow', content + panel,
       'main {height:100vh} aside div::after {content:"";display:block;height:200vh}'],
+    ['text overflow', `<main>${'Line\n'.repeat(39)}Line</main>${panel}<nav>Toolbar</nav>`,
+      'main {height:100vh;line-height:20px;white-space:pre} nav {position:fixed;inset:45% 0} aside div::after {content:"";display:block;height:200vh}'],
     ['locked panel', content + panel + '<nav>Toolbar</nav>',
       'body {overflow:hidden} nav {position:fixed;inset:45% 0} aside div::after {content:"";display:block;height:200vh}'],
     ['padded page', content + panel + '<nav>Toolbar</nav>',

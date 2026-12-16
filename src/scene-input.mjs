@@ -28,7 +28,8 @@ export async function sceneTarget(page, x, y) {
       const style = getComputedStyle(el);
       if (style.position === 'fixed' || style.display === 'none') return false;
       const box = el.getBoundingClientRect();
-      bottom = Math.max(bottom, box.bottom);
+      const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+      bottom = Math.max(bottom, box.bottom + overflow);
       if (!el.childElementCount || style.overflowY !== 'visible')
         return box.right > surface.left && box.left < surface.right && bottom > innerHeight;
       return [...el.children].some(child => continuesBehind(child, bottom));
