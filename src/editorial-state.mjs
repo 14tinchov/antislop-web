@@ -20,8 +20,15 @@ export function consentPanels() {
   const notice = /(?:^|[.!?:]\s+)(?:we use|(?:this|our|the) (?:web)?site uses|usamos|utilizamos) (?:third-party |optional |essential )?cookies\b/i;
   const heading = /^(?:cookie (?:consent|notice|preferences|settings)|consentimiento de cookies)[.:!?]?$/i;
   const panels = [];
-  for (const el of [...document.querySelectorAll('body *')].reverse()) {
-    if (!el.matches('dialog,[role="dialog"]') && getComputedStyle(el).position !== 'fixed') continue;
+  const candidates = new Set();
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.matches('dialog,[role="dialog"]')) candidates.add(el);
+    else if (getComputedStyle(el).position === 'fixed') {
+      candidates.add(el);
+      for (const region of el.querySelectorAll('section,aside,[role="region"]')) candidates.add(region);
+    }
+  }
+  for (const el of [...candidates].reverse()) {
     if (!visible(el) || el.matches('article,main') || el.querySelector('article,main') ||
         panels.some(panel => el.contains(panel))) continue;
     const words = [];
@@ -36,7 +43,8 @@ export function consentPanels() {
       panels.push(el);
       continue;
     }
-    if (!heading.test(text) && !/^(?:cookies?|consentimiento)[.:!?]?$/i.test(text) &&
+    const consentDialog = el.matches('dialog,[role="dialog"]') && /\b(?:cookies?|consentimiento)\b/i.test(text);
+    if (!consentDialog && !heading.test(text) && !/^(?:cookies?|consentimiento)[.:!?]?$/i.test(text) &&
         !words.some(word => heading.test(word.trim()))) continue;
     const hasChoice = [...el.querySelectorAll(controls)].some(control => visible(control) &&
       choice.test((control.ariaLabel || control.innerText || control.value || '').trim()));
@@ -187,7 +195,7 @@ async function navigationState(page, options = {}) {
       controls:controls.length, navigationChoices:new Set(nonTriggers.map(({label}) => label)).size,fullViewportPanel:!!panel,
       ...(trackChoices && {identity: JSON.stringify(nonTriggers.map(({element,label}) =>
         [label, element.getAttribute('href'), probe(element).selector, targets.some(target => target.contains(element))]))}),
-      ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null}),
+      ...(trigger && {triggerProbe:controls.includes(trigger) ? probe(trigger) : null, hasNotice:panels.length > 0}),
       ...(probes && {probes})};
   }, {open:openMenu.source,close:closeMenu.source,panels,...options}).finally(() => panels.dispose());
 }
@@ -313,6 +321,7 @@ async function replayNavigation(page, screenshot, method) {
       opened = 'tap';
     } else {
       if (method === 'keyboard') {
+        if (initial.hasNotice) return {status:'inconclusive'};
         for (let i = 0; i < 20 && !(await open.evaluate(e => e === document.activeElement)); i++) await page.keyboard.press('Tab');
       }
       if (await open.count() !== 1 || !await open.evaluate(safeMenuButton) ||

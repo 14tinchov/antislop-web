@@ -429,9 +429,12 @@ test('consent controls stay out of editorial measurements and both prompts', asy
   const file = join(out, 'article.html');
   await writeFile(file, `<!doctype html><meta name="viewport" content="width=device-width">
     <main>Magazine
-      <section role="region" style="position:fixed;bottom:0;background:white;z-index:5">
+      <header style="position:fixed;bottom:0;background:white;z-index:5">
+      <nav><a href="#shop">Shop</a><button>Menu</button></nav>
+      <section role="region">
         We use cookies <button id="private-notice" style="font:32px NoticeFont" onfocus="throw Error('notice focused')">Accept all</button>
       </section>
+      </header>
       <article><h1>How cookies work</h1><button style="padding:12px">Read more</button></article>
     </main>`);
   const profiles = { desktop: [1280, 800], mobile: [390, 844] };
@@ -439,7 +442,7 @@ test('consent controls stay out of editorial measurements and both prompts', asy
   for (const run of Object.values(result.runs)) {
     assert.equal(run.status, 'captured', run.reason);
     assert.deepEqual(run.pageErrors, []);
-    assert.deepEqual(run.samples.filter(s => s.kind === 'control').map(s => s.text), ['Read more']);
+    assert.deepEqual(run.samples.filter(s => s.kind === 'control').map(s => s.text), ['Shop', 'Menu', 'Read more']);
     assert.ok(run.samples.some(s => s.text === 'How cookies work'));
     assert.doesNotMatch(JSON.stringify([run.samples, run.typography]), /private-notice|NoticeFont|We use cookies|Accept all/);
     assert.equal(run.consent.status, 'changed-or-inconclusive');
@@ -460,6 +463,9 @@ test('consent rejection is scoped to a named visible dialog and preserves geomet
     assert.equal(result.status,'dismissed-comparable');
     assert.deepEqual(phases,['consent-before','consent-after']);
     await page.setContent(`<div role="dialog">Our website uses cookies to personalize content.
+      <button onclick="this.parentNode.remove()">Decline</button></div>`);
+    assert.equal((await observeConsent(page)).status, 'dismissed-comparable');
+    await page.setContent(`<div role="dialog">By continuing, you agree to our use of cookies.
       <button onclick="this.parentNode.remove()">Decline</button></div>`);
     assert.equal((await observeConsent(page)).status, 'dismissed-comparable');
     await page.setContent('<div role="dialog">Delete account<button onclick="this.parentElement.remove()">Decline</button></div>');
