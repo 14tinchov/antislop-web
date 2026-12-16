@@ -86,6 +86,9 @@ test('native journeys around a fixed panel', async t => {
        main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested']),
     ['app below header', `<header>Title</header><div id="app">${sections}</div>`,
       'body {margin:8px;min-height:100vh;padding:48px 0} #app {position:fixed;inset:48px 0 0;overflow:auto}', 'nested', 448],
+    ['link over app', `<header><a href="/">Application title</a></header><nav>Menu</nav>${content}`,
+      `body {height:100vh;overflow:hidden;padding-bottom:24px} header {height:48px;text-align:center} a {position:relative;z-index:1}
+       nav {position:fixed;inset:48px auto 0 0;width:80px} main {position:fixed;inset:0 0 0 80px;overflow:auto;padding-top:48px}`, 'nested', 448],
     ['app above footer', `<footer>Footer</footer><main>${sections}</main>`,
       'body {padding-bottom:24px} footer {position:absolute;bottom:0;height:24px;width:100%} main {position:fixed;inset:0 0 24px;overflow:auto}', 'nested', 424],
     ['locked flex shell', `<footer>Footer</footer><main>${sections}</main>`,
