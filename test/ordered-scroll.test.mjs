@@ -75,18 +75,15 @@ test('native journeys around a fixed panel', async t => {
     ...['visible', 'hidden'].map(overflow => [`padded sidebar ${overflow}`, `<header><nav>Sidebar</nav></header>${content}`,
       `body {margin:8px;height:100vh;padding-bottom:24px;overflow:${overflow}} nav {width:72px;height:100vh}
        main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested']),
+    ['branded sidebar', `<header>Brand<nav>Sidebar</nav></header>${content}`,
+      `body {margin:8px;height:100vh;padding-bottom:24px;overflow:hidden} nav {width:72px;height:calc(100vh - 24px)}
+       main {position:fixed;inset:0 0 0 80px;overflow:auto}`, 'nested'],
     ['app below header', `<header>Title</header><div id="app">${sections}</div>`,
       'body {margin:8px;min-height:100vh;padding:48px 0} #app {position:fixed;inset:48px 0 0;overflow:auto}', 'nested', 448],
     ['app above footer', `<footer>Footer</footer><main>${sections}</main>`,
       'body {padding-bottom:24px} footer {position:absolute;bottom:0;height:24px;width:100%} main {position:fixed;inset:0 0 24px;overflow:auto}', 'nested', 424],
     ['locked flex shell', `<footer>Footer</footer><main>${sections}</main>`,
       'body {display:flex;flex-direction:column;justify-content:end;height:100vh;overflow:hidden;padding-bottom:24px} footer {height:24px} main {position:fixed;inset:0 0 24px;overflow:auto}', 'nested', 424],
-    ['header over app', `<header>Header</header><nav>Menu</nav>${content}`,
-      `body {height:100vh;overflow:hidden;padding-bottom:24px} header {height:48px;position:relative;z-index:1}
-       nav {position:fixed;inset:48px auto 0 0;width:80px} main {position:fixed;inset:0 0 0 80px;overflow:auto;padding-top:48px}`, 'nested', 448],
-    ['footer over app', `<footer>Footer</footer>${content}`,
-      `body {display:flex;flex-direction:column;justify-content:end;height:100vh;overflow:hidden;padding-bottom:24px}
-       footer {height:24px;position:relative;z-index:1} main {position:fixed;inset:0;overflow:auto;padding-bottom:24px}`, 'nested', 424],
     ['padding below short content', '<section>Page</section>' + panel,
       'body {height:400px;padding-bottom:240px} section {height:150px} aside div::after {content:"";display:block;height:800px}', 'document', 240],
     ['locked viewport', `<header>Title</header><div id="app">${sections}</div>`,
@@ -98,6 +95,18 @@ test('native journeys around a fixed panel', async t => {
       aside {position:absolute;pointer-events:auto}
       aside div::after {content:"";display:block;height:200vh}`, 'nested'],
   ];
+  for (const wrapped of [false, true]) {
+    const bar = tag => wrapped ? `<div><${tag}>Title</${tag}></div>` : `<${tag}>Title</${tag}>`;
+    const prefix = wrapped ? 'wrapped ' : '';
+    cases.push(
+      [`${prefix}header over app`, `${bar('header')}<nav>Menu</nav>${content}`,
+        `body {height:100vh;overflow:hidden;padding-bottom:24px} header {height:48px;position:relative;z-index:1}
+         nav {position:fixed;inset:48px auto 0 0;width:80px} main {position:fixed;inset:0 0 0 80px;overflow:auto;padding-top:48px}`, 'nested', 448],
+      [`${prefix}footer over app`, bar('footer') + content,
+        `body {display:flex;flex-direction:column;justify-content:end;height:100vh;overflow:hidden;padding-bottom:24px}
+         footer {height:24px;position:relative;z-index:1} main {position:fixed;inset:0;overflow:auto;padding-bottom:24px}`, 'nested', 424],
+    );
+  }
   for (const [layout, body, style] of [
     ['direct text', 'Line\n'.repeat(39) + 'Line', 'line-height:20px;white-space:pre'],
     ['bottom padding', '<section>First section</section>', 'height:400px;padding-bottom:400px'],
