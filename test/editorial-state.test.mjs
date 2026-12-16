@@ -470,6 +470,11 @@ test('consent controls stay out of editorial measurements and both prompts', asy
   t.after(() => rm(out, { recursive: true, force: true }));
   const file = join(out, 'article.html');
   await writeFile(file, `<!doctype html><meta name="viewport" content="width=device-width">
+    <style>
+      @keyframes pulse { from {opacity:.9} to {opacity:1} }
+      #private-notice { animation:pulse 4321ms infinite }
+      article h1 { animation:pulse 1234ms infinite }
+    </style>
     <main>Magazine
       <header style="position:fixed;bottom:0;background:white;z-index:5">
       <nav><a href="#shop">Shop</a><button>Menu</button></nav>
@@ -493,6 +498,8 @@ test('consent controls stay out of editorial measurements and both prompts', asy
   }
   for (const prompt of capturePrompts(result.runs)) {
     assert.match(prompt, /changed-or-inconclusive/);
+    assert.match(prompt, /"durationMs":\s*1234\b/);
+    assert.doesNotMatch(prompt, /"durationMs":\s*4321\b/);
     assert.doesNotMatch(prompt, /private-notice|NoticeFont|We use cookies|Accept all/);
   }
 });

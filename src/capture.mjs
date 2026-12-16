@@ -145,8 +145,14 @@ export function inspect(panels = []) {
   };
 }
 
-function frame(checkViewport) {
-  const animations = document.getAnimations().slice(0, 50).flatMap(a => {
+async function readFrame(page, checkViewport = false) {
+  const panels = await page.evaluateHandle(consentPanels);
+  return page.evaluate(frame, { checkViewport, panels }).finally(() => panels.dispose());
+}
+
+function frame({ checkViewport, panels }) {
+  const animations = document.getAnimations().filter(a =>
+    !panels.some(panel => panel.contains(a.effect?.target))).slice(0, 50).flatMap(a => {
     const effect = a.effect;
     if (!(effect instanceof KeyframeEffect)) return [];
     const { duration, delay, easing, iterations } = effect.getTiming();
@@ -306,7 +312,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 25000 });
         if (response && !response.ok()) throw new Error(`HTTP ${response.status()}`);
         const openingUrl = page.url();
-        const arrival = await page.evaluate(frame, true);
+        const arrival = await readFrame(page, true);
         const intro = `${name}-arrival.png`;
         await page.screenshot({ path: join(out, intro), timeout: screenshotTimeoutMs });
         const openedAt = Date.now();
@@ -367,7 +373,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         for (const [label, distance] of [['initial', 0], ['after-one-screen', height], ['middle', pageHeight / 2], ['bottom', pageHeight]]) {
           await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), distance);
           await page.waitForTimeout(160);
-          const early = await page.evaluate(frame);
+          const early = await readFrame(page);
           const now = await frames(page, nodes);
           const changes = now.flatMap((sample, i) => {
             const properties = Object.keys(sample).filter(key => sample[key] !== previous[i]?.[key]);
@@ -376,7 +382,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
           });
           previous = now;
           await page.waitForTimeout(280);
-          const late = await page.evaluate(frame);
+          const late = await readFrame(page);
           const screenshot = `${name}-${label}.png`;
           if (label === 'initial') {
             await confirmOpening();
@@ -419,7 +425,7 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
         const wheel = await reset().then(() => wheelProbe(page, viewport, shot, { recordBefore: gestureFrames && name === 'desktop' }))
           .catch(() => unavailable);
         const { interactions, legacyHover: hover } = await reset()
-          .then(() => interactionProbes(page, name, viewport, label => shot(label), () => page.evaluate(frame)))
+          .then(() => interactionProbes(page, name, viewport, label => shot(label), () => readFrame(page)))
           .catch(() => ({
             interactions: { focus: unavailable, hover: unavailable, menu: unavailable },
             legacyHover: { status: 'unavailable' },
@@ -493,12 +499,12 @@ export async function capture(target, out, { settleMs = 2900, scenes = true, scr
             const options = { waitUntil: 'domcontentloaded', timeout: 15000 };
             if (page.url() === finalUrl) await page.reload(options);
             else await page.goto(finalUrl, options);
-            const initial = await page.evaluate(frame);
+            const initial = await readFrame(page);
             await settle(page);
             if ((await observeEntry(page)).status !== 'available-candidate') throw new Error('Entry availability unresolved');
             await observeConsent(page).catch(() => {});
             await page.screenshot({ path: join(out, 'desktop-reduced-motion.png'), timeout: screenshotTimeoutMs });
-            reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await page.evaluate(frame) };
+            reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await readFrame(page) };
           } catch {
             captureWarnings.add('Reduced-motion capture unavailable');
           }
