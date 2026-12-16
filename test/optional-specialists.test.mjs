@@ -105,6 +105,7 @@ test('English validation checks retain profile IDs and exclude consent dialogs',
   const directory = await savedFrames(t, [screenshot]);
   const desktop = { status: 'captured', viewport: [8, 6], checkpoints: [{ action: 'initial', screenshot, late: { scrollY: 0 } }] };
   const check = { location: 'Upper left heading', trait: 'Wide bold lettering' };
+  const article = { input: 'focus', target: 'Article about cookies', observation: 'Outline' };
   const plan = await planValidation({ capture: { version: 1, runs: { desktop } }, directory,
     run: async ({ prompt }) => {
       assert.match(prompt, /in English/);
@@ -112,10 +113,11 @@ test('English validation checks retain profile IDs and exclude consent dialogs',
       return JSON.stringify({
         opening: 'useful',
         visualChecks: [check, ...dialogs.map(location => ({ location, trait: 'Blue border' }))],
-        suggestedActions: [],
+        suggestedActions: [article, { ...article, target: 'Fixed cookie preferences region' }],
       });
     },
   });
   assert.deepEqual(plan.profiles.desktop.visualChecks, [{ id: 'desktop-1', ...check }]);
+  assert.deepEqual(plan.profiles.desktop.suggestedActions, [{ ...article, status: 'untested' }]);
   assert.equal(plan.profiles.mobile.reason, 'profile-not-captured');
 });

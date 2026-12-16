@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { observeConsent, observeNamedNavigation, navigationFact, singleScreenFact } from '../src/editorial-state.mjs';
 import { interactionProbes, wheelProbe, touchProbe } from '../src/probe.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
-import { inspect } from '../src/capture.mjs';
+import { capture, inspect } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { compositingFacts } from '../src/optical-compositing.mjs';
 import { measureHeading, portablePaintedContrast } from '../src/painted-text-contrast.mjs';
@@ -410,6 +414,33 @@ test('a fixed consent region is observable without granting permission to click'
       }
     }
   } finally { await browser.close(); }
+});
+
+test('consent controls stay out of editorial measurements and both prompts', async t => {
+  const out = await mkdtemp(join(tmpdir(), 'editorial-'));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const file = join(out, 'article.html');
+  await writeFile(file, `<!doctype html><meta name="viewport" content="width=device-width">
+    <main>Magazine
+      <section role="region" style="position:fixed;bottom:0;background:white;z-index:5">
+        We use cookies <button id="private-notice" style="font:32px NoticeFont" onfocus="throw Error('notice focused')">Accept all</button>
+      </section>
+      <article><h1>How cookies work</h1><button style="padding:12px">Read more</button></article>
+    </main>`);
+  const profiles = { desktop: [1280, 800], mobile: [390, 844] };
+  const result = await capture(pathToFileURL(file), out, { profiles, settleMs: 100 });
+  for (const run of Object.values(result.runs)) {
+    assert.equal(run.status, 'captured', run.reason);
+    assert.deepEqual(run.pageErrors, []);
+    assert.deepEqual(run.samples.filter(s => s.kind === 'control').map(s => s.text), ['Read more']);
+    assert.ok(run.samples.some(s => s.text === 'How cookies work'));
+    assert.doesNotMatch(JSON.stringify([run.samples, run.typography]), /private-notice|NoticeFont|We use cookies|Accept all/);
+    assert.equal(run.consent.status, 'changed-or-inconclusive');
+  }
+  for (const prompt of capturePrompts(result.runs)) {
+    assert.match(prompt, /changed-or-inconclusive/);
+    assert.doesNotMatch(prompt, /private-notice|NoticeFont|We use cookies|Accept all/);
+  }
 });
 
 test('consent rejection is scoped to a named visible dialog and preserves geometry', async () => {
