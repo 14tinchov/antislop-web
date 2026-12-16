@@ -43,20 +43,18 @@ export function consentPanels() {
     if (!signal && !explicit(text) && !dialogTopic) continue;
     let panel = el;
     if (!dialog && signal) {
-      const region = signal.parentElement.closest('[role="region"],section[aria-label],section[aria-labelledby]');
-      if (region && el.contains(region)) {
-        panel = region;
-      } else {
-        panel = signal.parentElement;
-        while (panel !== el) {
-          const parent = panel.parentElement;
-          if (parent.querySelector('article,main')) break;
-          if ([...parent.querySelectorAll('nav,[role="navigation"]')].some(nav => !panel.contains(nav) &&
-              !/^(?:privacy(?: policy)?|cookie policy|privacidad)$/i.test(nav.innerText.trim()))) break;
-          if (parent.matches('header,[role="banner"]') &&
-              [...parent.querySelectorAll(controls)].some(control => !panel.contains(control) && !isChoice(control))) break;
-          panel = parent;
-        }
+      panel = signal.parentElement;
+      while (panel !== el) {
+        const parent = panel.parentElement;
+        const outside = selector => [...parent.querySelectorAll(selector)].filter(node => !panel.contains(node));
+        if (outside('article,main,header,[role="banner"]').length) break;
+        if (outside('nav,[role="navigation"]').some(nav =>
+          !/^(?:privacy(?: policy)?|cookie policy|privacidad)$/i.test(nav.innerText.trim()))) break;
+        const siblings = outside(controls);
+        if (panel.matches('[role="region"],section[aria-label],section[aria-labelledby]') &&
+            panel.querySelector(controls) && !siblings.some(isChoice)) break;
+        if (parent.matches('header,[role="banner"]') && siblings.some(control => !isChoice(control))) break;
+        panel = parent;
       }
     }
     if (panel.querySelector('article,main')) continue;

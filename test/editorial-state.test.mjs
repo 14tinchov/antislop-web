@@ -425,6 +425,7 @@ test('a fixed consent region is observable without granting permission to click'
         '<section>We use cookies</section><footer><button>Accept all</button></footer>',
         '<section>We use cookies</section><footer><a href="#">Privacy policy</a><button>Accept all</button></footer>',
         '<p>We use cookies</p><nav><a href="#">Privacy policy</a></nav><button>Accept all</button>',
+        '<div role="region"><section aria-label="Details">We use cookies</section><footer><button>Accept all</button></footer></div>',
       ]) {
         await page.setContent(`<header style="position:fixed;top:0">
           <nav><a href="#">Settings</a><button>Menu</button></nav><div>${notice}</div></header>`);
@@ -441,6 +442,11 @@ test('a fixed consent region is observable without granting permission to click'
       const roots = await page.evaluateHandle(consentPanels);
       const { samples } = await page.evaluate(inspect, roots);
       assert.deepEqual(samples.filter(s => s.kind === 'control').map(s => s.text), ['Home', 'Menu']);
+      await page.setContent(`<div style="position:fixed;top:0">
+        <header><a href="/">Home</a><button>Menu</button></header>
+        <div>We use cookies<button>Accept all</button></div></div>`);
+      const shared = await page.evaluate(inspect, await page.evaluateHandle(consentPanels));
+      assert.deepEqual(shared.samples.filter(s => s.kind === 'control').map(s => s.text), ['Home', 'Menu']);
     }
   } finally { await browser.close(); }
 });
