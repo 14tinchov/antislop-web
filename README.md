@@ -10,12 +10,22 @@ websites or their assets.
 
 ## Get your first prompt with OpenCode
 
-Install the skill in one project and extract a prompt from the bundled
-synthetic page. The shell commands run locally without an API key or model.
-Requests you send to OpenCode use your configured model and may cost money.
+Install the skill in one project. Extract the bundled synthetic page's design
+once and adapt it to two fictional businesses. The quickstart commands need
+no API key or model.
+
+All host requests below are illustrative. Sending one to OpenCode or Claude
+Code uses your configured model and may cost money. Get permission before
+capturing an external site, sharing data with a provider, or publishing a result.
+Agree on a budget before making model calls.
 
 Use Node.js 20 or later, npm, and a shell that supports symbolic links.
 You need OpenCode only to use the skill in a session.
+
+We tested the packaged example locally on macOS arm64 with Node.js 20.19
+and in CI on Ubuntu 24.04 with Node.js 22. We checked skill discovery in
+OpenCode 2.3.2. Discovery alone does not verify model responses. Claude Code
+support is experimental.
 
 ### 1. Verify the v0.0.1 package
 
@@ -93,7 +103,33 @@ Check `$PRIVATE/run/brief.json` for the heading size. Expect 72 px on
 desktop and tablet and 32 px on mobile. The prompt should describe the
 design without the example's copy.
 
-To run the example through OpenCode instead, send this optional request:
+### 5. Adapt the design to two businesses
+
+In the same shell, export the design and write two separate UTF-8 briefs.
+Each `reuse` command reads the same specification without reopening the page.
+
+```sh
+node "$ENGINE/src/cli.mjs" export-spec "$PRIVATE/run" --out "$PRIVATE/design"
+SPEC="$PRIVATE/design/portable-spec.json"
+printf '%s\n' 'Sell Tide watches to sailors. Invite them to explore the collection.' > "$PRIVATE/watches.txt"
+printf '%s\n' 'Offer Grove tables to apartment owners. Invite them to book a showroom visit.' > "$PRIVATE/furniture.txt"
+node "$ENGINE/src/cli.mjs" reuse "$SPEC" --brief "$PRIVATE/watches.txt" --out "$PRIVATE/watches"
+node "$ENGINE/src/cli.mjs" reuse "$SPEC" --brief "$PRIVATE/furniture.txt" --out "$PRIVATE/furniture"
+grep -H '"brief":' "$PRIVATE/watches/prompt.md" "$PRIVATE/furniture/prompt.md"
+```
+
+Expect Tide only in the watches prompt and Grove only in the furniture
+prompt. Both prompts contain the same **Portable design specification**.
+`reuse` writes prompts, not pages. Keep `$PRIVATE` out of version control.
+To reuse the design in another project, review and copy only `portable-spec.json`.
+Keep captures, screenshots, model responses, and audits private. Review each
+prompt before sharing it because it includes the full brief.
+
+To adapt the design again, use a new text file and a new `--out` directory.
+If the directory already exists, choose another name. If `reuse` rejects the
+specification version, export it again with the installed engine.
+
+Illustrative OpenCode request for the basic extraction only:
 
 > Use antislop-web. Run the bundled example. Report the basic prompt path and
 > desktop and mobile coverage separately. Do not call specialists or build a page.
@@ -114,8 +150,8 @@ requests, replace `Use antislop-web.` with `/antislop-web`.
 
 ## Enrich the example in OpenCode
 
-Select a model that accepts images. In the same conversation
-as the basic example, ask:
+Select a model that accepts images. This illustrative request assumes you ran
+the basic example in the same conversation:
 
 > Use antislop-web. Enrich the saved example. You may inspect one synthetic
 > `details` sheet with the current model. Return at most one desktop finding.
@@ -150,6 +186,11 @@ The help screen starts with `Usage:`. Open `runs/first/prompt.md` to read
 the prompt. Keep `runs/first` private.
 
 ## Capture limits in v0.0.1
+
+In our visual review, the generated page differed from the reference in
+mobile image framing and section contrast. We could not verify that motion
+and controls matched. This version does not support full-scroll capture
+or advanced motion video.
 
 `extract` and `compare` sample scroll checkpoints on desktop, tablet, and
 mobile. They also sample opening motion and reduced motion on desktop.
@@ -409,6 +450,8 @@ brief embedded in the prompt. Copy your approved `dial.jpg` into a new
 Give a fresh coding session only the contents of `runs/build` and a clean
 project. The manifest lists inputs. It does not restrict filesystem access.
 Keep the extraction, reference URL, and evaluation plan outside that session.
+
+Illustrative request for the fresh coding session:
 
 > Use antislop-web to build the page from build.json. Run it locally.
 > Test motion, controls, and network requests on desktop and mobile. Report
