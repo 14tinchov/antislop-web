@@ -8,48 +8,99 @@ AntiSlop Web is free to use, modify and redistribute under the [MIT License](LIC
 Donations are optional. The license does not grant rights to third-party
 websites or their assets.
 
-## Generate your first prompt
+## Get your first prompt with OpenCode
 
-Run these commands from the repository root with Node.js 20 or newer and npm.
-The lockfile pins Playwright 1.58.2 and pngjs 7.0.0. Install the matching
-Chromium build, including the full browser. On Linux, use
-`npx --no-install playwright install --with-deps chromium` if system libraries
-are missing.
+Install the skill in one project and extract a prompt from the bundled
+synthetic page. The shell commands run locally without an API key or model.
+Requests you send to OpenCode use your configured model and may cost money.
 
-```sh
-npm ci
-npx --no-install playwright install chromium
-npm run doctor
-npm run --silent style -- --help
-npm run example -- runs/first
-```
+Use Node.js 20 or later, npm, and a shell that supports symbolic links.
+You need OpenCode only to use the skill in a session.
 
-The help screen starts with `Usage:` and lists the available commands.
-The example serves `examples/synthetic.html` on a temporary loopback port.
-It requires no model, API key, or other repository. Use a new output directory
-for each run. Open `runs/first/prompt.md` for the generated instructions or
-`runs/first/brief.json` for structured measurements. The heading should measure
-72 px on desktop and tablet and 32 px on mobile. The example's text should not
-appear in the prompt. Keep the run directory private. It also contains screenshots,
-`style.json`, and the raw capture in `evidence.json.gz`.
+### 1. Verify the v0.0.1 package
 
-## Install the project skill
+Look for the `.tgz` package under **Assets** on
+[GitHub Releases](https://github.com/14tinchov/antislop-web/releases).
+If the package is missing, wait for publication. The automatic source
+archives are not installable packages.
 
-Run `npm pack` in the checkout. In an empty project, set `TARBALL` to the
-absolute path of the resulting archive. Use Node.js 20 or newer and a
-shell that supports symbolic links.
+Save the package as `antislop-web-0.0.1.tgz` in an empty project.
+Run these commands from that directory. On Linux, you can replace
+`shasum -a 256` with `sha256sum`.
 
 ```sh
-npm install --ignore-scripts "$TARBALL"
-npx --no-install playwright install chromium
+TARBALL=antislop-web-0.0.1.tgz
+printf '%s  %s\n' 3945e3a8fbe5ce40e630a5cef07b6f990b89f9d0591d2ea42139403c2d0e63f4 "$TARBALL" | shasum -a 256 -c -
 ```
 
-OpenCode is the target host for v0.0.1. Claude Code support is experimental.
-Skill discovery has been tested, but authenticated image analysis remains
-unverified. You can use OpenCode or run local extraction without a Claude account.
+Continue only if you see `antislop-web-0.0.1.tgz: OK`. If verification fails,
+stop. Download the package again and repeat the check.
 
-For Claude Code, link the packaged skill and start a session in the project.
-You don't need OpenCode.
+### 2. Install the package and check Chromium
+
+In the same shell, install the full Chromium browser for Playwright 1.58.2.
+
+```sh
+npm init -y
+npm install --ignore-scripts "./$TARBALL"
+npx --no-install playwright install chromium
+node node_modules/antislop-web/src/doctor.mjs
+```
+
+`doctor` checks the dependencies and launches Chromium. If a check fails,
+follow the suggested repair and repeat the check before you continue.
+On Linux, use `npx --no-install playwright install --with-deps chromium`
+if system libraries are missing.
+
+### 3. Link the skill to OpenCode
+
+Link the directory so the skill and its engine update together.
+
+```sh
+mkdir -p .agents/skills
+ln -s ../../node_modules/antislop-web/skills/antislop-web .agents/skills/antislop-web
+```
+
+Open the project in OpenCode. To check discovery without sending a prompt,
+run this command from the project root with OpenCode 2.3.2:
+
+```sh
+opencode api skill.list --param "location[directory]=$PWD" |
+  node -pe 'JSON.parse(require("fs").readFileSync(0)).data.find(s => s.id === "antislop-web")?.path'
+```
+
+Expect the path to this project's `.agents/skills/antislop-web/SKILL.md`.
+If you see `undefined`, repeat the check once OpenCode finishes loading.
+If the path is still missing or points elsewhere, check the link above.
+You can run the next step without OpenCode.
+
+### 4. Generate a prompt without a model
+
+Run the bundled page on a temporary loopback port. Save the output outside
+the project. It includes private screenshots and raw evidence.
+
+```sh
+ENGINE="$PWD/node_modules/antislop-web"
+PRIVATE=$(mktemp -d)
+node "$ENGINE/examples/extract.mjs" "$PRIVATE/run"
+node "$ENGINE/src/cli.mjs" coverage "$PRIVATE/run"
+cat "$PRIVATE/run/prompt.md"
+```
+
+Read the desktop and mobile coverage separately. Look for desktop hover
+and mobile touch. Treat unverified interactions as unknown.
+Check `$PRIVATE/run/brief.json` for the heading size. Expect 72 px on
+desktop and tablet and 32 px on mobile. The prompt should describe the
+design without the example's copy.
+
+To run the example through OpenCode instead, send this optional request:
+
+> Use antislop-web. Run the bundled example. Report the basic prompt path and
+> desktop and mobile coverage separately. Do not call specialists or build a page.
+
+## Use Claude Code instead (experimental)
+
+After step 2, link the skill in the project and start Claude Code.
 
 ```sh
 mkdir -p .claude/skills
@@ -57,42 +108,16 @@ ln -s ../../node_modules/antislop-web/skills/antislop-web .claude/skills/antislo
 claude
 ```
 
-Sign in if prompted. Type `/antislop-web` without submitting it. A matching
-suggestion confirms skill discovery, but does not test image access.
+Type `/antislop-web` without submitting it. A matching suggestion confirms
+discovery. Authenticated image analysis remains unverified. In the example
+requests, replace `Use antislop-web.` with `/antislop-web`.
 
-For OpenCode, use this link instead and reopen the project:
-
-```sh
-mkdir -p .agents/skills
-ln -s ../../node_modules/antislop-web/skills/antislop-web .agents/skills/antislop-web
-```
-
-Link the directory rather than copying the file so the skill and its engine
-update together. In OpenCode, replace `/antislop-web` with `Use antislop-web.`
-in both requests below.
-
-> /antislop-web Run the bundled example. Report the basic prompt path and
-> desktop and mobile coverage separately. Do not call specialists or build a page.
-
-To check the same workflow without a host, run these commands from the
-project. For the Claude Code link, replace `.agents` with `.claude`.
-The example runs outside the project and prints the prompt path.
-
-```sh
-SKILL_DIR="$PWD/.agents/skills/antislop-web"
-ENGINE=$(cd -P "$SKILL_DIR" && cd ../.. && pwd -P)
-PRIVATE=$(mktemp -d)
-cd "$PRIVATE"
-node "$ENGINE/examples/extract.mjs" "$PRIVATE/run"
-node "$ENGINE/src/cli.mjs" coverage "$PRIVATE/run"
-```
-
-## Enrich the example in Claude Code or OpenCode
+## Enrich the example in OpenCode
 
 Select a model that accepts images. In the same conversation
 as the basic example, ask:
 
-> /antislop-web Enrich the saved example. You may inspect one synthetic
+> Use antislop-web. Enrich the saved example. You may inspect one synthetic
 > `details` sheet with the current model. Return at most one desktop finding.
 > Report the prompt path and any gaps. Do not build a page or start another
 > model process.
@@ -107,17 +132,22 @@ model cannot see the sheet, expect an explanation and the original prompt
 path. If no finding passes validation, the prompt stays unchanged.
 Without an authenticated image review, visual analysis remains unverified.
 
-## Check an installation
+## Run the developer examples from a checkout
 
-Run `npm run doctor` in the checkout. From a project that installed the
-tarball, run `node node_modules/antislop-web/src/doctor.mjs`. The check loads
-the pinned dependencies and launches the full Chromium browser locally.
-It exits with code 0 when basic capture is available or 1 when a required
-check fails. Follow the reported repair and run the check again.
+The `npm run` commands below use the repository root. For an installed
+package, replace `npm run style --` with `node "$ENGINE/src/cli.mjs"` from
+step 4. To test a source checkout, use a new output directory for each run.
 
-The check does not install software or contact a model provider. Optional
-vision support depends on your host and model. You can run the local example
-without either.
+```sh
+npm ci
+npx --no-install playwright install chromium
+npm run doctor
+npm run --silent style -- --help
+npm run example -- runs/first
+```
+
+The help screen starts with `Usage:`. Open `runs/first/prompt.md` to read
+the prompt. Keep `runs/first` private.
 
 ## Capture limits in v0.0.1
 
@@ -588,7 +618,8 @@ purpose of new exceptions in the PR without quoting private input.
 ## Status
 
 The [v0.0.1 milestone](https://github.com/14tinchov/antislop-web/milestone/1)
-tracks development. There is no installable release yet.
+tracks the core capture scope. Check [GitHub Releases](https://github.com/14tinchov/antislop-web/releases)
+for package availability.
 
 Read the [product brief](https://github.com/14tinchov/antislop-web/blob/main/docs/product.md) for an example. To work on an issue,
 start with the [contributor guide](https://github.com/14tinchov/antislop-web/blob/main/AGENTS.md).
