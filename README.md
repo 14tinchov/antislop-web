@@ -134,6 +134,23 @@ Illustrative OpenCode request for the basic extraction only:
 > Use antislop-web. Run the bundled example. Report the basic prompt path and
 > desktop and mobile coverage separately. Do not call specialists or build a page.
 
+## Reinstall or roll back to v0.0.1
+
+In your dedicated quickstart project, repeat the verification commands from
+step 1 before uninstalling. Stop unless you see `antislop-web-0.0.1.tgz: OK`.
+In the same shell, run:
+
+```sh
+npm uninstall --ignore-scripts antislop-web
+npm install --ignore-scripts "./$TARBALL"
+npx --no-install playwright install chromium
+node node_modules/antislop-web/src/doctor.mjs
+```
+
+Once `doctor` passes, reuse the existing skill link. Recreate it as shown
+in step 3 only if the link is missing. Repeat the OpenCode discovery check
+in step 3 and run the bundled example in step 4.
+
 ## Use Claude Code instead (experimental)
 
 After step 2, link the skill in the project and start Claude Code.
