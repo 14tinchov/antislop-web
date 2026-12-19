@@ -140,6 +140,7 @@ export function openingLayout({ viewport, samples, capped, scrollOffset, hidden 
       ...(name !== 'media' && ['left', 'right', 'center', 'start', 'end', 'justify'].includes(type?.textAlign)
         && { textAlign: type.textAlign }),
       ...(candidates > 1 && { ambiguous: true, candidates }),
+      ...(name === 'media' && candidates === 1 && !sharedWith && dominant.kind === 'video' && { kind: 'video' }),
       ...(name === 'media' && sharedWith && { sharedWith }),
       paintedArea: 'unknown',
     };

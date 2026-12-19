@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { PNG } from 'pngjs';
-import { validateSpec } from '../src/portable-spec.mjs';
+import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 import { loadSkillLibrary } from '../src/skill-library.mjs';
 import { prepareSpecialists, runSpecialists, seedSkills, specialistPrompt } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
@@ -491,6 +491,77 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   const bad = join(directory, 'bad.json');
   await writeFile(bad, JSON.stringify(spec));
   await assert.rejects(run('reuse', bad, '--brief', business, '--out', join(directory, 'unsafe')), /Invalid portable spec/);
+});
+
+test('only a unique, independent opening video requests a clip in basic and enriched handoffs', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'video-handoff-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const run = (...args) => promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory, env: { PATH: directory } });
+  const viewport = [8, 6];
+  const box = [0, 0, 8, 6];
+  const video = { tag: 'video', kind: 'media', box, viewportBox: box, inViewport: true, paint: {}, layout: {}, motion: {},
+    asset: 'https://private.example/source.mp4', video: { poster: 'private-poster.png' } };
+  const image = { ...video, tag: 'img' };
+  const opening = (name, samples) => ({ ...profile(name, viewport), scrollOffset: [0, 0], samples });
+  const desktop = opening('desktop', [video]);
+  const mobile = opening('mobile', [video, image]);
+  const tablet = opening('tablet', [{ ...video, kind: 'control' }]);
+  const capture = { version: 1, settings: { profiles: { desktop: viewport, mobile: viewport, tablet: viewport } },
+    runs: { desktop, mobile, tablet } };
+  await writeFile(join(directory, 'evidence.json.gz'), gzipSync(JSON.stringify(capture)));
+  await writeFile(join(directory, 'brief.txt'), 'Sell watches.');
+  for (const name of Object.keys(capture.runs)) await writeFile(join(directory, `${name}-initial.png`), png);
+  await run('prepare', '.', '--out', 'packets', '--roles', 'art');
+  await writeFile(join(directory, 'art.json'), JSON.stringify({ version: 2, role: 'art', findings: [
+    { profile: 'desktop', field: 'media', detail: 'wide-shot', confidence: 'observed', evidence: ['desktop-initial'] },
+  ] }));
+  for (const enriched of [false, true]) {
+    const name = enriched ? 'enriched' : 'basic';
+    await run('export-spec', '.', '--out', name, ...(enriched ? ['--packets', 'packets', '--responses', '.'] : []));
+    const file = join(name, 'portable-spec.json');
+    const content = await readFile(join(directory, file), 'utf8');
+    assert.doesNotMatch(content, /private|source\.mp4/);
+    const spec = JSON.parse(content);
+    const media = profile => spec.profiles[profile].measurements.find(row => row.role === 'media' && row.state === 'initial').properties;
+    assert.deepEqual(media('desktop').kind, { value: 'video', unit: 'keyword' });
+    assert.equal(media('mobile').kind, undefined);
+    assert.equal(media('tablet').kind, undefined);
+    assert.deepEqual(spec.interpretations.map(item => item.value), enriched ? ['wide-shot'] : []);
+    if (!enriched) {
+      await run('reuse', file, '--brief', 'brief.txt', '--out', 'prompt-only');
+      const standalone = await readFile(join(directory, 'prompt-only/prompt.md'), 'utf8');
+      assert.match(standalone, /opening video for desktop/i);
+      assert.match(standalone, /request an authorized local clip/i);
+      assert.doesNotMatch(standalone, /build\.json/);
+    }
+    const out = `${name}-build`;
+    const assets = enriched ? ['watch.MP4', 'loop.webm', 'poster.png'] : ['watch.mp4.png'];
+    await run('reuse', file, '--brief', 'brief.txt', '--out', out, '--stack', 'HTML', ...assets.flatMap(a => ['--asset', a]));
+    const prompt = await readFile(join(directory, out, 'prompt.md'), 'utf8');
+    assert.match(prompt, /opening video.*desktop/i);
+    assert.match(prompt, /availability and rights are unverified.*use the supplied.*authorized local clip/i);
+    assert.match(prompt, /poster.*still.*reduced motion/i);
+    assert.match(prompt, /disclose.*substitution.*separately.*permission/i);
+    assert.match(prompt, enriched ? /declared clip candidates/i : /no clip candidate declared/i);
+    assert.doesNotMatch(prompt, /private|source\.mp4/);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, out, 'build.json'))), {
+      stack: 'HTML', prompt: 'prompt.md', assets,
+      openingVideo: { profiles: ['desktop'], clipCandidates: enriched ? ['watch.MP4', 'loop.webm'] : [],
+        availability: 'unverified', rights: 'unverified', source: 'authorized-local-clip', poster: 'required',
+        reducedMotion: 'still', substitution: 'disclose-separately' },
+    });
+    media('mobile').kind = media('desktop').kind;
+    assert.throws(() => validateSpec(spec), /Invalid portable spec/);
+    delete media('mobile').kind;
+    media('desktop').kind.value = 'private.mp4';
+    assert.throws(() => validateSpec(spec), /Invalid portable spec/);
+  }
+  desktop.samples = [image];
+  const still = buildSpec(portableBrief(fingerprint(capture)));
+  await writeFile(join(directory, 'still.json'), JSON.stringify(still));
+  await run('reuse', 'still.json', '--brief', 'brief.txt', '--out', 'still', '--stack', 'HTML', '--asset', 'watch.mp4');
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'still/build.json'))),
+    { stack: 'HTML', prompt: 'prompt.md', assets: ['watch.mp4'] });
 });
 
 test('a cited one-pixel indicator stays local to the desktop opening in both prompt paths', async t => {
