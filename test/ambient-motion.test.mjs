@@ -61,16 +61,21 @@ test('alternating speeds and reversals cannot average out to smooth descent', ()
 
 test('late descent establishes presence but sparse samples cannot establish continuity', () => {
   const times = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6500, 8000, 10000, 12000];
-  const frames = scene(times.map(ms => Math.max(0, ms - 4000) / 100));
-  for (const [i, frame] of frames.entries()) {
-    frame.before.ms = frame.after.ms = times[i];
-    frame.origin = 1;
+  function startingAt(start) {
+    const frames = scene(times.map(ms => Math.max(0, ms - start) / 100));
+    for (const [i, frame] of frames.entries()) {
+      frame.before.ms = frame.after.ms = times[i];
+      frame.origin = 1;
+    }
+    return ambientEvidence(frames);
   }
-  const { ambient, ambientTimes } = ambientEvidence(frames);
+  const { ambient, ambientTimes } = startingAt(4000);
   assert.equal(ambient.presence, 'moving');
   assert.equal(ambient.direction, 'down');
   assert.equal(ambient.continuity, 'unverified');
   assert.deepEqual(ambientTimes, times.slice(8));
+  assert.equal(startingAt(8000).ambient.presence, 'unverified');
+  assert.equal(startingAt(12000).ambient.presence, 'stationary');
 });
 
 test('neither still artwork nor independent grain establishes falling motion', () => {

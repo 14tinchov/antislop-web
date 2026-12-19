@@ -33,8 +33,9 @@ export function ambientEvidence(frames) {
   });
   const initial = observation(early);
   if (initial.ambient.presence === 'moving' || frames.length <= early.length) return initial;
-  const late = observation(frames.slice(early.length - 1));
-  return late.ambient.presence === 'moving' ? { ...late, ambientWindow: 'late' } : initial;
+  const tail = frames.slice(early.length - 1);
+  if (tail.every(frame => frame.png.equals(tail[0].png))) return initial;
+  return { ...observation(tail), ambientWindow: 'late' };
 }
 
 export async function captureReducedAmbient(page, normal) {
