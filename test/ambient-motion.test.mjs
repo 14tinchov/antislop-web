@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { PNG } from 'pngjs';
+import { ambientMotion } from '../src/ambient-motion.mjs';
+
+function scene(offsets, grain = false) {
+  const width = 320, height = 200;
+  let seed = 97;
+  const random = limit => Math.floor((seed = seed * 16807 % 2147483647) * limit / 2147483647);
+  const streaks = Array.from({ length: 160 }, () => [random(width), random(height)]);
+  return offsets.map((offset, i) => {
+    const image = new PNG({ width, height });
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const moon = (x - 220) ** 2 + (y - 60) ** 2 < 40 ** 2;
+        const shade = moon ? 170 : y > 90 + Math.abs(x - 110) / 2 ? 24 : 65;
+        const value = shade + (grain ? random(41) - 20 : 0);
+        image.data.set([value, value, value + 30, 255], 4 * (y * width + x));
+      }
+    }
+    if (offset !== null) {
+      for (const [x, top] of streaks) {
+        for (let j = 0; j < 10; j++) {
+          const y = (top + offset + j) % height;
+          image.data.writeUInt32BE(0xffffffff, 4 * (y * width + x));
+        }
+      }
+    }
+    const before = { ms: i * 500, y: 0, viewport: [width, height] };
+    return { before, after: { ...before }, png: PNG.sync.write(image) };
+  });
+}
+
+const falling = scene([0, 4, 8, 12, 16, 20, 24, 28, 32]);
+
+test('thin streaks descend across a fixed illustration', () => {
+  assert.deepEqual(ambientMotion(falling), {
+    presence: 'moving', continuity: 'smooth', direction: 'down',
+    distribution: 'spread', occlusion: 'unverified',
+  });
+});
+
+test('stops and jumps are stepped despite the same net displacement', () => {
+  const motion = ambientMotion(scene([0, 0, 8, 8, 16, 16, 24, 24, 32]));
+  assert.equal(motion.presence, 'moving');
+  assert.equal(motion.continuity, 'stepped');
+});
+
+test('neither still artwork nor independent grain establishes falling motion', () => {
+  const absent = Array(9).fill(null);
+  assert.equal(ambientMotion(scene(absent)).presence, 'stationary');
+  const noisy = scene(absent, true);
+  const still = noisy.map(frame => ({ ...frame, png: noisy[0].png }));
+  assert.equal(ambientMotion(still).presence, 'stationary');
+  const grain = ambientMotion(noisy);
+  assert.notEqual(grain.presence, 'moving');
+  assert.equal(grain.direction, 'unverified');
+  assert.notEqual(grain.continuity, 'smooth');
+});
+
+test('sparse timestamps cannot establish smoothness', () => {
+  const sparse = falling.map(({ before, png }, i) => {
+    const sample = { ...before, ms: i * 3000 };
+    return { before: sample, after: { ...sample }, png };
+  });
+  assert.equal(ambientMotion(sparse).continuity, 'unverified');
+});
+
+test('scroll or resize during capture invalidates the motion evidence', () => {
+  for (const change of [{ y: 60 }, { viewport: [300, 200] }]) {
+    const unstable = falling.map(frame => ({ ...frame, after: { ...frame.after, ...change } }));
+    assert.equal(ambientMotion(unstable).presence, 'unverified');
+  }
+});
