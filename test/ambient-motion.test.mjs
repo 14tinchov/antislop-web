@@ -126,6 +126,13 @@ test('a truncated idle window cannot prove absence and pixel rounding cannot pro
   const frames = scene(jitter.map(ms => Math.round(ms / 250)));
   for (const [i, frame] of frames.entries()) frame.before.ms = frame.after.ms = jitter[i];
   assert.equal(ambientEvidence(frames).ambient.continuity, 'smooth');
+  const slow = times.map((ms, i) => ms + (i % 2 ? 255 : 245));
+  const rounded = scene(slow.map(ms => Math.round(ms / 500)));
+  for (const [i, frame] of rounded.entries()) frame.before.ms = frame.after.ms = slow[i];
+  assert.notEqual(ambientEvidence(rounded).ambient.continuity, 'stepped');
+  const blocks = scene([0, 1, 2, 6, 10, 11, 12, 16, 20, 25, 33, 40, 50, 60]);
+  for (const [i, frame] of blocks.entries()) frame.before.ms = frame.after.ms = times[i];
+  assert.equal(ambientEvidence(blocks).ambient.continuity, 'stepped');
 });
 
 test('scroll or resize during capture invalidates the motion evidence', () => {

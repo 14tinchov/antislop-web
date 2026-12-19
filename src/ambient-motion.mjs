@@ -62,23 +62,23 @@ function changedLanes(a, b, width, height) {
 
 function track(intervals, x) {
   const moves = intervals.filter(interval => interval.lanes.has(x));
-  const starts = moves.filter(({ index }) => intervals[index - 1]?.bottom[x] < 0);
-  if (moves.length < 3 && starts.length < 2) return;
-  const speeds = moves.map(move => move.lanes.get(x) / move.duration);
-  const direction = speeds.every(v => v > 0) ? 'down' : speeds.every(v => v < 0) ? 'up' : null;
-  let continuity = 'unverified';
-  if (starts.length >= 2) continuity = 'stepped';
-  if (moves.length === intervals.length) {
-    // Rounding both endpoints to pixels can shift the displacement by one pixel.
-    const rates = speeds.map((speed, i) => {
-      const error = 1 / moves[i].duration;
-      return { low: Math.abs(speed) - error, high: Math.abs(speed) + error };
-    });
-    const jumps = rates.slice(1).filter((rate, i) =>
-      rate.low > 1.5 * rates[i].high || rates[i].low > 1.5 * rate.high);
-    if (Math.max(...rates.map(r => r.low)) <= 1.5 * Math.min(...rates.map(r => r.high))) continuity = 'smooth';
-    else if (jumps.length >= 2) continuity = 'stepped';
+  if (moves.length < 3) return;
+  const offsets = moves.map(move => move.lanes.get(x));
+  const direction = offsets.every(v => v > 0) ? 'down' : offsets.every(v => v < 0) ? 'up' : null;
+  if (intervals.some(t => t.bottom[x] >= 0 && !t.lanes.has(x))) return { x, direction, continuity: 'unverified' };
+
+  // Only the two endpoints contribute rounding error, even across several intervals.
+  let lower = 0, upper = Infinity;
+  for (let i = 0; i < intervals.length; i++) {
+    let distance = 0, duration = 0;
+    for (let j = i; j < intervals.length; j++) {
+      distance += Math.abs(intervals[j].lanes.get(x) ?? 0);
+      duration += intervals[j].duration;
+      lower = Math.max(lower, (distance - 1) / duration);
+      upper = Math.min(upper, (distance + 1) / duration);
+    }
   }
+  const continuity = lower <= 1.25 * upper ? 'smooth' : lower > 1.5 * upper ? 'stepped' : 'unverified';
   return { x, direction, continuity };
 }
 
@@ -105,7 +105,7 @@ export function ambientMotion(frames, denseCount = frames.length) {
     const ms = (before.ms + after.ms) / 2;
     if (previous) {
       const delta = changedLanes(previous.data, data, width, height);
-      intervals.push({ ...delta, index: intervals.length, duration: ms - previous.ms });
+      intervals.push({ ...delta, duration: ms - previous.ms });
     }
     previous = { data, ms, end: after.ms };
   }
