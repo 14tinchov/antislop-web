@@ -78,14 +78,14 @@ function track(intervals, x) {
   return { x, direction, continuity };
 }
 
-export function ambientMotion(frames) {
+export function ambientMotion(frames, denseCount = frames.length) {
   const [width, height] = frames[0]?.before?.viewport ?? [];
   if (frames.length < 4 || frames.length > 14 || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
       width < 1 || height < 1 || width > 4096 || height > 4096 ||
       width * height > 4_000_000) return { ...unknown };
 
   const intervals = [];
-  let previous, contiguous = true;
+  let previous;
   for (const { before, after, png } of frames) {
     if (![before, after].every(s => Number.isFinite(s?.ms) && Number.isFinite(s.y) &&
         s.y === frames[0].before.y && s.viewport?.[0] === width && s.viewport[1] === height) ||
@@ -100,16 +100,31 @@ export function ambientMotion(frames) {
     }
     const ms = (before.ms + after.ms) / 2;
     if (previous) {
-      if (ms - previous.ms > 750) contiguous = false;
       const delta = changedLanes(previous.data, data, width, height);
       intervals.push({ ...delta, index: intervals.length, duration: ms - previous.ms });
     }
     previous = { data, ms, end: after.ms };
   }
 
+  const dense = intervals.slice(0, denseCount - 1);
+  const early = describe(dense, width);
+  if (dense.some(step => step.duration > 750)) early.continuity = 'unverified';
+  if (dense.length === intervals.length) return early;
+
+  const full = describe(intervals, width);
+  if (early.presence !== 'moving') {
+    if (full.presence === 'stationary' && intervals.slice(dense.length).some(step => step.count)) return { ...unknown };
+    return { ...full, continuity: 'unverified' };
+  }
+  if (full.direction !== early.direction) return { ...early, direction: 'unverified', continuity: 'unverified' };
+  if (early.continuity === 'smooth' && full.continuity !== 'smooth') early.continuity = 'unverified';
+  return early;
+}
+
+function describe(intervals, width) {
   const columns = new Set(intervals.flatMap(({ lanes }) => [...lanes.keys()]));
   const tracks = [...columns].map(x => track(intervals, x)).filter(Boolean);
-  if (!columns.size && contiguous && intervals.slice(-4).every(({ count }) => !count)) {
+  if (!columns.size && intervals.slice(-4).every(({ count }) => !count)) {
     return { ...unknown, presence: 'stationary' };
   }
   if (tracks.length < 2) return { ...unknown };
@@ -120,7 +135,7 @@ export function ambientMotion(frames) {
   const xs = tracks.map(t => t.x);
   return {
     ...unknown, presence: 'moving', direction,
-    continuity: contiguous && agree ? timed[0].continuity : 'unverified',
+    continuity: agree ? timed[0].continuity : 'unverified',
     distribution: Math.max(...xs) - Math.min(...xs) >= width / 3 ? 'spread' : 'localized'
   };
 }

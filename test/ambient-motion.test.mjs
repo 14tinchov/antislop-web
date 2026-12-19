@@ -75,12 +75,16 @@ test('late descent establishes presence but sparse samples cannot establish cont
   assert.equal(ambient.presence, 'moving');
   assert.equal(ambient.direction, 'down');
   assert.equal(ambient.continuity, 'unverified');
-  assert.deepEqual(ambientTimes, times.slice(8));
+  assert.deepEqual(ambientTimes, times);
   assert.equal(startingAt(8000).ambient.presence, 'unverified');
   assert.equal(startingAt(12000).ambient.presence, 'stationary');
   const reversal = observe([0, 5, 10, 15, 20, 25, 30, 35, 40, 30, 15, 0, -20, -40]);
   assert.equal(reversal.ambient.direction, 'unverified');
   assert.equal(reversal.ambient.continuity, 'unverified');
+  for (const tail of [[40, 80, 80, 120, 120], [50, 65, 80, 80, 80], [70, 115, 160, 220, 280]]) {
+    const interrupted = observe([0, 5, 10, 15, 20, 25, 30, 35, 40, ...tail]);
+    assert.equal(interrupted.ambient.continuity, 'unverified');
+  }
 });
 
 test('neither still artwork nor independent grain establishes falling motion', () => {

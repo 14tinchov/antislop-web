@@ -26,21 +26,9 @@ export function ambientEvidence(frames) {
     origin === null || origin !== frames[0].origin || !stable(before) || !stable(after))) {
     return { ambient: ambientMotion([]), ambientTimes: [] };
   }
-  const early = frames.slice(0, ambientOffsets.length);
-  const observation = samples => ({
-    ambient: ambientMotion(samples),
-    ambientTimes: samples.map(({ before, after }) => (before.ms + after.ms) / 2),
-  });
-  const initial = observation(early);
-  if (frames.length <= early.length) return initial;
-  const tail = frames.slice(early.length - 1);
-  const unchanged = tail.every(frame => frame.png.equals(tail[0].png));
-  if (initial.ambient.presence !== 'moving') return unchanged ? initial : observation(tail);
-  const later = unchanged ? null : ambientMotion(tail);
-  if (later?.presence === 'moving' && later.direction === initial.ambient.direction) return initial;
-  initial.ambient.continuity = 'unverified';
-  if (!unchanged) initial.ambient.direction = 'unverified';
-  return initial;
+  const ambient = ambientMotion(frames, ambientOffsets.length);
+  const samples = ambient.continuity === 'unverified' ? frames : frames.slice(0, ambientOffsets.length);
+  return { ambient, ambientTimes: samples.map(({ before, after }) => (before.ms + after.ms) / 2) };
 }
 
 export async function captureReducedAmbient(page) {
