@@ -65,15 +65,16 @@ function track(intervals, x) {
   if (moves.length < 3) return;
   const offsets = moves.map(move => move.lanes.get(x));
   const direction = offsets.every(v => v > 0) ? 'down' : offsets.every(v => v < 0) ? 'up' : null;
-  if (intervals.some(t => t.bottom[x] >= 0 && !t.lanes.has(x))) return { x, direction, continuity: 'unverified' };
+  const active = intervals.slice(intervals.indexOf(moves[0]));
+  if (active.some(t => t.bottom[x] >= 0 && !t.lanes.has(x))) return { x, direction, continuity: 'unverified' };
 
   // Only the two endpoints contribute rounding error, even across several intervals.
   let lower = 0, upper = Infinity;
-  for (let i = 0; i < intervals.length; i++) {
+  for (let i = 0; i < active.length; i++) {
     let distance = 0, duration = 0;
-    for (let j = i; j < intervals.length; j++) {
-      distance += Math.abs(intervals[j].lanes.get(x) ?? 0);
-      duration += intervals[j].duration;
+    for (let j = i; j < active.length; j++) {
+      distance += Math.abs(active[j].lanes.get(x) ?? 0);
+      duration += active[j].duration;
       lower = Math.max(lower, (distance - 1) / duration);
       upper = Math.min(upper, (distance + 1) / duration);
     }
