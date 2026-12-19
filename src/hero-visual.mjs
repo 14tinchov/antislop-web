@@ -3,10 +3,47 @@ import { renderedTone } from './visual.mjs';
 import { observeConsent } from './editorial-state.mjs';
 import { join } from 'node:path';
 import { installHeroMotion, readHeroMotion } from './hero-motion.mjs';
+import { ambientMotion } from './ambient-motion.mjs';
+
+const ambientOffsets = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000];
+
+function shotPosition() {
+  return { ms: performance.now(), y: scrollY, viewport: [innerWidth, innerHeight], x: scrollX, origin: performance.timeOrigin };
+}
+
+async function timedShot(page, options) {
+  const { x, origin, ...before } = await page.evaluate(shotPosition);
+  const png = await page.screenshot(options);
+  const { x: endX, origin: endOrigin, ...after } = await page.evaluate(shotPosition);
+  return { before, after, png, origin: x === 0 && endX === 0 && origin === endOrigin ? origin : null };
+}
+
+function ambientEvidence(frames) {
+  if (frames.some(({ before, after, origin }) =>
+    origin === null || origin !== frames[0].origin || before.y !== 0 || after.y !== 0)) frames = [];
+  return {
+    ambient: ambientMotion(frames),
+    ambientTimes: frames.map(({ before, after }) => (before.ms + after.ms) / 2),
+  };
+}
+
+export async function captureReducedAmbient(page) {
+  const frames = [];
+  const start = performance.now();
+  try {
+    for (const ms of ambientOffsets) {
+      await page.waitForTimeout(Math.max(0, ms - (performance.now() - start)));
+      frames.push(await timedShot(page, { timeout: 500 }));
+    }
+  } catch {
+    return ambientEvidence([]);
+  }
+  return ambientEvidence(frames);
+}
 
 export async function captureHeroVisual(context, target, out, profile) {
   const page = await context.newPage();
-  const frames = [], paints = [];
+  const frames = [], paints = [], ambientFrames = [];
   let opening;
   try {
     await installHeroMotion(page);
@@ -15,13 +52,16 @@ export async function captureHeroVisual(context, target, out, profile) {
     const start = performance.now();
     async function shot(phase, requestedY = null) {
       const screenshot = `${profile}-hero-${phase}-${frames.length}.png`;
-      const before = await page.evaluate(() => ({ ms: performance.now(), y: scrollY, viewport:[innerWidth,innerHeight] }));
-      const png = await page.screenshot({ path: join(out, screenshot), timeout: 2500 });
-      const after = await page.evaluate(() => ({ ms: performance.now(), y: scrollY, viewport:[innerWidth,innerHeight] }));
+      const frame = await timedShot(page, { path: join(out, screenshot), timeout: 2500 });
+      const { before, after, png } = frame;
       frames.push({ phase, requestedY, screenshot, before, after });
-      if(phase==='entry')paints.push({id:frames.length-1,scrollY:before.y,afterY:after.y,viewport:before.viewport,afterViewport:after.viewport,paint:renderedTone(png)});
+      if (phase === 'entry') {
+        if (ambientFrames.length < ambientOffsets.length) ambientFrames.push(frame);
+        paints.push({ id: frames.length - 1, scrollY: before.y, afterY: after.y,
+          viewport: before.viewport, afterViewport: after.viewport, paint: renderedTone(png) });
+      }
     }
-    for (const ms of [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6500, 8000, 10000, 12000]) {
+    for (const ms of [...ambientOffsets, 5000, 6500, 8000, 10000, 12000]) {
       await page.waitForTimeout(Math.max(0, ms - (performance.now() - start)));
       await shot('entry');
     }
@@ -41,10 +81,10 @@ export async function captureHeroVisual(context, target, out, profile) {
         scroll.push(await page.evaluate(() => window.__extractorHeroMotion.snapshot()));
       }
     }
-    return { status: 'sampled', frames, openingPaint:classifyOpeningPaint(paints), dom: { opening, scroll } };
+    return { status: 'sampled', frames, ...ambientEvidence(ambientFrames), openingPaint:classifyOpeningPaint(paints), dom: { opening, scroll } };
   } catch {
     opening ??= await readHeroMotion(page).catch(() => []);
-    return { status: 'partial', frames, openingPaint:classifyOpeningPaint(paints), dom: { opening } };
+    return { status: 'partial', frames, ...ambientEvidence(ambientFrames), openingPaint:classifyOpeningPaint(paints), dom: { opening } };
   } finally {
     await page.close();
   }

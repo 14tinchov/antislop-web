@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { compositionSources, firstViewComposition, renderedTone } from './visual.mjs';
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
-import { captureHeroVisual } from './hero-visual.mjs';
+import { captureHeroVisual, captureReducedAmbient } from './hero-visual.mjs';
 import { requireCoreCapture } from './capture-scope.mjs';
 import { consentPanels, observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
@@ -522,11 +522,11 @@ export async function capture(target, out, options = {}, attempt) {
             if (page.url() === finalUrl) await page.reload(options);
             else await page.goto(finalUrl, options);
             const initial = await readFrame(page);
-            const reducedFontsReady = await settle(page);
+            const [reducedFontsReady, ambient] = await Promise.all([settle(page), captureReducedAmbient(page)]);
             if ((await observeEntry(page)).status !== 'available-candidate') throw new Error('Entry availability unresolved');
             const reducedConsent = await observeConsent(page).catch(() => null);
             await page.screenshot({ path: join(out, 'desktop-reduced-motion.png'), timeout: screenshotTimeoutMs });
-            reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await readFrame(page) };
+            reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await readFrame(page), ...ambient };
             if (visual.initial.composition?.dominantMediaBox?.kind === 'video' && reducedFontsReady &&
                 page.url() === finalUrl && reducedConsent?.status === consent.status) {
               const roots = await page.evaluateHandle(consentPanels);

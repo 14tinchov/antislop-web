@@ -11,6 +11,7 @@
     "skills/antislop-web/SKILL.md",
     "skills/antislop-web/references/adapt.md",
     "src/agent-runner.mjs",
+    "src/ambient-motion.mjs",
     "src/animation-architecture.mjs",
     "src/animation-css-hints.mjs",
     "src/animation-painted-probe.mjs",
