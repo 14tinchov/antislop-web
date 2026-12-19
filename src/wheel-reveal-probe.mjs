@@ -21,8 +21,9 @@ export function openingProbeBudget() {
   };
 }
 
-function monitor() {
-  const root = document.scrollingElement;
+function monitor(key) {
+  if (window !== window.top) return;
+  let root;
   const panels = new Map();
   const events = [];
   const elapsed = () => Math.round(performance.now());
@@ -34,12 +35,25 @@ function monitor() {
     if (e.target !== document || window.scrollX !== 0) drift = true;
     peakY = Math.max(peakY, scrollY);
   }, true);
+  const centralPanel = () => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('section,article,[role=region]');
+  let initial, changed = false;
+  function observe() {
+    if (events.length || changed) return;
+    changed = centralPanel() !== initial;
+    if (!changed) requestAnimationFrame(observe);
+  }
   window.addEventListener('wheel', event => {
-    if (events.length < 2) events.push({ ms: elapsed(), deltaY: event.deltaY, trusted: event.isTrusted });
+    if (events.length < 2) events.push({ ms: elapsed(), deltaY: event.deltaY, trusted: event.isTrusted,
+      panel: panels.get(centralPanel()) ?? null });
   }, { capture: true, passive: true });
   function read() {
-    const panel = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('section,article,[role=region]');
+    const panel = centralPanel();
     if (!panel || !panel.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
+    if (!initial) {
+      root = document.scrollingElement;
+      initial = panel;
+      requestAnimationFrame(observe);
+    }
     if (!panels.has(panel)) panels.set(panel, panels.size);
     const r = panel.getBoundingClientRect();
     const box = [r.x, r.y, r.width, r.height].map(Math.round);
@@ -51,7 +65,10 @@ function monitor() {
       stable: exposed && !drift && root === document.scrollingElement && scrollX === 0 && visualViewport.scale === 1,
       landmark: [box, panel.localName, panel.innerText.slice(0, 512)] };
   }
-  return { read, events, wait: at => new Promise(resolve => setTimeout(resolve, at - elapsed())) };
+  Object.defineProperty(window, key, { configurable: true, value: {
+    read, events, get changedBeforeInput() { return changed; },
+    wait: at => new Promise(resolve => setTimeout(resolve, at - elapsed())),
+  } });
 }
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -83,9 +100,15 @@ async function frame(page, recorder, at, baseline) {
 }
 
 async function trial(page, trace, stimulus, budget) {
+  const key = randomUUID();
+  await page.addInitScript(monitor, key);
   const response = await page.goto(trace.url, { waitUntil: 'domcontentloaded', timeout: 8000 });
   if (response && !response.ok()) throw Error('Opening unavailable');
-  const recorder = await page.evaluateHandle(monitor);
+  const recorder = await page.evaluateHandle(key => {
+    const value = window[key];
+    delete window[key];
+    return value;
+  }, key);
   const compatible = sample => page.url() === trace.url && sample.viewport.every((n, i) => n === trace.viewport[i]) &&
     sample.scroll.every(n => n === 0);
   const opening = await observeEntry(page, { compatible, maxMs: inputAtMs });
@@ -97,12 +120,13 @@ async function trial(page, trace, stimulus, budget) {
       before.sample.ms > inputAtMs + 300) throw Error('No matching reset');
   const probe = stimulus === 'wheel' ? await wheelProbe(page, viewport, () => null, { budget, positioned: true }) : null;
   const after = await frame(page, recorder, sampleAtMs, before);
-  const { events, readyMs, loadMs } = await recorder.evaluate(r => {
+  const { events, readyMs, loadMs, changedBeforeInput } = await recorder.evaluate(r => {
     const navigation = performance.getEntriesByType('navigation')[0];
-    return { events: r.events, readyMs: navigation.domContentLoadedEventEnd, loadMs: navigation.loadEventEnd };
+    return { events: r.events, changedBeforeInput: r.changedBeforeInput,
+      readyMs: navigation.domContentLoadedEventEnd, loadMs: navigation.loadEventEnd };
   });
   if (page.url() !== trace.url) throw Error('Navigation during probe');
-  return { id: randomUUID(), profile: trace.profile, captureId: trace.captureId, stimulus,
+  return { id: randomUUID(), profile: trace.profile, captureId: trace.captureId, stimulus, changedBeforeInput,
     reset: { status: opening.status, timeOrigin, readyMs, loadMs, viewport, scroll }, before: before.sample, after: after.sample, events, probe };
 }
 

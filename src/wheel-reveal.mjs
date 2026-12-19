@@ -29,9 +29,10 @@ function validTrial(trial, index, trace) {
       !validFrame(after, sampleAtMs, trace.viewport) || !Number.isFinite(after.changedFraction) ||
       after.changedFraction < 0 || after.changedFraction > 1 ||
       !Array.isArray(events) || events.length !== (index ? 1 : 0)) return false;
-  if (!index) return !probe;
+  if (!index) return !probe && typeof trial.changedBeforeInput === 'boolean';
   const [event] = events;
-  return event?.trusted === true && event.deltaY === 600 && Number.isFinite(event.ms) && event.ms >= before.endMs &&
+  return trial.changedBeforeInput === false && event?.panel === before.panel &&
+    event.trusted === true && event.deltaY === 600 && Number.isFinite(event.ms) && event.ms >= before.endMs &&
     event.ms < before.ms + 600 && probe?.status === 'sampled' && probe.event?.trusted === true &&
     probe.input?.kind === 'wheel' && probe.input.deltaY === event.deltaY &&
     same(probe.input.point, trace.viewport.map(n => Math.floor(n / 2))) &&
@@ -82,7 +83,7 @@ export function classifyWheelReveal(evidence) {
   if (!replaced(a) || !replaced(b) || !matches(a.after, b.after)) return result;
   result.response = 'panel-replaced';
   if (replaced(idle) && matches(idle.after, a.after)) result.trigger = 'without-input';
-  else if (matches(idle.before, idle.after) && idle.after.changedFraction === 0 && documentTravelPx === 0)
+  else if (!idle.changedBeforeInput && matches(idle.before, idle.after) && idle.after.changedFraction === 0 && documentTravelPx === 0)
     result.trigger = 'wheel-down';
   return result;
 }
