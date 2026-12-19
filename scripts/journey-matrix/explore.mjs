@@ -31,11 +31,14 @@ function inventory() {
     document.body.innerText, targets, window.readJourney()]) };
 }
 
-async function visit(browser, mode, html, dir, log, action) {
+async function visit(browser, mode, html, dir, log, action, signal) {
   const mobile = mode === 'mobile';
   const context = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile,
     ...(dir && mode === 'narrative' && { recordVideo: { dir, size: viewport } }) });
+  const cancel = () => { void context.close(); };
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
+    signal?.throwIfAborted();
     let observed;
     await context.route('**/*', route => {
       if (route.request().url() !== url || log.visits) return route.abort();
@@ -76,7 +79,11 @@ async function visit(browser, mode, html, dir, log, action) {
     const result = await action({ opening, targets, start, move, page });
     log.observed = observed;
     return result;
+  } catch (error) {
+    if (!signal?.aborted) throw error;
+    return 'timeout';
   } finally {
+    signal?.removeEventListener('abort', cancel);
     await context.close();
   }
 }
@@ -85,13 +92,12 @@ function journal() {
   return { visits: 0, gestures: [], frames: [] };
 }
 
-async function travel(session, index, probe, deadline = Infinity) {
+async function travel(session, index, probe) {
   const { start, move, targets } = session;
   if (targets[index].column === undefined || start.some(root => root.y)) return 'unreachable';
   let previous = start[index];
   let contentMoved = false;
   for (let step = 0; step < (probe ? 5 : 16); step++) {
-    if (performance.now() >= deadline) return 'timeout';
     const reverse = probe && previous.y === previous.max;
     if (probe && step === 4 && !reverse) return 'exhausted';
     const roots = await move(index, reverse);
@@ -106,13 +112,13 @@ async function travel(session, index, probe, deadline = Infinity) {
   return 'exhausted';
 }
 
-async function explore(browser, fixture, mode, probes) {
-  const deadline = performance.now() + 15000;
+async function explore(browser, fixture, mode, probes, budgetMs) {
+  const signal = AbortSignal.timeout(Math.min(15000, budgetMs));
   const matches = [];
   let opening;
   let candidates;
   for (let i = 0; i < (candidates?.length ?? 1); i++) {
-    if (performance.now() >= deadline) return { reason: 'timeout' };
+    if (signal.aborted) return { reason: 'timeout' };
     const log = journal();
     probes.push(log);
     log.result = await visit(browser, mode, fixture.html, null, log, async session => {
@@ -122,9 +128,9 @@ async function explore(browser, fixture, mode, probes) {
       if (!candidates.length || candidates.length > 3) return 'budget-or-empty';
       const indices = session.targets.flatMap((t, j) => t.key === candidates[i].key ? [j] : []);
       if (indices.length !== 1) return 'ambiguous';
-      return travel(session, indices[0], true, deadline);
-    });
-    if (performance.now() >= deadline) return { reason: 'timeout' };
+      return travel(session, indices[0], true);
+    }, signal);
+    if (signal.aborted) return { reason: 'timeout' };
     if (log.result === 'verified') matches.push(candidates[i].key);
     else if (!['unconfirmed', 'unreachable'].includes(log.result)) return { reason: log.result };
   }
@@ -136,7 +142,7 @@ export async function compare(browser, fixture, mode, strategy, dir, options = {
   const recording = journal();
   const started = performance.now();
   const binding = strategy !== 'B' ? {} : options.denied ? { reason: 'denied' }
-    : await explore(browser, fixture, mode, probes);
+    : await explore(browser, fixture, mode, probes, options.budgetMs ?? 15000);
   const probeMs = Math.round(performance.now() - started);
   const result = binding.reason ?? await visit(browser, mode, options.html ?? fixture.html, dir,
     recording, async session => {

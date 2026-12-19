@@ -19,9 +19,9 @@ async function run(fixture, mode, strategy, control, options) {
   await writeFile(`${dir}/result.json`, JSON.stringify(row));
   const files = await readdir(dir);
   const bytes = await Promise.all(files.map(async file => (await stat(`${dir}/${file}`)).size));
-  assert.ok(probes.length <= 3 && row.probeMs <= 15000);
+  assert.ok(probes.length <= 3);
   for (const log of [...probes, recording]) {
-    if (!log.visits) continue;
+    if (!log.visits || log.result === 'timeout') continue;
     assert.deepEqual(log.frames[0].inputs, []);
     assert.ok(log.frames[0].roots.every(root => root.y === 0));
     assert.deepEqual(log.frames.at(-1).inputs, log.gestures.map(() => mode === 'mobile' ? 'touchstart' : 'wheel'));
@@ -34,12 +34,13 @@ async function run(fixture, mode, strategy, control, options) {
   if (recording.visits && mode === 'narrative') assert.ok(files.some(file => file.endsWith('.webm')));
   if (control) {
     assert.equal(row.result, control);
-    assert.equal(recording.visits, options.tie || options.denied ? 0 : 1);
+    assert.equal(recording.visits, ['changed', 'unresolved'].includes(control) && !options.tie ? 1 : 0);
+    if (control === 'timeout') assert.equal(probes.length, 1);
     if (options.tie) assert.deepEqual(probes.map(p => p.result), ['verified', 'verified']);
     assert.equal(recording.gestures.length, 0);
     if (control === 'denied') assert.equal(probes.length, 0);
   } else {
-    rows.push({ ...summary, visits: probes.length + recording.visits,
+    rows.push({ ...summary, visits: probes.reduce((n, p) => n + p.visits, recording.visits),
       gestures: probes.reduce((n, p) => n + p.gestures.length, recording.gestures.length),
       bytes: bytes.reduce((a, b) => a + b), probeBytes: Buffer.byteLength(JSON.stringify(probes)),
       observed: recording.observed });
@@ -63,6 +64,7 @@ try {
       }
     }
     await run(wrapper, mode, 'B', 'denied', { denied: true });
+    await run(wrapper, mode, 'B', 'timeout', { budgetMs: 100 });
     await run(wrapper, mode, 'B', 'changed', { html: wrapper.html.replace('Application title', 'Changed title') });
     await run(wrapper, mode, 'B', 'unresolved', {
       html: wrapper.html.replace('</body>', '<script>document.body.append(document.querySelector("main").cloneNode(true))</script></body>'),
@@ -79,7 +81,6 @@ try {
       }
     }
   }
-  await writeFile(`${root}/comparison.json`, JSON.stringify(rows, null, 2));
   console.table(modes.flatMap(mode => ['A', 'B', 'C'].map(strategy => {
     const group = rows.filter(row => row.mode === mode && row.strategy === strategy);
     const count = verdict => group.filter(row => row.verdict === verdict).length;
@@ -90,4 +91,5 @@ try {
   })));
 } finally {
   await browser.close();
+  await writeFile(`${root}/comparison.json`, JSON.stringify(rows, null, 2));
 }

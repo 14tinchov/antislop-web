@@ -59,7 +59,7 @@ node scripts/journey-matrix/compare.mjs
 
 The full run starts with the pilot. For each profile, B must reach the same
 end on the short page and transparent wrapper during exploration and recording.
-The runner checks denied visits, changed openings, duplicate matches and two
+The runner checks denied visits, timeouts, changed openings, duplicate matches and two
 independently movable candidates before it runs the other 13 layouts.
 
 All strategies use the same native driver and at most 16 forward inputs for
@@ -72,7 +72,9 @@ These are experimental journeys, not product CLI or checkpoint tests.
   reversal. It requires one match. It compares the opening and target again
   in a new context before recording. Only the synthetic experiment permits
   extra visits. Each row allows three probe contexts, four forward inputs
-  and one reverse per candidate, and 15 seconds across probes.
+  and one reverse per candidate, and 15 seconds across probes. At expiry
+  the runner closes the active context and records a timeout. Elapsed time
+  includes cleanup. The pilot forces expiry with a 100 ms budget.
 * C uses the fixture's known main or document and checks the terminal
   element or text boundary. It is a diagnostic control.
 
