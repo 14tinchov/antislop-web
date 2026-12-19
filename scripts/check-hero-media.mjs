@@ -22,6 +22,8 @@ const cases = {
   displaced: { playback: 'unverified', reduced: 'unverified', css: 'object-position:10000px 10000px' },
   hidden: { playback: 'unverified', reduced: 'unverified', css: 'content-visibility:hidden' },
   padded: { playback: 'unverified', reduced: 'unverified', css: 'height:0;padding-bottom:80vh' },
+  partial: { playback: 'unverified', reduced: 'unverified',
+    css: 'margin-top:46vh;width:50vw;height:100vh;object-fit:contain;object-position:bottom' },
 };
 
 function page(name) {

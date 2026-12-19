@@ -61,7 +61,7 @@ export async function inspect(panels = []) {
       if (style.contentVisibility === 'hidden' || style.maskImage !== 'none' || style.clipPath !== 'none') return false;
     }
     return new Promise(resolve => {
-      const observer = new IntersectionObserver(([entry]) => finish(entry.isVisible && entry.isIntersecting),
+      const observer = new IntersectionObserver(([entry]) => finish(entry.isVisible && entry.intersectionRatio === 1),
         { trackVisibility: true, delay: 100 });
       const timeout = setTimeout(() => finish(false), 300);
       function finish(visible) {
