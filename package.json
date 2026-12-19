@@ -70,6 +70,8 @@
     "src/validation-agents.mjs",
     "src/visual-checks.mjs",
     "src/visual.mjs",
+    "src/wheel-reveal.mjs",
+    "src/wheel-reveal-probe.mjs",
     "examples/extract.mjs",
     "examples/synthetic.html"
   ],

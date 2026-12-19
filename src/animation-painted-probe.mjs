@@ -3,15 +3,18 @@ import pngjs from 'pngjs';
 const { PNG } = pngjs;
 
 // Compare painted output, not a WebGL buffer or inferred angle.
-export function paintedDifference(a,b,box,viewport) {
+export function paintedDifference(a,b,box,viewport,withoutPanel) {
   if(a.width!==b.width||a.height!==b.height)return null;
+  if(withoutPanel && (withoutPanel.width!==b.width || withoutPanel.height!==b.height))return null;
+  const differs = (image,i) => Math.max(Math.abs(image.data[i]-b.data[i]),
+    Math.abs(image.data[i+1]-b.data[i+1]),Math.abs(image.data[i+2]-b.data[i+2]))>18;
   const [x,y,w,h]=box, sx=a.width/viewport[0], sy=a.height/viewport[1];
   const x0=Math.max(0,Math.ceil((x+w*.25)*sx)),x1=Math.min(a.width,Math.floor((x+w*.75)*sx));
   const y0=Math.max(0,Math.ceil((y+h*.15)*sy)),y1=Math.min(a.height,Math.floor((y+h*.85)*sy));
   let count=0,changed=0;
   for(let iy=y0;iy<y1;iy++)for(let ix=x0;ix<x1;ix++){
     const i=(iy*a.width+ix)*4;
-    if(Math.max(...[0,1,2].map(c=>Math.abs(a.data[i+c]-b.data[i+c])))>18)changed++;
+    if(differs(a,i) && (!withoutPanel || differs(withoutPanel,i)))changed++;
     count++;
   }
   return count?Math.round(changed/count*10000)/10000:null;

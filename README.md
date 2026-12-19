@@ -214,6 +214,22 @@ mobile. They also sample opening motion and reduced motion on desktop.
 `--gesture-frames` saves images before and after a desktop wheel gesture
 and a mobile swipe. These images do not show the entire scroll sequence.
 
+To check whether a downward wheel gesture replaces a desktop opening panel
+without moving the document, add `--wheel-reveal` to `extract` and each
+`compare` command. Use this option only with permission for three additional
+desktop visits. One visit stays idle. Two receive the same wheel gesture.
+The probe shares a 15-second limit with the desktop wheel check.
+
+Read `profiles.desktop.wheelReveal` in `coverage`. Only a repeatable change
+to a visible central panel with a matching idle control reaches `reuse`.
+The probe looks for a section, article, or region at the viewport center.
+It requires comparable page load times and a change in panel text, tag, or geometry.
+It can miss late handlers, moving backgrounds, and scenes drawn in one element.
+An unverified result does not mean that the page is static.
+With an independent `--holdout`, `visual-check` reports the trigger,
+painted panel response, and document travel separately under `wheelReveal`
+in `journeys`. These checks do not establish a path or journey completion.
+
 The CLI rejects these inputs with exit code 1 instead of dropping evidence:
 
 - `--full-scroll` or `--motion-video` on `extract` or `compare`.
@@ -245,6 +261,9 @@ The previous directory stays intact.
 
 To change only the mobile size, add `--viewport mobile=400x860` to the
 second command. If you used `--gesture-frames`, repeat it on resume.
+Repeat `--wheel-reveal` to keep compatible panel observations.
+Missing or stale panel evidence leaves that observation unverified without
+invalidating the rest of the capture.
 Start a separate authorized extraction to add gesture frames or to refresh
 a page that changed at the same URL.
 

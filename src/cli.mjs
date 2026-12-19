@@ -23,7 +23,8 @@ const usage = `Usage:
   npm run style -- plan <extraction> --out <new directory> [--model <provider/model>] [--checks <checks.json>]
   npm run style -- review <candidate capture> --reference <extraction> --plan <validation-plan.json> --out <new directory> [--model <provider/model>]
 
-  extract and compare accept --screenshot-timeout-ms <8000-120000> and --gesture-frames.
+  extract and compare accept --screenshot-timeout-ms <8000-120000>, --gesture-frames and --wheel-reveal.
+  --wheel-reveal permits three extra desktop visits to check a fixed opening panel.
   Full scroll and motion video are not supported in v0.0.1.`;
 
 async function readEvidence(directory) {
@@ -181,6 +182,7 @@ async function main() {
       brief: { type: 'string' }, stack: { type: 'string' }, asset: { type: 'string', multiple: true },
       plan: { type: 'string' }, holdout: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
+      'wheel-reveal': { type: 'boolean' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
       resume: { type: 'string' }, viewport: { type: 'string', multiple: true }, 'opening-attempts': { type: 'string', multiple: true },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
@@ -189,6 +191,7 @@ async function main() {
   if (values.help || !positionals.length) return console.log(usage);
   if (values['full-scroll'] || values['motion-video']) unsupportedJourney();
   const [command, input] = positionals;
+  if (values['wheel-reveal'] && !['extract', 'compare'].includes(command)) throw new Error(usage);
   if (values.holdout !== undefined && (command !== 'visual-plan' || !values.holdout.trim())) throw new Error(usage);
   const handoff = values.stack !== undefined || values.asset !== undefined;
   if (handoff && command !== 'reuse') throw new Error(usage);
@@ -277,7 +280,7 @@ async function main() {
     values.out = resolve(values.out);
   } else {
     await mkdir(resolve(values.out, '..'), { recursive: true });
-    await mkdir(values.out);
+    await mkdir(values.out, command === 'compare' ? { mode: 0o700 } : undefined);
   }
   if (command === 'analyze') return analyze(captured, input, values.out, values.model, values, policy);
   if (!captures) return planOrReview(command, input, values, captured, reference);
@@ -286,7 +289,7 @@ async function main() {
   const options = { profiles, settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
     screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
-    gestureFrames: values['gesture-frames'] === true };
+    gestureFrames: values['gesture-frames'] === true, wheelReveal: values['wheel-reveal'] === true };
   const attempt = reference ? null : await startAttempt(target.href, values.out, options, values.resume, values.viewport?.[0]);
   const evidence = await capture(target, values.out, attempt?.options ?? options, attempt);
   const output = reference ? 'comparison.json' : 'prompt.md';

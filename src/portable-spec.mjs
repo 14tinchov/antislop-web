@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { portableReveal } from './wheel-reveal.mjs';
 
 const profiles = ['desktop', 'tablet', 'mobile'];
 const typeRoles = ['display', 'heading', 'body', 'control'];
@@ -185,6 +186,8 @@ function projectProfile(run, journey, name) {
   if (channels.length) result.channels = channels;
   const ambient = name === 'desktop' && ambientRole(run.ambient);
   if (ambient) result.ambient = ambient;
+  const reveal = name === 'desktop' && portableReveal(run.wheelReveal);
+  if (reveal) result.wheelReveal = reveal;
   if (journey?.status === 'observed') {
     result.scroll = journey.tracks.map(({ role, intervals }) => ({
       role, state: 'scroll', input: journey.inputMethod, unit: 'px',
@@ -262,10 +265,12 @@ function validScroll(track) {
 
 function validProfile([name, run]) {
   if (run?.status === 'unavailable') return only(run, ['status']);
-  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'ambient']) && run.status === 'observed' &&
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'ambient', 'wheelReveal']) && run.status === 'observed' &&
     only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
     Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&
     (!('ambient' in run) || (name === 'desktop' && record(run.ambient) && isDeepStrictEqual(run.ambient, ambientRole(run.ambient)))) &&
+    (!('wheelReveal' in run) || (name === 'desktop' && record(run.wheelReveal) &&
+      isDeepStrictEqual(run.wheelReveal, portableReveal(run.wheelReveal)))) &&
     (!('scroll' in run) || (Array.isArray(run.scroll) && run.scroll.length > 0 && run.scroll.length <= 24 && run.scroll.every(validScroll))) &&
     (!('channels' in run) || (Array.isArray(run.channels) && run.channels.length > 0 &&
       run.channels.length <= 32 && run.channels.every(validChannel)));

@@ -9,11 +9,21 @@ import { openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput, unverifiedTarget } from './scene-input.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
+import { matchedTrials } from './wheel-reveal.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
 const names = Object.keys(defaultProfiles);
 const derivedFiles = ['evidence.json.gz', 'style.json', 'motion-grammar.json', 'brief.json', 'prompt.md'];
 const privateFile = { mode: 0o600, flag: 'wx' };
+const revealFile = 'desktop-wheel-reveal.json';
+
+function parseOptionalReveal(data) {
+  try {
+    return JSON.parse(data);
+  } catch {
+    return null;
+  }
+}
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const dimension = n => Number.isInteger(n) && n > 0 && n <= 4096;
@@ -78,6 +88,7 @@ function validate(manifest, target, requested) {
         ['generated', 'reused'].includes(value.provenance)) ||
       !Number.isInteger(options.settleMs) || options.settleMs < 0 || options.settleMs > 30000 ||
       (options.openingAttempts !== undefined && ![1, 2, 3].includes(options.openingAttempts)) ||
+      (options.wheelReveal !== undefined && typeof options.wheelReveal !== 'boolean') ||
       !Number.isInteger(options.screenshotTimeoutMs) || options.screenshotTimeoutMs < 8000 || options.screenshotTimeoutMs > 120000 ||
       !names.every(name => validViewport(options.profiles?.[name])) ||
       !modes.every(key => typeof options[key] === 'boolean') || (options.motionVideo && !options.fullScroll)) {
@@ -94,7 +105,8 @@ function validate(manifest, target, requested) {
     }
   }
   if (manifest.target !== target) throw new Error('--resume requires the same URL.');
-  if (modes.some(key => requested[key] && !options[key])) throw new Error('--resume cannot expand capture permissions.');
+  if ([...modes, 'wheelReveal'].some(key => requested[key] && !options[key]))
+    throw new Error('--resume cannot expand capture permissions.');
 }
 
 function profileSettings(name, options) {
@@ -135,6 +147,7 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
 
 function profileFile(name, file) {
   if (!file.startsWith(`${name}-`)) return false;
+  if (file === revealFile) return true;
   const tail = file.slice(name.length + 1);
   return /^(availability|viewport-recovery|run)\.json$/.test(tail) ||
     /^(motion|narrative)\.webm$/.test(tail) ||
@@ -172,7 +185,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
   }
   await save();
 
-  async function checkpoint(name, run, browser) {
+  async function checkpoint(name, { wheelReveal, ...run }, browser) {
     const viewport = options.profiles[name];
     const files = (await readdir(out)).filter(file => profileFile(name, file));
     const runFile = `${name}-run.json`;
@@ -180,6 +193,11 @@ export async function startAttempt(target, out, requested, resume, viewport) {
     await writeFile(join(out, runFile), snapshot, privateFile);
     const artifacts = { [runFile]: { sha256: hash(snapshot) } };
     for (const file of files) artifacts[file] = { sha256: hash(await readRegular(out, file)) };
+    if (name === 'desktop' && wheelReveal) {
+      const data = json(wheelReveal);
+      await writeFile(join(out, revealFile), data, privateFile);
+      artifacts[revealFile] = { sha256: hash(data) };
+    }
     manifest.profiles[name] = { status: run.status, eligible: captureGaps(name, run, options).length === 0,
       provenance: 'captured', viewport, browser, artifacts };
     await save();
@@ -199,14 +217,29 @@ export async function startAttempt(target, out, requested, resume, viewport) {
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
         !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
     const copies = new Map([[runFile, bytes]]);
+    const artifacts = { ...row.artifacts };
+    delete artifacts[revealFile];
+    delete run.wheelReveal;
     for (const file of files) {
+      if (file === revealFile) continue;
       if (!profileFile(name, file)) throw new Error('Invalid profile file.');
       const data = await verified(source, file, row.artifacts[file]);
       if (!data) return null;
       copies.set(file, data);
     }
+    if (name === 'desktop' && options.wheelReveal) {
+      const data = await verified(source, revealFile, row.artifacts[revealFile]);
+      if (data) {
+        run.wheelReveal = parseOptionalReveal(data);
+        const settings = { ...options, deviceScaleFactor: 1 };
+        if (matchedTrials({ browser: row.browser, settings, runs: { desktop: run } })) {
+          copies.set(revealFile, data);
+          artifacts[revealFile] = row.artifacts[revealFile];
+        } else delete run.wheelReveal;
+      }
+    }
     for (const [file, data] of copies) await writeFile(join(out, file), data, privateFile);
-    manifest.profiles[name] = { ...row, provenance: 'reused' };
+    manifest.profiles[name] = { ...row, artifacts, provenance: 'reused' };
     await save();
     return run;
   }
@@ -229,7 +262,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
   async function finish(evidence) {
     manifest.state = 'deriving';
     const reused = file => manifest.derived[file].provenance === 'reused';
-    const allReused = names.every(name => manifest.profiles[name].provenance === 'reused');
+    const allReused = !previous?.options.wheelReveal && names.every(name => manifest.profiles[name].provenance === 'reused');
     await derive('evidence.json.gz', allReused, () => promisify(gzip)(JSON.stringify(evidence)));
     const measured = await derive('style.json', reused('evidence.json.gz'), () => fingerprint(evidence));
     const brief = await derive('brief.json', reused('style.json'), () => portableBrief(measured));

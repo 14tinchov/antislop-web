@@ -5,6 +5,7 @@ import { entryPlan, compareEntry } from './entry-checks.mjs';
 import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
 import { ambientObservation } from './portable-spec.mjs';
+import { classifyWheelReveal, portableReveal, revealVersion } from './wheel-reveal.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
 const geometry = ['x', 'y', 'width', 'height'];
@@ -96,6 +97,31 @@ function provenance(run) {
   return createHash('sha256').update(JSON.stringify(source)).digest('hex');
 }
 
+function reserveReveal(reference, holdout) {
+  const expected = classifyWheelReveal(holdout);
+  if (!portableReveal(expected) || !isDeepStrictEqual(expected, classifyWheelReveal(reference))) return null;
+  const visits = [reference, holdout].flatMap(e => e.runs.desktop.wheelReveal.trials.map(t => t.id));
+  return new Set(visits).size === 6 ? { version: revealVersion, expected, visits } : null;
+}
+
+function compareReveal(plan, evidence, reason) {
+  const effect = classifyWheelReveal(evidence);
+  const trials = evidence.runs.desktop?.wheelReveal?.trials;
+  if (plan?.version !== revealVersion || !portableReveal(plan.expected) || !Array.isArray(plan.visits) ||
+      plan.visits.length !== 6 || new Set(plan.visits).size !== 6) reason ??= 'Missing independent wheel reveal';
+  else if (Array.isArray(trials) && trials.some(t => plan.visits.includes(t?.id)))
+    reason ??= 'Reused opening trial';
+  return ['trigger', 'response', 'documentTravelPx'].map(property => {
+    const expected = plan?.expected?.[property] ?? null;
+    const actual = reason ? null : effect[property];
+    const check = { profile: 'desktop', phase: 'wheelReveal', role: 'opening-panel',
+      dimension: property === 'response' ? 'visual' : 'functional', property, expected, actual };
+    if (reason || actual === null || actual === 'unverified')
+      return { ...check, status: 'unverified', reason: reason ?? 'No comparable wheel observation' };
+    return { ...check, status: actual === expected ? 'passed' : 'failed' };
+  });
+}
+
 function reserveJourneys(reference, holdout, contexts) {
   if (!reference.target || reference.target !== holdout.target || isDeepStrictEqual(reference.runs, holdout.runs)) {
     throw new Error('Use a separate capture of the same reference for --holdout');
@@ -107,7 +133,9 @@ function reserveJourneys(reference, holdout, contexts) {
     const sources = [provenance(reference.runs[profile]), provenance(run)];
     if (sources[0] !== sources[1]) profiles[profile] = { sources, ...journey(run, profile) };
   }
-  return { profiles };
+  return { profiles, ...(reference.settings?.wheelReveal && {
+    wheelReveal: profiles.desktop ? reserveReveal(reference, holdout) : null,
+  }) };
 }
 
 function compareJourneys(plan, evidence, contexts) {
@@ -120,6 +148,8 @@ function compareJourneys(plan, evidence, contexts) {
     else if (expected.sources.includes(provenance(evidence.runs[profile]))) reason = 'Reused reference profile';
     const actual = reason ? null : journey(evidence.runs[profile], profile);
     if (profile === 'desktop') {
+      if (Object.hasOwn(plan.journeys, 'wheelReveal'))
+        rows.push(...compareReveal(plan.journeys.wheelReveal, evidence, reason));
       for (const check of compareAmbient(expected?.ambient, actual?.ambient, reason)) {
         rows.push({ profile, dimension: 'visual', ...check });
       }
