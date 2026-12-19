@@ -90,7 +90,9 @@ export function compositionSources({ viewport, samples }) {
     kind !== 'gradient' || !['heading', 'display', 'control'].includes(sample.kind));
   const dominant = artwork[0] ?? media[0];
   const headline = headlines[0], control = controls[0];
-  const sharedWith = dominant && (dominant.sample === headline ? 'headline' : dominant.sample === control ? 'control' : null);
+  const button = dominant?.sample.role?.toLowerCase().split(/\s+/).includes('button');
+  const sharedWith = dominant && (dominant.sample === headline ? 'headline' :
+    dominant.sample === control || button ? 'control' : null);
   const counts = { headline: headlines.length, media: artwork.length || media.length, control: controls.length };
   return { headline, control, dominant, sharedWith, counts };
 }
@@ -140,6 +142,7 @@ export function openingLayout({ viewport, samples, capped, scrollOffset, hidden 
       ...(name !== 'media' && ['left', 'right', 'center', 'start', 'end', 'justify'].includes(type?.textAlign)
         && { textAlign: type.textAlign }),
       ...(candidates > 1 && { ambiguous: true, candidates }),
+      ...(name === 'media' && candidates === 1 && !sharedWith && dominant.kind === 'video' && { kind: 'video' }),
       ...(name === 'media' && sharedWith && { sharedWith }),
       paintedArea: 'unknown',
     };

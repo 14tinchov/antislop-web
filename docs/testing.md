@@ -23,3 +23,21 @@
 Use doubles to test transport errors. Verify real host behavior separately
 with permission and a budget. Capture success does not establish coverage,
 and a screenshot cannot establish motion.
+
+## Check a video hero offline
+
+From the checkout, pass the installed package directory and an approved
+local WebM test clip with several seconds of visible motion:
+
+```sh
+node scripts/check-hero-media.mjs "$package" "$clip"
+```
+
+The script serves synthetic pages on loopback. It builds handoffs with and
+without the clip. It checks a playing video, a paused copy, a canvas of
+the same size and videos hidden by an overlay, mask, object position,
+hidden content or a zero-height content box with padding.
+Only the first should show playback. Each hiding method must also prevent
+verification of the reduced-motion still.
+The canvas must appear as a substitution even though the brief permits it.
+Keep the clip and captures out of the repository.

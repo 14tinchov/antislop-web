@@ -464,6 +464,12 @@ or run a model. Review both files for private information, including the
 brief embedded in the prompt. Copy your approved `dial.jpg` into a new
 `runs/build/assets/` directory. Omit `--asset` if you need no files.
 
+If the opening calls for video, list an approved local clip with `--asset`
+and supply it in `assets/`. A filename proves neither availability nor
+permission. Provide a poster and a still for reduced motion. If the brief
+allows a canvas instead, report the substitution even when it fills the
+same space. Do not download, copy from the reference or synthesize a clip.
+
 Give a fresh coding session only the contents of `runs/build` and a clean
 project. The manifest lists inputs. It does not restrict filesystem access.
 Keep the extraction, reference URL, and evaluation plan outside that session.
@@ -530,6 +536,17 @@ scroll, only the rendered tone distribution is checked at matching stable
 offsets. The default tolerance is one CSS pixel for lengths and one percentage
 point for proportions. Colors and categorical values must match exactly.
 Static checks alone cannot establish motion or a whole-page match.
+
+For a video hero, inspect `media` by profile. Compare the requested and
+delivered medium separately from decoding and playback. A paused video
+can match the requested medium and decode a frame without showing motion.
+`poster: present` means the element declares a poster. Check that it loads.
+`reducedMotion: decoded-image` identifies a decoded desktop image in the
+video's place. Check the still in the reduced-motion capture. Automatic
+verification requires a fully visible box. Review partial views, masks,
+clip paths and object positions outside the supported 0% to 100% range
+manually. These checks use the opening view
+and do not require `--motion-video`.
 
 ### Check motion and interactions
 

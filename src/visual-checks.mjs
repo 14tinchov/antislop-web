@@ -90,9 +90,41 @@ function compareJourneys(plan, evidence, contexts) {
   return rows;
 }
 
+function mediaRole(sources) {
+  return sources?.counts.media === 1 && !sources.sharedWith && sources.dominant.sample.inViewport
+    ? sources.dominant : null;
+}
+
+function advancing({ pauseState, presentations }) {
+  if (pauseState !== 'not-paused' || !Array.isArray(presentations) || presentations.length !== 2) return false;
+  const [a, b] = presentations;
+  return presentations.every(frame =>
+    Number.isSafeInteger(frame?.presentedFrames) && frame.presentedFrames > 0 &&
+    Number.isFinite(frame.mediaTime) && frame.mediaTime >= 0) &&
+    b.presentedFrames > a.presentedFrames && b.mediaTime > a.mediaTime;
+}
+
+function videoDelivery(role, fallback, desktop) {
+  const delivered = role?.kind ?? null;
+  const medium = !delivered ? 'unverified' : delivered === 'video' ? 'matched' : 'substituted';
+  const unknown = medium === 'substituted' ? 'not-applicable' : 'unverified';
+  const { video, replacedMedia, viewportBox } = delivered === 'video' ? role.sample : {};
+  const decoded = video?.readiness === 'decoded-frame' && replacedMedia?.source === 'decoded-video' &&
+    replacedMedia.intrinsic?.length === 2 && replacedMedia.intrinsic.every(n => Number.isFinite(n) && n > 0);
+  const still = viewportBox && fallback?.kind === 'decoded-image' && fallback.viewportBox?.length === 4 &&
+    fallback.viewportBox.every((n, i) => Number.isFinite(n) && Math.abs(n - viewportBox[i]) <= 1);
+  return {
+    requested: 'video', delivered, medium, availability: decoded ? 'decoded' : 'unverified',
+    playback: decoded && advancing(video) ? 'advancing' : unknown,
+    poster: typeof video?.hasPoster === 'boolean' ? (video.hasPoster ? 'present' : 'absent') : unknown,
+    reducedMotion: !desktop ? 'not-applicable' : still ? 'decoded-image' : unknown,
+  };
+}
+
 export function visualPlan(evidence, holdout) {
   const checks = [];
   const contexts = {};
+  const media = {};
   for (const profile of ['desktop', 'tablet', 'mobile']) {
     const run = evidence.runs?.[profile];
     if (!run && !evidence.settings?.profiles?.[profile]) continue;
@@ -106,6 +138,9 @@ export function visualPlan(evidence, holdout) {
     const saved = run?.visual?.initial?.composition;
     const sources = saved && contexts[profile] ? compositionSources(run) : null;
     const composition = sources ? firstViewComposition(run, sources) : saved;
+    if (composition?.dominantMediaBox?.kind === 'video') {
+      media[profile] = { requested: 'video', ...(!mediaRole(sources) && { ambiguous: true }) };
+    }
     for (const role of ['headline', 'dominantMediaBox']) {
       if (!composition?.[role]) continue;
       const source = role === 'headline' ? sources?.headline : sources?.dominant?.sample;
@@ -146,6 +181,7 @@ export function visualPlan(evidence, holdout) {
     }
   }
   const plan = { version: 1, contexts, checks };
+  if (Object.keys(media).length) plan.media = media;
   if (holdout) plan.journeys = reserveJourneys(evidence, holdout, contexts);
   return plan;
 }
@@ -187,6 +223,18 @@ export function compareVisual(plan, candidateEvidence) {
     checks.push({ ...check, actual, status: passed ? 'passed' : 'failed' });
   }
   const report = { version: 1, checks, excluded };
+  if (plan.media) {
+    report.media = {};
+    for (const [profile, request] of Object.entries(plan.media)) {
+      if (request.requested !== 'video') continue;
+      const run = candidateEvidence.runs?.[profile];
+      const comparable = !request.ambiguous && candidate.contexts[profile] &&
+        isDeepStrictEqual(plan.contexts[profile], candidate.contexts[profile]);
+      const role = comparable && run.visual?.initial?.composition ? mediaRole(compositionSources(run)) : null;
+      const fallback = candidateEvidence.settings?.reducedMotionProfile === profile ? run?.reduced?.fallback : null;
+      report.media[profile] = videoDelivery(role, fallback, profile === 'desktop');
+    }
+  }
   if (plan.journeys) report.journeys = compareJourneys(plan, candidateEvidence, candidate.contexts);
   return report;
 }
