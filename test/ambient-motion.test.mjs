@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PNG } from 'pngjs';
 import { ambientMotion } from '../src/ambient-motion.mjs';
+import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
+import { specialistPrompt } from '../src/specialists.mjs';
+import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
+import { reusePrompt } from '../src/compose.mjs';
 
 function scene(offsets, grain = false) {
   const width = 320, height = 200;
@@ -71,4 +75,27 @@ test('scroll or resize during capture invalidates the motion evidence', () => {
     const unstable = falling.map(frame => ({ ...frame, after: { ...frame.after, ...change } }));
     assert.equal(ambientMotion(unstable).presence, 'unverified');
   }
+});
+
+test('only the observed desktop role reaches both prompts and the reusable design', () => {
+  const desktop = {
+    status: 'captured', viewport: [320, 200], samples: [], background: [], checkpoints: [],
+    failures: [], css: {}, hover: {},
+    heroVisual: { ambient: { ...ambientMotion(falling), source: 'PRIVATE' } },
+    reduced: { ambient: ambientMotion(scene(Array(9).fill(null))) },
+  };
+  const brief = portableBrief(fingerprint({ runs: { desktop } }));
+  const spec = validateSpec(buildSpec(brief));
+  const role = spec.profiles.desktop.ambient;
+  assert.equal(role.direction, 'down');
+  assert.equal(role.reducedMotion.presence, 'stationary');
+  const facts = { profiles: { desktop: { status: 'captured' } }, libraries: { entries: [] } };
+  for (const prompt of [promptFor(brief), specialistPrompt(brief, { version: 2, roles: {}, facts }), reusePrompt(spec, 'Sell watches.')]) {
+    assert.match(prompt, /"direction":\s*"down"/);
+    assert.doesNotMatch(prompt, /PRIVATE/);
+  }
+  role.trigger = 'scroll';
+  assert.throws(() => validateSpec(spec), /Invalid portable spec/);
+  desktop.heroVisual = desktop.reduced;
+  assert.equal(buildSpec(portableBrief(fingerprint({ runs: { desktop } }))).profiles.desktop.ambient, undefined);
 });

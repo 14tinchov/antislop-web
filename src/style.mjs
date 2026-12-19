@@ -6,6 +6,7 @@ import { compareTypography, portableTypography } from './typography.mjs';
 import { compareVisual, firstViewComposition, openingLayout } from './visual.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { journeyGuidance } from './scroll-journey.mjs';
+import { ambientObservation, ambientRole } from './portable-spec.mjs';
 
 const profileNames = ['desktop', 'tablet', 'mobile'];
 const roles = ['display', 'heading', 'body', 'control'];
@@ -106,6 +107,9 @@ function profile(run, name, identify) {
       declaredTransitions: top(transitions, 6),
       observedChanges: top(run.checkpoints.flatMap(c => c.changes.flatMap(ch => Object.keys(ch.properties))), 6),
       openingSequence: openingSequence(run),
+      ...(name === 'desktop' && run.heroVisual?.ambient && {
+        ambient: { ...ambientObservation(run.heroVisual.ambient), reducedMotion: ambientObservation(run.reduced?.ambient) },
+      }),
       ...(openingTiming.length && { openingTiming }),
     },
   };
@@ -151,6 +155,7 @@ export function fingerprint(evidence) {
 export function portableBrief(measured) {
   const data = Object.fromEntries(Object.entries(measured.profiles).map(([name, run]) => {
     if (run.status !== 'observed') return [name, { status: 'unavailable' }];
+    const ambient = name === 'desktop' && ambientRole(run.motion.ambient);
     const typography = Object.fromEntries(Object.entries(run.typography).map(([role, { styles }]) =>
       [role, styles.flatMap(({ count, family, paints, ...style }) => {
         const safeFamily = /^[\p{L}\p{M}\p{N} _-]{1,80}$/u.test(family) ? family : 'unspecified';
@@ -166,6 +171,7 @@ export function portableBrief(measured) {
       observedMotionProperties: run.motion.observedChanges.map(x => x.value),
       transitionDurations: run.motion.declaredTransitions.map(x => x.value),
       ...(run.motion.openingSequence && { openingSequence: run.motion.openingSequence }),
+      ...(ambient && { ambient }),
       ...(run.motion.openingTiming?.length && { declaredOpeningTiming: run.motion.openingTiming }),
       ...(run.videos?.length && { videos: run.videos }),
       ...(run.videoScenes?.length && { videoScenes: run.videoScenes }),
@@ -232,6 +238,14 @@ function responsiveChanges(profiles) {
   return lines;
 }
 
+export function ambientInstructions(profiles) {
+  if (!profiles.desktop?.ambient) return [];
+  return [
+    'Preserve the desktop ambient motion while the page is still. Keep it independent of entry and scroll progress. Match the observed direction, distribution and continuity with original artwork. Do not infer layer order or fill in unverified traits.',
+    'Check reducedMotion separately. Suppress ambient movement when the reduced-motion samples were stationary. Do not assume the normal motion also occurred with reduced motion.',
+  ];
+}
+
 export function openingInstructions(profiles) {
   const instructions = [];
   if (Object.values(profiles).some(run => run.layout)) instructions.push(
@@ -245,7 +259,7 @@ export function openingInstructions(profiles) {
   if (Object.values(profiles).some(run => run.openingSequence?.tracks?.length)) instructions.push(
     'openingSequence records DOM changes before scrolling. Preserve the order and trajectories of each role for each profile. Each sample is [ms since navigation, value]. The intervals for start time, duration and offset are estimates. The curve is approximate. Do not infer the order of overlapping starts or fill in missing times from CSS declarations. These samples do not establish whether the changes were visible on screen or whether the opening ended.',
   );
-  return instructions;
+  return [...instructions, ...ambientInstructions(profiles)];
 }
 
 export const adaptationInstructions = [
