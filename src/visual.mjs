@@ -90,7 +90,8 @@ export function compositionSources({ viewport, samples }) {
     kind !== 'gradient' || !['heading', 'display', 'control'].includes(sample.kind));
   const dominant = artwork[0] ?? media[0];
   const headline = headlines[0], control = controls[0];
-  const sharedWith = dominant && (dominant.sample === headline ? 'headline' : dominant.sample === control ? 'control' : null);
+  const sharedWith = dominant && (dominant.sample === headline ? 'headline' :
+    dominant.sample === control || dominant.sample.role === 'button' ? 'control' : null);
   const counts = { headline: headlines.length, media: artwork.length || media.length, control: controls.length };
   return { headline, control, dominant, sharedWith, counts };
 }

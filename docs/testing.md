@@ -34,7 +34,8 @@ node scripts/check-hero-media.mjs "$package" "$clip"
 ```
 
 The script serves synthetic pages on loopback. It builds handoffs with and
-without the clip. It checks a playing video, a paused copy and a canvas of
-the same size against one private plan. Only the first should show playback.
+without the clip. It checks a playing video, a paused copy, a canvas of
+the same size and a covered video against one private plan. Only the first
+should show playback. An opaque overlay must also hide the reduced-motion still.
 The canvas must appear as a substitution even though the brief permits it.
 Keep the clip and captures out of the repository.

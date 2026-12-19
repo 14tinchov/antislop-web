@@ -47,10 +47,22 @@ export async function inspect(panels = []) {
     const w = Math.min(innerWidth, box.right) - x, h = Math.min(innerHeight, box.bottom) - y;
     return w > 0 && h > 0 ? [x, y, w, h].map(round) : null;
   };
-  const exposed = (el, [x, y, w, h]) => [0.25, 0.5, 0.75].some(u =>
-    [0.25, 0.5, 0.75].some(v => document.elementFromPoint(x + w * u, y + h * v) === el));
+  function exposed(el) {
+    if (!('isVisible' in IntersectionObserverEntry.prototype)) return false;
+    return new Promise(resolve => {
+      const observer = new IntersectionObserver(([entry]) => finish(entry.isVisible && entry.isIntersecting),
+        { trackVisibility: true, delay: 100 });
+      const timeout = setTimeout(() => finish(false), 300);
+      function finish(visible) {
+        clearTimeout(timeout);
+        observer.disconnect();
+        resolve(visible);
+      }
+      observer.observe(el);
+    });
+  }
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let leadVideo;
+  let leadMedia;
   const elements = document.body.querySelectorAll('*');
   for (const [index, el] of Array.from(elements).entries()) {
     if (panels.some(panel => panel.contains(el))) continue;
@@ -96,10 +108,9 @@ export async function inspect(panels = []) {
       autoplay: el.autoplay, muted: el.muted, loop: el.loop,
       hasPoster: !!el.getAttribute('poster')?.trim(), controls: el.controls,
     } : null;
-    if (reduced && viewportBox && replacedMedia?.source === 'image') replacedMedia.exposed = exposed(el, viewportBox);
-    if (!reduced && video && viewportBox) {
+    if (viewportBox && (reduced ? replacedMedia?.source === 'image' : video)) {
       const area = viewportBox[2] * viewportBox[3];
-      if (!leadVideo || area > leadVideo.area) leadVideo = { el, area, video, viewportBox };
+      if (!leadMedia || area > leadMedia.area) leadMedia = { el, area, video, replacedMedia, viewportBox };
     }
     const state = Object.fromEntries(['aria-expanded', 'aria-pressed', 'aria-selected', 'aria-current', 'disabled']
       .filter(k => el.hasAttribute(k)).map(k => [k, el.getAttribute(k)]));
@@ -150,10 +161,12 @@ export async function inspect(panels = []) {
     ...(hidden.length && { hidden }),
     capped: samples.length === 1800,
   };
-  if (leadVideo?.video.readiness === 'decoded-frame' && !leadVideo.el.paused && leadVideo.el.requestVideoFrameCallback) {
-    const { el, video, viewportBox } = leadVideo;
+  if (reduced && leadMedia) leadMedia.replacedMedia.exposed = await exposed(leadMedia.el);
+  if (leadMedia?.video?.readiness === 'decoded-frame' && !leadMedia.el.paused &&
+      leadMedia.el.requestVideoFrameCallback && await exposed(leadMedia.el)) {
+    const { el, video, viewportBox } = leadMedia;
     const source = el.currentSrc;
-    video.presentations = await new Promise(resolve => {
+    const presentations = await new Promise(resolve => {
       const frames = [];
       const timeout = setTimeout(() => {
         el.cancelVideoFrameCallback(id);
@@ -163,7 +176,7 @@ export async function inspect(panels = []) {
         const box = clipped(el.getBoundingClientRect());
         if (el.isConnected && !document.hidden && !el.paused && !el.seeking && !el.ended && el.readyState >= 2 &&
             el.currentSrc === source && box?.every((n, i) => Math.abs(n - viewportBox[i]) <= 1) &&
-            el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && exposed(el, box)) {
+            el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
           frames.push({ presentedFrames, mediaTime });
           if (frames.length < 2) {
             id = el.requestVideoFrameCallback(observe);
@@ -175,6 +188,7 @@ export async function inspect(panels = []) {
       }
       let id = el.requestVideoFrameCallback(observe);
     });
+    if (presentations.length === 2 && await exposed(el)) video.presentations = presentations;
   }
   return evidence;
 }
