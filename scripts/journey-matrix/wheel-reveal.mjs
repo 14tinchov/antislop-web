@@ -16,6 +16,14 @@ const read = path => readFile(join(cwd, path), 'utf8');
 const write = (path, text) => writeFile(join(cwd, path), text);
 
 function scene(mode) {
+  if (mode === 'header') return `<!doctype html>
+    <style>body{margin:0}header{height:20vh}section{height:80vh;background:#fcdca4}</style>
+    <header></header><section>Opening</section>
+    <script>addEventListener('wheel', () => {
+      const panel = document.querySelector('section');
+      panel.replaceWith(panel.cloneNode(true));
+      document.querySelector('header').style.background = 'black';
+    });</script>`;
   return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
     <style>body{margin:0} section:not([hidden]){display:grid;height:100vh;place-items:center;font:48px sans-serif}
     #private-opening{background:#fcdca4}#private-next{background:#a0d0fc}</style>
@@ -74,12 +82,18 @@ try {
   for (const [name, trigger, response] of [
     ['wheel', 'passed', 'passed'], ['timer', 'failed', 'passed'],
     ['transient', 'failed', 'passed'], ['late', 'unverified', 'unverified'],
+    ['header', 'unverified', 'unverified'],
   ]) {
     await write(`${name}.html`, scene(name));
     await compare(`${name}.html`, name);
     const { result, trials } = await inspect(name);
     assert.equal(result.status, name === 'wheel' ? 'measured' : 'unverified');
-    if (name !== 'late') for (const trial of trials.slice(1)) assert.equal(trial.after.paint, destination);
+    if (response === 'passed') for (const trial of trials.slice(1)) assert.equal(trial.after.paint, destination);
+    if (name === 'header') for (const { before, after } of trials.slice(1)) {
+      assert.notEqual(before.paint, after.paint);
+      assert.notEqual(before.panel, after.panel);
+      assert.equal(after.changedFraction, 0);
+    }
     if (trigger === 'failed') assert.equal(trials[0].after.paint, destination);
     const report = JSON.parse(await run('visual-check', name, '--plan', 'plan.json'));
     const checks = report.journeys.filter(row => row.phase === 'wheelReveal');

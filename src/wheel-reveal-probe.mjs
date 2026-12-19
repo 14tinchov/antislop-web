@@ -25,8 +25,8 @@ function monitor() {
   const root = document.scrollingElement;
   const panels = new Map();
   const events = [];
-  const start = performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd;
-  const elapsed = () => Math.round(performance.now() - start);
+  const readyMs = performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd;
+  const elapsed = () => Math.round(performance.now());
   let drift = false;
   let peakY = 0;
   window.addEventListener('resize', () => { drift = true; });
@@ -51,7 +51,7 @@ function monitor() {
       stable: exposed && !drift && root === document.scrollingElement && scrollX === 0 && visualViewport.scale === 1,
       landmark: [box, panel.localName, panel.innerText.slice(0, 512)] };
   }
-  return { read, events, wait: at => new Promise(resolve => setTimeout(resolve, at - elapsed())) };
+  return { read, events, readyMs, wait: at => new Promise(resolve => setTimeout(resolve, at - elapsed())) };
 }
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -70,8 +70,16 @@ async function frame(page, recorder, at, baseline) {
   if (width !== png.width || height !== png.height) throw Error('Incompatible viewport');
   sample.signature = hash(JSON.stringify(landmark));
   sample.paint = hash(bytes);
-  if (baseline) sample.changedFraction = paintedDifference(baseline, png, [0, 0, width, height], sample.viewport);
-  return { sample, png };
+  const [x, y, w, h] = landmark[0];
+  const bounds = [Math.max(0, x), Math.max(0, y), Math.min(width, x + w), Math.min(height, y + h)];
+  if (baseline) {
+    const left = Math.max(bounds[0], baseline.bounds[0]);
+    const top = Math.max(bounds[1], baseline.bounds[1]);
+    const right = Math.min(bounds[2], baseline.bounds[2]);
+    const bottom = Math.min(bounds[3], baseline.bounds[3]);
+    sample.changedFraction = paintedDifference(baseline.png, png, [left, top, right - left, bottom - top], sample.viewport);
+  }
+  return { sample, png, bounds };
 }
 
 async function trial(page, trace, stimulus, budget) {
@@ -88,11 +96,11 @@ async function trial(page, trace, stimulus, budget) {
   if (!before.sample.stable || page.url() !== trace.url || before.sample.y !== 0 ||
       before.sample.ms > inputAtMs + 300) throw Error('No matching reset');
   const probe = stimulus === 'wheel' ? await wheelProbe(page, viewport, () => null, { budget, positioned: true }) : null;
-  const after = await frame(page, recorder, sampleAtMs, before.png);
-  const events = await recorder.evaluate(r => r.events);
+  const after = await frame(page, recorder, sampleAtMs, before);
+  const { events, readyMs } = await recorder.evaluate(r => ({ events: r.events, readyMs: r.readyMs }));
   if (page.url() !== trace.url) throw Error('Navigation during probe');
   return { id: randomUUID(), profile: trace.profile, captureId: trace.captureId, stimulus,
-    reset: { status: opening.status, timeOrigin, viewport, scroll }, before: before.sample, after: after.sample, events, probe };
+    reset: { status: opening.status, timeOrigin, readyMs, viewport, scroll }, before: before.sample, after: after.sample, events, probe };
 }
 
 export async function captureWheelReveal({ context, contextOptions, isolateLocal, budget, ...metadata }) {

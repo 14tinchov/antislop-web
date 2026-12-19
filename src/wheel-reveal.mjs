@@ -22,6 +22,7 @@ function validTrial(trial, index, trace) {
   if (trial?.profile !== 'desktop' || trial.captureId !== trace.captureId ||
       trial.stimulus !== (index ? 'wheel' : 'idle') || !trial.id || typeof trial.id !== 'string' ||
       reset?.status !== 'available-candidate' || !Number.isFinite(reset.timeOrigin) ||
+      !Number.isFinite(reset.readyMs) || reset.readyMs < 0 || reset.readyMs > before?.ms ||
       !same(reset.viewport, trace.viewport) || !same(reset.scroll, [0, 0]) ||
       !validFrame(before, inputAtMs, trace.viewport) || before.y !== 0 || before.peakY !== 0 ||
       !validFrame(after, sampleAtMs, trace.viewport) || !Number.isFinite(after.changedFraction) ||
@@ -61,6 +62,7 @@ export function matchedTrials({ runs, browser, settings }) {
 
   const [idle, a, b] = trials;
   if (!trials.every(t => matches(idle.before, t.before) &&
+      near(t.reset.readyMs, idle.reset.readyMs, 80) &&
       near(t.before.ms, idle.before.ms, 200) && near(t.after.ms, idle.after.ms, 80) &&
       t.after.endMs <= cost.elapsedMs) ||
       !near(a.events[0].ms, b.events[0].ms, 200) || idle.after.y !== 0 || idle.after.peakY !== 0) return null;
