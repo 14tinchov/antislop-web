@@ -335,6 +335,12 @@ test('the local example preserves responsive heading sizes without exporting sou
       }));
       run.heroVisual = { status: 'sampled', dom: { opening } };
     }
+    const ambientTimes = Array.from({ length: 9 }, (_, i) => i * 500);
+    reserved.runs.desktop.heroVisual.ambientTimes = ambientTimes;
+    reserved.runs.desktop.heroVisual.ambient = {
+      presence: 'moving', continuity: 'smooth', direction: 'down', distribution: 'spread', occlusion: 'unverified',
+    };
+    reserved.runs.desktop.reduced = { ambientTimes, ambient: { presence: 'stationary' } };
     const save = data => writeFile(join(directory, 'evidence.json.gz'), gzipSync(JSON.stringify(data)));
     await save(reserved);
     const frozen = await command('visual-plan', output, '--holdout', directory);
@@ -350,12 +356,27 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.ok(resumed.some(row => row.profile === 'mobile' && row.phase === 'entry' && row.status === 'passed'));
     assert.ok(resumed.filter(row => row.profile === 'desktop').every(row => row.status === 'unverified'));
     replay.runs.desktop.captureId = randomUUID();
+    const desktop = replay.runs.desktop;
+    desktop.heroVisual.ambient.continuity = 'stepped';
+    desktop.reduced.ambient = { ...desktop.heroVisual.ambient };
     replay.capturedAt = reserved.capturedAt;
     const frames = replay.runs.mobile.heroVisual.dom.opening;
     for (const { targets: [a, b] } of frames) [a.opacity, b.opacity] = [b.opacity, a.opacity];
     assert.deepEqual(frames.at(-1), reserved.runs.mobile.heroVisual.dom.opening.at(-1));
     await save(replay);
     const report = await review();
+    const ambient = result => Object.fromEntries(result.journeys.filter(row => row.phase === 'ambient')
+      .map(row => [row.property, row.status]));
+    assert.deepEqual(ambient(report), {
+      presence: 'passed', continuity: 'failed', 'reducedMotion.presence': 'failed', 'reducedMotion.continuity': 'unverified',
+    });
+    desktop.heroVisual.ambientTimes = ambientTimes.filter(ms => ms !== 2000);
+    await save(replay);
+    assert.equal(ambient(await review()).continuity, 'unverified');
+    desktop.heroVisual.ambient = { presence: 'stationary' };
+    desktop.heroVisual.ambientTimes = ambientTimes;
+    await save(replay);
+    assert.equal(ambient(await review()).presence, 'failed');
     assert.ok(report.checks.every(row => row.status === 'passed'));
     const entry = report.journeys.filter(row => row.phase === 'entry');
     assert.ok(entry.some(row => row.profile === 'mobile' && row.status === 'failed'));

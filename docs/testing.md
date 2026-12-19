@@ -24,6 +24,25 @@ Use doubles to test transport errors. Verify real host behavior separately
 with permission and a budget. Capture success does not establish coverage,
 and a screenshot cannot establish motion.
 
+## Check ambient motion on desktop
+
+Run `node --test test/ambient-motion.test.mjs` for the seeded controls.
+Keep the illustration, viewport and scroll position fixed. Compare falling
+streaks with stationary grain and the same illustration without the layer.
+Then compare a smooth descent with alternating stops and jumps over the
+same distance.
+
+For an installed check, capture the reference twice. Reserve the second
+capture with `visual-plan <reference> --holdout <second-capture>`. Use
+`visual-check <candidate> --plan <plan.json>` on a separate capture.
+Inspect presence and continuity separately for normal and reduced motion.
+Keep the actual sample times private. Gaps leave continuity unverified.
+Smooth motion at the sampled times does not establish a frame rate.
+
+Inspect the desktop role in `portable-spec.json` and the reuse prompt.
+Check direction and distribution against the visible layer. Leave occlusion
+unverified when the samples cannot establish which object is in front.
+
 ## Check a video hero offline
 
 From the checkout, pass the installed package directory and an approved
