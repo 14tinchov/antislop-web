@@ -1,6 +1,6 @@
 const viewport = { width: 600, height: 400 };
 
-function installObserver() {
+export function installObserver() {
   const roots = () => ({
     document: document.scrollingElement,
     ...Object.fromEntries([...document.querySelectorAll('[data-root]')].map(el => [el.dataset.root, el])),
