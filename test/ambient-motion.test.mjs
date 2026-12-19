@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PNG } from 'pngjs';
 import { ambientMotion } from '../src/ambient-motion.mjs';
-import { ambientEvidence } from '../src/hero-visual.mjs';
+import { ambientEvidence, captureReducedAmbient } from '../src/hero-visual.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
@@ -37,6 +37,7 @@ function scene(offsets, grain = false) {
 }
 
 const falling = scene([0, 4, 8, 12, 16, 20, 24, 28, 32]);
+const times = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6500, 8000, 10000, 12000];
 
 test('thin streaks descend across a fixed illustration', () => {
   assert.deepEqual(ambientMotion(falling), {
@@ -60,7 +61,6 @@ test('alternating speeds and reversals cannot average out to smooth descent', ()
 });
 
 test('late descent establishes presence but sparse samples cannot establish continuity', () => {
-  const times = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6500, 8000, 10000, 12000];
   function startingAt(start) {
     const frames = scene(times.map(ms => Math.max(0, ms - start) / 100));
     for (const [i, frame] of frames.entries()) {
@@ -88,6 +88,19 @@ test('neither still artwork nor independent grain establishes falling motion', (
   assert.notEqual(grain.presence, 'moving');
   assert.equal(grain.direction, 'unverified');
   assert.notEqual(grain.continuity, 'smooth');
+});
+
+test('reduced motion is still observed when it starts after the early window', async () => {
+  const frames = scene(times.map(ms => Math.max(0, ms - 4000) / 100));
+  let index = -1;
+  const page = {
+    waitForTimeout() { index++; },
+    evaluate() { return { x: 0, y: 0, origin: 1, ms: times[index], viewport: [320, 200] }; },
+    screenshot() { return frames[index].png; },
+  };
+  const { ambient } = await captureReducedAmbient(page);
+  assert.equal(ambient.presence, 'moving');
+  assert.equal(ambient.continuity, 'unverified');
 });
 
 test('sparse timestamps cannot establish smoothness', () => {

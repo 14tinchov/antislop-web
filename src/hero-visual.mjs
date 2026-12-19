@@ -35,14 +35,14 @@ export function ambientEvidence(frames) {
   if (initial.ambient.presence === 'moving' || frames.length <= early.length) return initial;
   const tail = frames.slice(early.length - 1);
   if (tail.every(frame => frame.png.equals(tail[0].png))) return initial;
-  return { ...observation(tail), ambientWindow: 'late' };
+  return observation(tail);
 }
 
-export async function captureReducedAmbient(page, normal) {
+export async function captureReducedAmbient(page) {
   const frames = [];
   const start = performance.now();
   try {
-    for (const ms of normal?.ambientWindow === 'late' ? entryOffsets : ambientOffsets) {
+    for (const ms of entryOffsets) {
       await page.waitForTimeout(Math.max(0, ms - (performance.now() - start)));
       frames.push(await timedShot(page, { timeout: 500 }));
     }
