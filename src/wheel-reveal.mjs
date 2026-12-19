@@ -28,6 +28,8 @@ function validTrial(trial, index, trace) {
       !validFrame(before, inputAtMs, trace.viewport) || before.y !== 0 || before.peakY !== 0 ||
       !validFrame(after, sampleAtMs, trace.viewport) || !Number.isFinite(after.changedFraction) ||
       after.changedFraction < 0 || after.changedFraction > 1 ||
+      (after.changedFraction >= .02 && (!Number.isFinite(after.panelFraction) ||
+        after.panelFraction < .02 || after.panelFraction > after.changedFraction)) ||
       !Array.isArray(events) || events.length !== (index ? 1 : 0)) return false;
   if (!index) return !probe && typeof trial.changedBeforeInput === 'boolean';
   const [event] = events;

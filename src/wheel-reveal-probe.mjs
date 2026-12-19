@@ -36,17 +36,6 @@ function monitor(key) {
     peakY = Math.max(peakY, scrollY);
   }, true);
   const centralPanel = () => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('section,article,[role=region]');
-  function hasUncertainPaint(panel, box) {
-    for (const element of document.querySelectorAll('body *')) {
-      if (element.contains(panel) || panel.contains(element)) continue;
-      if (getComputedStyle(element).pointerEvents !== 'none') continue;
-      const r = element.getBoundingClientRect();
-      if (Math.min(box.right, r.right, innerWidth) <= Math.max(box.left, r.left, 0) ||
-          Math.min(box.bottom, r.bottom, innerHeight) <= Math.max(box.top, r.top, 0)) continue;
-      if (element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return true;
-    }
-    return false;
-  }
   let initial, changed = false;
   function observe() {
     if (events.length || changed) return;
@@ -73,12 +62,11 @@ function monitor(key) {
     const exposed = [.25, .5, .75].every(x => [.15, .3, .5, .7, .85].every(y =>
       panel.contains(document.elementFromPoint(left + x * width, top + y * height))));
     return { ms: elapsed(), viewport: [innerWidth, innerHeight], y: scrollY, peakY, panel: panels.get(panel),
-      stable: exposed && !drift && root === document.scrollingElement && scrollX === 0 && visualViewport.scale === 1 &&
-        !hasUncertainPaint(panel, r),
+      stable: exposed && !drift && root === document.scrollingElement && scrollX === 0 && visualViewport.scale === 1,
       landmark: [box, panel.localName, panel.innerText.slice(0, 512)] };
   }
   Object.defineProperty(window, key, { configurable: true, value: {
-    read, events, get changedBeforeInput() { return changed; },
+    read, events, centralPanel, get changedBeforeInput() { return changed; },
     wait: at => new Promise(resolve => setTimeout(resolve, at - elapsed())),
   } });
 }
@@ -108,7 +96,18 @@ async function frame(page, recorder, at, baseline) {
     const top = Math.max(bounds[1], baseline.bounds[1]);
     const right = Math.min(bounds[2], baseline.bounds[2]);
     const bottom = Math.min(bounds[3], baseline.bounds[3]);
-    sample.changedFraction = paintedDifference(baseline.png, png, [left, top, right - left, bottom - top], sample.viewport);
+    const region = [left, top, right - left, bottom - top];
+    sample.changedFraction = paintedDifference(baseline.png, png, region, sample.viewport);
+    if (sample.changedFraction >= .02) {
+      await recorder.evaluate(r => {
+        const panel = r.centralPanel();
+        panel.style.setProperty('transition', 'none', 'important');
+        panel.style.setProperty('opacity', '0', 'important');
+      });
+      const hidden = PNG.sync.read(await page.screenshot({ timeout: 1800 }));
+      sample.panelFraction = paintedDifference(baseline.png, png, region, sample.viewport, hidden);
+      if (!(sample.panelFraction >= .02)) throw Error('No visible panel contribution');
+    }
   }
   return { sample, png, bounds };
 }

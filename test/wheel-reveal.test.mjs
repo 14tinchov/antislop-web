@@ -15,7 +15,8 @@ function evidence(captureId = 'run') {
   const viewport = [600, 400];
   const before = { ms: 1800, endMs: 1840, viewport, stable: true, y: 0, peakY: 0,
     panel: 0, signature: 'a'.repeat(64), paint: 'b'.repeat(64) };
-  const after = { ...before, ms: 3300, endMs: 3340, panel: 1, signature: 'c'.repeat(64), paint: 'd'.repeat(64), changedFraction: 1 };
+  const after = { ...before, ms: 3300, endMs: 3340, panel: 1, signature: 'c'.repeat(64), paint: 'd'.repeat(64),
+    changedFraction: 1, panelFraction: .9 };
   const probe = {
     status: 'sampled', event: { trusted: true }, input: { kind: 'wheel', deltaY: 600, point: [300, 200] },
     context: { nestedMaxScrollY: null, visibleScrollRegion: false },
@@ -80,6 +81,8 @@ test('incomplete, unmatched and stale trials never support a wheel reveal', () =
     trace => trace.trials[2].events[0].trusted = false,
     trace => trace.trials[1].after.panel = 0,
     trace => trace.trials[2].after.changedFraction = 0,
+    trace => delete trace.trials[2].after.panelFraction,
+    trace => trace.trials[2].after.panelFraction = 0,
     trace => trace.trials[1].after.paint = 'e'.repeat(64),
   ]) {
     const input = evidence();

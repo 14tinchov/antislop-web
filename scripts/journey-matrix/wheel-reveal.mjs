@@ -34,8 +34,8 @@ function scene(mode) {
       function reveal() {
         opening.hidden = true;
         next.hidden = false;
-        ${mode === 'covered' ? `const overlay = document.createElement('div');
-          overlay.style.cssText = 'position:fixed;inset:25vh 0 0;background:linear-gradient(black,black);pointer-events:none';
+        ${mode === 'covered' ? `const overlay = document.createElement('style');
+          overlay.textContent = 'body::after{content:"";position:fixed;inset:25vh 0 0;background:linear-gradient(black,black);pointer-events:none}';
           document.body.append(overlay);` : ''}
       }
       ${mode === 'transient' ? `setTimeout(reveal, 2400);
