@@ -144,7 +144,7 @@ node scripts/journey-matrix/wheel-reveal.mjs "$package"
 ```
 
 The script extracts a loopback page with `--wheel-reveal` and reserves a
-second capture before reuse. It runs the independent visual check on five
+second capture before reuse. It runs the independent visual check on six
 local pages. The wheel handler activates after 1.5 seconds. The timer shows
 the same final image after 2.4 seconds. The last handler activates after
 16 seconds, beyond the shared probe budget.
@@ -156,6 +156,7 @@ the same final image after 2.4 seconds. The last handler activates after
 | Timer that resets at 3.41 seconds | Failed | Passed | 0 px |
 | Beyond budget | Unverified | Unverified | 0 px |
 | Header changes above an identical remounted panel | Unverified | Unverified | 0 px |
+| Opaque overlay hides the destination | Unverified | Unverified | Unverified |
 
 The script prints probe counts and the private workspace location.
 Do not share the workspace or its visual plan with the builder.

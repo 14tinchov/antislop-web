@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { PNG } from 'pngjs';
 import { paintedDifference } from './animation-painted-probe.mjs';
-import { observeEntry } from './entry-availability.mjs';
+import { covered, entryGeometry, observeEntry } from './entry-availability.mjs';
 import { wheelProbe } from './probe.mjs';
 import { inputAtMs, probeLimits, revealVersion, sampleAtMs } from './wheel-reveal.mjs';
 
@@ -76,7 +76,9 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 async function frame(page, recorder, at, baseline) {
   await recorder.evaluate((r, at) => r.wait(at), at);
   const first = await recorder.evaluate(r => r.read());
+  if (covered(await page.evaluate(entryGeometry, true))) throw Error('Covered panel');
   const bytes = await page.screenshot({ timeout: 1800 });
+  if (covered(await page.evaluate(entryGeometry, true))) throw Error('Covered panel');
   const last = await recorder.evaluate(r => r.read());
   if (!first || !last || first.panel !== last.panel || first.y !== last.y || !last.stable ||
       JSON.stringify(first.landmark) !== JSON.stringify(last.landmark)) throw Error('Unstable panel');

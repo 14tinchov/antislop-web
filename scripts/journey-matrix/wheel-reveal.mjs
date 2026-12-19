@@ -30,7 +30,13 @@ function scene(mode) {
     <main><section id="private-opening">Opening</section><section hidden id="private-next">Destination</section></main>
     <script>
       const [opening, next] = document.querySelectorAll('section');
-      function reveal() { opening.hidden = true; next.hidden = false; }
+      function reveal() {
+        opening.hidden = true;
+        next.hidden = false;
+        ${mode === 'covered' ? `const overlay = document.createElement('div');
+          overlay.style.cssText = 'position:fixed;inset:0;background:black;pointer-events:none';
+          document.body.append(overlay);` : ''}
+      }
       ${mode === 'transient' ? `setTimeout(reveal, 2400);
         setTimeout(() => { opening.hidden = false; next.hidden = true; }, 3410);`
         : mode === 'timer' ? 'setTimeout(reveal, 2400);'
@@ -49,12 +55,12 @@ async function inspect(name) {
   const { cost, trials } = wheelReveal;
   assert.deepEqual([cost.contexts, cost.forward, cost.reverse], [3, 3, 0]);
   assert.ok(cost.elapsedMs <= 15000);
-  assert.equal(trials.length, 3);
+  assert.equal(trials.length, name === 'covered' ? 1 : 3);
   for (const trial of trials) assert.equal(trial.before.y + trial.after.y, 0);
   const { profiles } = JSON.parse(await run('coverage', name));
   const result = profiles.desktop.wheelReveal;
   assert.equal(profiles.desktop.orderedScroll.status, 'not-applicable');
-  assert.equal(result.documentTravelPx, 0);
+  assert.equal(result.documentTravelPx, name === 'covered' ? null : 0);
   console.log(name, result.status, result.trigger, result.response, cost);
   return { result, trials };
 }
@@ -83,6 +89,7 @@ try {
     ['wheel', 'passed', 'passed'], ['timer', 'failed', 'passed'],
     ['transient', 'failed', 'passed'], ['late', 'unverified', 'unverified'],
     ['header', 'unverified', 'unverified'],
+    ['covered', 'unverified', 'unverified'],
   ]) {
     await write(`${name}.html`, scene(name));
     await compare(`${name}.html`, name);
@@ -98,7 +105,7 @@ try {
     const report = JSON.parse(await run('visual-check', name, '--plan', 'plan.json'));
     const checks = report.journeys.filter(row => row.phase === 'wheelReveal');
     assert.deepEqual(Object.fromEntries(checks.map(row => [row.property, row.status])),
-      { trigger, response, documentTravelPx: 'passed' });
+      { trigger, response, documentTravelPx: name === 'covered' ? 'unverified' : 'passed' });
     if (name !== 'wheel') {
       await run('export-spec', name, '--out', `spec-${name}`);
       assert.doesNotMatch(await read(`spec-${name}/portable-spec.json`), /wheelReveal/);
