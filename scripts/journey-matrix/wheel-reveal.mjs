@@ -23,7 +23,9 @@ function scene(mode) {
     <script>
       const [opening, next] = document.querySelectorAll('section');
       function reveal() { opening.hidden = true; next.hidden = false; }
-      ${mode === 'timer' ? 'setTimeout(reveal, 2400);'
+      ${mode === 'transient' ? `setTimeout(reveal, 2400);
+        setTimeout(() => { opening.hidden = false; next.hidden = true; }, 3410);`
+        : mode === 'timer' ? 'setTimeout(reveal, 2400);'
         : `setTimeout(() => addEventListener('wheel', reveal), ${mode === 'late' ? 16000 : 1500});`}
     </script>`;
 }
@@ -70,14 +72,15 @@ try {
   const destination = reference.trials[1].after.paint;
   assert.notEqual(reference.trials[0].after.paint, destination);
   for (const [name, trigger, response] of [
-    ['wheel', 'passed', 'passed'], ['timer', 'failed', 'passed'], ['late', 'unverified', 'unverified'],
+    ['wheel', 'passed', 'passed'], ['timer', 'failed', 'passed'],
+    ['transient', 'failed', 'passed'], ['late', 'unverified', 'unverified'],
   ]) {
     await write(`${name}.html`, scene(name));
     await compare(`${name}.html`, name);
     const { result, trials } = await inspect(name);
     assert.equal(result.status, name === 'wheel' ? 'measured' : 'unverified');
     if (name !== 'late') for (const trial of trials.slice(1)) assert.equal(trial.after.paint, destination);
-    if (name === 'timer') assert.equal(trials[0].after.paint, destination);
+    if (trigger === 'failed') assert.equal(trials[0].after.paint, destination);
     const report = JSON.parse(await run('visual-check', name, '--plan', 'plan.json'));
     const checks = report.journeys.filter(row => row.phase === 'wheelReveal');
     assert.deepEqual(Object.fromEntries(checks.map(row => [row.property, row.status])),

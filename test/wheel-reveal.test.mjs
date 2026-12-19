@@ -24,7 +24,7 @@ function evidence(captureId = 'run') {
   const trials = ['idle', 'wheel', 'wheel'].map((stimulus, i) => structuredClone({
     id: `${captureId}-visit-${i}`, profile: 'desktop', captureId, stimulus,
     reset: { status: 'available-candidate', timeOrigin: 120 + i, viewport, scroll: [0, 0] },
-    before, after: i ? after : { ...before, ms: 3450, endMs: 3490, changedFraction: 0 },
+    before, after: i ? after : { ...before, ms: 3300, endMs: 3340, changedFraction: 0 },
     events: i ? [{ trusted: true, deltaY: 600, ms: 1900 }] : [], probe: i ? probe : null,
   }));
   const wheelReveal = { version: 1, profile: 'desktop', browser: 'test', url: 'test', channel: 'chromium',
@@ -66,6 +66,7 @@ test('incomplete, unmatched and stale trials never support a wheel reveal', () =
     trace => trace.trials[2].before.paint = 'e'.repeat(64),
     trace => trace.trials[2].after.viewport[0]++,
     trace => trace.trials[2].after.ms += 400,
+    trace => Object.assign(trace.trials[0].after, { ms: 3450, endMs: 3490 }),
     trace => trace.trials[1].profile = 'mobile',
     trace => trace.trials[1].probe.context.nestedMaxScrollY = 200,
     trace => trace.trials[0].events.push({ trusted: true }),

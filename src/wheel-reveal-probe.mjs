@@ -88,7 +88,7 @@ async function trial(page, trace, stimulus, budget) {
   if (!before.sample.stable || page.url() !== trace.url || before.sample.y !== 0 ||
       before.sample.ms > inputAtMs + 300) throw Error('No matching reset');
   const probe = stimulus === 'wheel' ? await wheelProbe(page, viewport, () => null, { budget, positioned: true }) : null;
-  const after = await frame(page, recorder, sampleAtMs + (probe ? 0 : 150), before.png);
+  const after = await frame(page, recorder, sampleAtMs, before.png);
   const events = await recorder.evaluate(r => r.events);
   if (page.url() !== trace.url) throw Error('Navigation during probe');
   return { id: randomUUID(), profile: trace.profile, captureId: trace.captureId, stimulus,

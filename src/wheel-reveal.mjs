@@ -61,8 +61,8 @@ export function matchedTrials({ runs, browser, settings }) {
 
   const [idle, a, b] = trials;
   if (!trials.every(t => matches(idle.before, t.before) &&
-      near(t.before.ms, idle.before.ms, 200) && near(t.after.ms, idle.after.ms, 300) &&
-      t.after.endMs <= idle.after.endMs && t.after.endMs <= cost.elapsedMs) ||
+      near(t.before.ms, idle.before.ms, 200) && near(t.after.ms, idle.after.ms, 80) &&
+      t.after.endMs <= cost.elapsedMs) ||
       !near(a.events[0].ms, b.events[0].ms, 200) || idle.after.y !== 0 || idle.after.peakY !== 0) return null;
   return trials;
 }
