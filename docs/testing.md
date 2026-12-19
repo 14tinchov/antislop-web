@@ -38,6 +38,8 @@ capture with `visual-plan <reference> --holdout <second-capture>`. Use
 Inspect presence and continuity separately for normal and reduced motion.
 Keep the actual sample times private. Gaps leave continuity unverified.
 Smooth motion at the sampled times does not establish a frame rate.
+If movement starts after four seconds, the later opening samples can still
+show its direction. Their wider spacing cannot establish continuity.
 
 Inspect the desktop role in `portable-spec.json` and the reuse prompt.
 Check direction and distribution against the visible layer. Leave occlusion

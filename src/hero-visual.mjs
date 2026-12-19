@@ -6,6 +6,7 @@ import { installHeroMotion, readHeroMotion } from './hero-motion.mjs';
 import { ambientMotion } from './ambient-motion.mjs';
 
 const ambientOffsets = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000];
+const entryOffsets = [...ambientOffsets, 5000, 6500, 8000, 10000, 12000];
 
 function shotPosition() {
   return { ms: performance.now(), y: scrollY, viewport: [innerWidth, innerHeight], x: scrollX, origin: performance.timeOrigin };
@@ -18,20 +19,29 @@ async function timedShot(page, options) {
   return { before, after, png, origin: x === 0 && endX === 0 && origin === endOrigin ? origin : null };
 }
 
-function ambientEvidence(frames) {
+export function ambientEvidence(frames) {
+  const viewport = frames[0]?.before.viewport;
+  const stable = sample => sample.y === 0 && sample.viewport[0] === viewport[0] && sample.viewport[1] === viewport[1];
   if (frames.some(({ before, after, origin }) =>
-    origin === null || origin !== frames[0].origin || before.y !== 0 || after.y !== 0)) frames = [];
-  return {
-    ambient: ambientMotion(frames),
-    ambientTimes: frames.map(({ before, after }) => (before.ms + after.ms) / 2),
-  };
+    origin === null || origin !== frames[0].origin || !stable(before) || !stable(after))) {
+    return { ambient: ambientMotion([]), ambientTimes: [] };
+  }
+  const early = frames.slice(0, ambientOffsets.length);
+  const observation = samples => ({
+    ambient: ambientMotion(samples),
+    ambientTimes: samples.map(({ before, after }) => (before.ms + after.ms) / 2),
+  });
+  const initial = observation(early);
+  if (initial.ambient.presence === 'moving' || frames.length <= early.length) return initial;
+  const late = observation(frames.slice(early.length - 1));
+  return late.ambient.presence === 'moving' ? { ...late, ambientWindow: 'late' } : initial;
 }
 
-export async function captureReducedAmbient(page) {
+export async function captureReducedAmbient(page, normal) {
   const frames = [];
   const start = performance.now();
   try {
-    for (const ms of ambientOffsets) {
+    for (const ms of normal?.ambientWindow === 'late' ? entryOffsets : ambientOffsets) {
       await page.waitForTimeout(Math.max(0, ms - (performance.now() - start)));
       frames.push(await timedShot(page, { timeout: 500 }));
     }
@@ -56,12 +66,12 @@ export async function captureHeroVisual(context, target, out, profile) {
       const { before, after, png } = frame;
       frames.push({ phase, requestedY, screenshot, before, after });
       if (phase === 'entry') {
-        if (ambientFrames.length < ambientOffsets.length) ambientFrames.push(frame);
+        ambientFrames.push(frame);
         paints.push({ id: frames.length - 1, scrollY: before.y, afterY: after.y,
           viewport: before.viewport, afterViewport: after.viewport, paint: renderedTone(png) });
       }
     }
-    for (const ms of [...ambientOffsets, 5000, 6500, 8000, 10000, 12000]) {
+    for (const ms of entryOffsets) {
       await page.waitForTimeout(Math.max(0, ms - (performance.now() - start)));
       await shot('entry');
     }

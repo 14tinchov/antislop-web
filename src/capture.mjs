@@ -522,7 +522,7 @@ export async function capture(target, out, options = {}, attempt) {
             if (page.url() === finalUrl) await page.reload(options);
             else await page.goto(finalUrl, options);
             const initial = await readFrame(page);
-            const [reducedFontsReady, ambient] = await Promise.all([settle(page), captureReducedAmbient(page)]);
+            const [reducedFontsReady, ambient] = await Promise.all([settle(page), captureReducedAmbient(page, heroVisual)]);
             if ((await observeEntry(page)).status !== 'available-candidate') throw new Error('Entry availability unresolved');
             const reducedConsent = await observeConsent(page).catch(() => null);
             await page.screenshot({ path: join(out, 'desktop-reduced-motion.png'), timeout: screenshotTimeoutMs });
