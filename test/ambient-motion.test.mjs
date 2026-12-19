@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PNG } from 'pngjs';
 import { ambientMotion } from '../src/ambient-motion.mjs';
+import { ambientEvidence } from '../src/hero-visual.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
@@ -48,6 +49,28 @@ test('stops and jumps are stepped despite the same net displacement', () => {
   const motion = ambientMotion(scene([0, 0, 8, 8, 16, 16, 24, 24, 32]));
   assert.equal(motion.presence, 'moving');
   assert.equal(motion.continuity, 'stepped');
+});
+
+test('alternating speeds and reversals cannot average out to smooth descent', () => {
+  const uneven = ambientMotion(scene([0, 9, 10, 19, 20, 29, 30, 39, 40]));
+  assert.equal(uneven.continuity, 'stepped');
+  const reversing = ambientMotion(scene([0, 17, 10, 27, 20, 37, 30, 47, 40]));
+  assert.notEqual(reversing.continuity, 'smooth');
+  assert.notEqual(reversing.direction, 'down');
+});
+
+test('late descent establishes presence but sparse samples cannot establish continuity', () => {
+  const times = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6500, 8000, 10000, 12000];
+  const frames = scene(times.map(ms => Math.max(0, ms - 4000) / 100));
+  for (const [i, frame] of frames.entries()) {
+    frame.before.ms = frame.after.ms = times[i];
+    frame.origin = 1;
+  }
+  const { ambient, ambientTimes } = ambientEvidence(frames);
+  assert.equal(ambient.presence, 'moving');
+  assert.equal(ambient.direction, 'down');
+  assert.equal(ambient.continuity, 'unverified');
+  assert.deepEqual(ambientTimes, times.slice(8));
 });
 
 test('neither still artwork nor independent grain establishes falling motion', () => {
