@@ -1,6 +1,6 @@
 import { PNG } from 'pngjs';
 
-export function entryGeometry(strictPanel = false) {
+export function entryGeometry() {
   const area = innerWidth * innerHeight;
   const hits = new Map();
   for (const y of [.1,.3,.5,.7,.9]) for (const x of [.1,.3,.5,.7,.9]) {
@@ -32,9 +32,7 @@ export function entryGeometry(strictPanel = false) {
   const cover = [...hits].filter(([e,count])=>count>=20&&!exposed.some(control=>e.contains(control))&&!narrativeCarrier(e)).length;
   const paintedCover=[...document.querySelectorAll('body *')].filter(e=>{
     const s=getComputedStyle(e), r=e.getBoundingClientRect();
-    const overlay = strictPanel === true ? ['absolute','fixed','sticky'].includes(s.position)
-      : s.position==='fixed' && Number(s.zIndex)>0;
-    if(!overlay||s.pointerEvents!=='none'||!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+    if(s.position!=='fixed'||s.pointerEvents!=='none'||!(Number(s.zIndex)>0)||!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
     const intersection=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
     const color=s.backgroundColor.match(/^rgba?\(([^)]+)\)/)?.[1].split(',').map(Number);
     const alpha=color?.length===4?color[3]:color?.length===3?1:0;

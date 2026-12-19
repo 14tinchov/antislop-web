@@ -27,6 +27,7 @@ function scene(mode) {
   return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
     <style>body{margin:0} section:not([hidden]){display:grid;height:100vh;place-items:center;font:48px sans-serif}
     #private-opening{background:#fcdca4}#private-next{background:#a0d0fc}</style>
+    ${mode === 'covered' ? '<style>section:not([hidden]){height:75vh}header{height:25vh}</style><header></header>' : ''}
     <main><section id="private-opening">Opening</section><section hidden id="private-next">Destination</section></main>
     <script>
       const [opening, next] = document.querySelectorAll('section');
@@ -34,7 +35,7 @@ function scene(mode) {
         opening.hidden = true;
         next.hidden = false;
         ${mode === 'covered' ? `const overlay = document.createElement('div');
-          overlay.style.cssText = 'position:fixed;inset:0;background:black;pointer-events:none';
+          overlay.style.cssText = 'position:fixed;inset:25vh 0 0;background:linear-gradient(black,black);pointer-events:none';
           document.body.append(overlay);` : ''}
       }
       ${mode === 'transient' ? `setTimeout(reveal, 2400);

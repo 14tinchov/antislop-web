@@ -36,6 +36,17 @@ function monitor(key) {
     peakY = Math.max(peakY, scrollY);
   }, true);
   const centralPanel = () => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('section,article,[role=region]');
+  function hasUncertainPaint(panel, box) {
+    for (const element of document.querySelectorAll('body *')) {
+      if (element.contains(panel) || panel.contains(element)) continue;
+      if (getComputedStyle(element).pointerEvents !== 'none') continue;
+      const r = element.getBoundingClientRect();
+      if (Math.min(box.right, r.right, innerWidth) <= Math.max(box.left, r.left, 0) ||
+          Math.min(box.bottom, r.bottom, innerHeight) <= Math.max(box.top, r.top, 0)) continue;
+      if (element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return true;
+    }
+    return false;
+  }
   let initial, changed = false;
   function observe() {
     if (events.length || changed) return;
@@ -62,7 +73,8 @@ function monitor(key) {
     const exposed = [.25, .5, .75].every(x => [.15, .3, .5, .7, .85].every(y =>
       panel.contains(document.elementFromPoint(left + x * width, top + y * height))));
     return { ms: elapsed(), viewport: [innerWidth, innerHeight], y: scrollY, peakY, panel: panels.get(panel),
-      stable: exposed && !drift && root === document.scrollingElement && scrollX === 0 && visualViewport.scale === 1,
+      stable: exposed && !drift && root === document.scrollingElement && scrollX === 0 && visualViewport.scale === 1 &&
+        !hasUncertainPaint(panel, r),
       landmark: [box, panel.localName, panel.innerText.slice(0, 512)] };
   }
   Object.defineProperty(window, key, { configurable: true, value: {
@@ -76,9 +88,9 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 async function frame(page, recorder, at, baseline) {
   await recorder.evaluate((r, at) => r.wait(at), at);
   const first = await recorder.evaluate(r => r.read());
-  if (covered(await page.evaluate(entryGeometry, true))) throw Error('Covered panel');
+  if (covered(await page.evaluate(entryGeometry))) throw Error('Covered panel');
   const bytes = await page.screenshot({ timeout: 1800 });
-  if (covered(await page.evaluate(entryGeometry, true))) throw Error('Covered panel');
+  if (covered(await page.evaluate(entryGeometry))) throw Error('Covered panel');
   const last = await recorder.evaluate(r => r.read());
   if (!first || !last || first.panel !== last.panel || first.y !== last.y || !last.stable ||
       JSON.stringify(first.landmark) !== JSON.stringify(last.landmark)) throw Error('Unstable panel');
