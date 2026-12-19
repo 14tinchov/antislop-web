@@ -20,6 +20,8 @@ const cases = {
   covered: { playback: 'unverified', reduced: 'unverified' },
   masked: { playback: 'unverified', reduced: 'unverified', css: 'mask-image:linear-gradient(transparent,transparent)' },
   displaced: { playback: 'unverified', reduced: 'unverified', css: 'object-position:10000px 10000px' },
+  hidden: { playback: 'unverified', reduced: 'unverified', css: 'content-visibility:hidden' },
+  padded: { playback: 'unverified', reduced: 'unverified', css: 'height:0;padding-bottom:80vh' },
 };
 
 function page(name) {
