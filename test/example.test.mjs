@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -448,7 +448,7 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(profiles.mobile.narrativeVideo.status, 'not-applicable');
   });
 
-  await t.test('one exported design supports isolated briefs for 3 and 12 products without the extraction', async () => {
+  await t.test('one exported design supports isolated English briefs without the extraction', async () => {
     const run = (...args) => promisify(execFile)(process.execPath, [cli, ...args], {
       cwd: root, env: { PATH: root, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
     });
@@ -468,6 +468,37 @@ test('the local example preserves responsive heading sizes without exporting sou
       assert.deepEqual(region.properties.box, { value: box, unit: 'px' });
     }
     await rename(output, join(root, 'disconnected'));
+    const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+    const neutral = join(root, 'disconnected', 'prompt.md');
+    const sourceDigest = digest(prompt);
+    const businessCopy = /ceramics|literary journal|example bakery|SentinelFND01/i;
+    assert.doesNotMatch(prompt, businessCopy);
+    assert.doesNotMatch(original, businessCopy);
+    assert.doesNotMatch(original, /swipe/i);
+    for (const [name, brief] of [
+      ['workshop', 'Book a ceramics workshop.'],
+      ['publication', 'Subscribe to a literary journal.'],
+    ]) {
+      await writeFile(join(root, `${name}.txt`), brief);
+      await run('reuse', file, '--brief', `${name}.txt`, '--out', name, '--stack', 'HTML');
+      const request = await readFile(join(root, name, 'prompt.md'));
+      const check = text => {
+        assert.doesNotMatch(text, legacyLanguage);
+        assert.doesNotMatch(text, /\bswipe\b/i, 'No swipe trigger was verified');
+        const [design, business, ...extra] = text.split('## Business brief');
+        assert.deepEqual(extra, []);
+        assert.match(design, /Build a responsive page/);
+        assert.doesNotMatch(design, businessCopy);
+        assert.deepEqual(JSON.parse(design.match(/```json([\s\S]*?)```/)[1]), spec);
+        assert.deepEqual(JSON.parse(business.match(/^\s*```json([\s\S]*?)```\s*$/)[1]), { brief });
+      };
+      const text = request.toString();
+      check(text);
+      assert.throws(() => check(`Design for an example bakery.\n${text}`), assert.AssertionError);
+      assert.throws(() => check(`Require a swipe to advance.\n${text}`), /No swipe trigger was verified/);
+      assert.equal(digest(await readFile(neutral)), sourceDigest);
+      t.diagnostic(`${name} prompt=${sourceDigest} request=${digest(request)}`);
+    }
     for (const [subject, other, count, headline, assets] of [
       ['Watches', 'Furniture', 3, 'On time.', ['watch-face.webp', 'logo.svg']],
       ['Furniture', 'Watches', 12, 'Make room for family dinners, last-minute guests and the quiet mornings in between.', []],
@@ -519,6 +550,8 @@ test('the local example preserves responsive heading sizes without exporting sou
     poisoned.desktop.measurements.find(row => row.properties.box).properties.box.value[0] = 'SentinelFND01';
     for (const [change, reason] of [
       [{ version: 999 }, /version/i],
+      [{ profiles: { ...spec.profiles, mobile: { ...spec.profiles.mobile, requiredTrigger: 'swipe' } } },
+        /invalid/i],
       [{ evidence: 'private-line.png' }, /invalid|unsafe|unexpected/i],
       [{ profiles: poisoned }, /invalid|unsafe|unexpected/i],
     ]) {
