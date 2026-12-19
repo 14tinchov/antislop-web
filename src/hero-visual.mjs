@@ -32,10 +32,15 @@ export function ambientEvidence(frames) {
     ambientTimes: samples.map(({ before, after }) => (before.ms + after.ms) / 2),
   });
   const initial = observation(early);
-  if (initial.ambient.presence === 'moving' || frames.length <= early.length) return initial;
+  if (frames.length <= early.length) return initial;
   const tail = frames.slice(early.length - 1);
-  if (tail.every(frame => frame.png.equals(tail[0].png))) return initial;
-  return observation(tail);
+  const unchanged = tail.every(frame => frame.png.equals(tail[0].png));
+  if (initial.ambient.presence !== 'moving') return unchanged ? initial : observation(tail);
+  const later = unchanged ? null : ambientMotion(tail);
+  if (later?.presence === 'moving' && later.direction === initial.ambient.direction) return initial;
+  initial.ambient.continuity = 'unverified';
+  if (!unchanged) initial.ambient.direction = 'unverified';
+  return initial;
 }
 
 export async function captureReducedAmbient(page) {

@@ -70,8 +70,9 @@ function track(intervals, x) {
   if (starts.length >= 2) continuity = 'stepped';
   if (moves.length === intervals.length) {
     const rates = speeds.map(Math.abs);
-    const jumps = rates.slice(1).filter((rate, i) => rate > 2 * rates[i] || rates[i] > 2 * rate);
-    if (Math.max(...rates) <= 2 * Math.min(...rates)) continuity = 'smooth';
+    const speedRatio = 1.75;
+    const jumps = rates.slice(1).filter((rate, i) => rate > speedRatio * rates[i] || rates[i] > speedRatio * rate);
+    if (Math.max(...rates) <= speedRatio * Math.min(...rates)) continuity = 'smooth';
     else if (jumps.length >= 2) continuity = 'stepped';
   }
   return { x, direction, continuity };

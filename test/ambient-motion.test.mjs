@@ -26,7 +26,7 @@ function scene(offsets, grain = false) {
     if (offset !== null) {
       for (const [x, top] of streaks) {
         for (let j = 0; j < 10; j++) {
-          const y = (top + offset + j) % height;
+          const y = (top + offset + j + height) % height;
           image.data.writeUInt32BE(0xffffffff, 4 * (y * width + x));
         }
       }
@@ -55,20 +55,22 @@ test('stops and jumps are stepped despite the same net displacement', () => {
 test('alternating speeds and reversals cannot average out to smooth descent', () => {
   const uneven = ambientMotion(scene([0, 9, 10, 19, 20, 29, 30, 39, 40]));
   assert.equal(uneven.continuity, 'stepped');
+  assert.equal(ambientMotion(scene([0, 16, 24, 40, 48, 64, 72, 88, 96])).continuity, 'stepped');
   const reversing = ambientMotion(scene([0, 17, 10, 27, 20, 37, 30, 47, 40]));
   assert.notEqual(reversing.continuity, 'smooth');
   assert.notEqual(reversing.direction, 'down');
 });
 
 test('late descent establishes presence but sparse samples cannot establish continuity', () => {
-  function startingAt(start) {
-    const frames = scene(times.map(ms => Math.max(0, ms - start) / 100));
+  function observe(offsets) {
+    const frames = scene(offsets);
     for (const [i, frame] of frames.entries()) {
       frame.before.ms = frame.after.ms = times[i];
       frame.origin = 1;
     }
     return ambientEvidence(frames);
   }
+  const startingAt = start => observe(times.map(ms => Math.max(0, ms - start) / 100));
   const { ambient, ambientTimes } = startingAt(4000);
   assert.equal(ambient.presence, 'moving');
   assert.equal(ambient.direction, 'down');
@@ -76,6 +78,9 @@ test('late descent establishes presence but sparse samples cannot establish cont
   assert.deepEqual(ambientTimes, times.slice(8));
   assert.equal(startingAt(8000).ambient.presence, 'unverified');
   assert.equal(startingAt(12000).ambient.presence, 'stationary');
+  const reversal = observe([0, 5, 10, 15, 20, 25, 30, 35, 40, 30, 15, 0, -20, -40]);
+  assert.equal(reversal.ambient.direction, 'unverified');
+  assert.equal(reversal.ambient.continuity, 'unverified');
 });
 
 test('neither still artwork nor independent grain establishes falling motion', () => {
