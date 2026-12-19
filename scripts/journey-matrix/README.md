@@ -45,3 +45,56 @@ Keep the independent review cases separate. These disclosed examples are
 development controls. Replaying history consumes no design revision. Count
 each new frozen design decision against the shared five-round limit, including
 the blind review.
+
+## Compare selection strategies
+
+For [CAP-11](https://github.com/14tinchov/antislop-web/issues/85), install
+the dependencies and Chromium as above. This experiment uses the checkout
+and synthetic routes. It does not need the historical packages.
+
+```sh
+node scripts/journey-matrix/compare.mjs --pilot
+node scripts/journey-matrix/compare.mjs
+```
+
+The full run starts with the pilot. For each profile, B must reach the same
+end on the short page and transparent wrapper during exploration and recording.
+The runner checks denied visits, changed openings, duplicate matches and two
+independently movable candidates before it runs the other 13 layouts.
+
+All strategies use the same native driver and at most 16 forward inputs for
+the recording. Desktop and mobile save PNGs. Narrative records a WebM.
+These are experimental journeys, not product CLI or checkpoint tests.
+
+* A accepts a single scrollable region outside an aside. It abstains on ties.
+* B probes each such region in its own context. It looks for displacement of
+  sections, paragraphs, articles, footers or direct text and a successful
+  reversal. It requires one match. It compares the opening and target again
+  in a new context before recording. Only the synthetic experiment permits
+  extra visits. Each row allows three probe contexts, four forward inputs
+  and one reverse per candidate, and 15 seconds across probes.
+* C uses the fixture's known main or document and checks the terminal
+  element or text boundary. It is a diagnostic control.
+
+### Private evidence contract, draft 1
+
+Keep the temporary directory private. `comparison.json` pairs rows by case,
+profile and strategy. Each `result.json` contains separate probe journals
+and a recording journal. Each journal stores the opening descriptor, visit
+count, signed input distances, observed input types, offsets, content positions
+and root continuity. An empty recording journal means selection stopped
+before the recording visit. The independent observer checks terminal visibility
+and which region reached its end. A bottom claim without that proof is a false
+completion. An abstention on a supported page is a false partial.
+
+Visits and gestures include probes and recording. Elapsed milliseconds include
+context setup, input waits, images and video finalization. Bytes count the
+row JSON and media, excluding the summary. `probeBytes` measures serialized
+probe journals within that JSON. The totals describe work performed, including
+early exits. They are not speed estimates. The summary excludes pilot-only
+negative controls. Share only aggregate counts and synthetic failure names.
+
+The content heuristic can miss custom layouts. Matching text and geometry
+cannot detect every state change. Fresh contexts cannot undo server effects.
+Reject false completions first, then require every supported positive before
+considering cost. Keep blind controls separate and public modes disabled.
