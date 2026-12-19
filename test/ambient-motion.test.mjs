@@ -120,6 +120,14 @@ test('sparse timestamps cannot establish smoothness', () => {
   assert.equal(ambientMotion(sparse).continuity, 'unverified');
 });
 
+test('a truncated idle window cannot prove absence and pixel rounding cannot prove jumps', () => {
+  assert.equal(ambientEvidence(scene(Array(9).fill(null))).ambient.presence, 'unverified');
+  const jitter = times.map((ms, i) => ms + (i % 2 ? 130 : 120));
+  const frames = scene(jitter.map(ms => Math.round(ms / 250)));
+  for (const [i, frame] of frames.entries()) frame.before.ms = frame.after.ms = jitter[i];
+  assert.equal(ambientEvidence(frames).ambient.continuity, 'smooth');
+});
+
 test('scroll or resize during capture invalidates the motion evidence', () => {
   for (const change of [{ y: 60 }, { viewport: [300, 200] }]) {
     const unstable = falling.map(frame => ({ ...frame, after: { ...frame.after, ...change } }));

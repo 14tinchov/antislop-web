@@ -27,6 +27,10 @@ export function ambientEvidence(frames) {
     return { ambient: ambientMotion([]), ambientTimes: [] };
   }
   const ambient = ambientMotion(frames, ambientOffsets.length);
+  if (frames.length < entryOffsets.length) {
+    if (ambient.presence === 'stationary') ambient.presence = 'unverified';
+    ambient.continuity = 'unverified';
+  }
   const samples = ambient.continuity === 'unverified' ? frames : frames.slice(0, ambientOffsets.length);
   return { ambient, ambientTimes: samples.map(({ before, after }) => (before.ms + after.ms) / 2) };
 }

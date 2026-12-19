@@ -69,10 +69,14 @@ function track(intervals, x) {
   let continuity = 'unverified';
   if (starts.length >= 2) continuity = 'stepped';
   if (moves.length === intervals.length) {
-    const rates = speeds.map(Math.abs);
-    const speedRatio = 1.75;
-    const jumps = rates.slice(1).filter((rate, i) => rate > speedRatio * rates[i] || rates[i] > speedRatio * rate);
-    if (Math.max(...rates) <= speedRatio * Math.min(...rates)) continuity = 'smooth';
+    // Rounding both endpoints to pixels can shift the displacement by one pixel.
+    const rates = speeds.map((speed, i) => {
+      const error = 1 / moves[i].duration;
+      return { low: Math.abs(speed) - error, high: Math.abs(speed) + error };
+    });
+    const jumps = rates.slice(1).filter((rate, i) =>
+      rate.low > 1.5 * rates[i].high || rates[i].low > 1.5 * rate.high);
+    if (Math.max(...rates.map(r => r.low)) <= 1.5 * Math.min(...rates.map(r => r.high))) continuity = 'smooth';
     else if (jumps.length >= 2) continuity = 'stepped';
   }
   return { x, direction, continuity };
