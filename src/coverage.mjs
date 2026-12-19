@@ -1,6 +1,7 @@
 import { navigationFact } from './editorial-state.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { unverifiedTarget } from './scene-input.mjs';
+import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
 
 const measurements = {
   opening: 'Capture visible content at the top after entry settles.',
@@ -14,6 +15,7 @@ const measurements = {
   heroMotion: 'Record timed opening frames.',
   reducedMotion: 'Sample arrival and settled states with reduced motion.',
   wheel: 'Sample the page before and after a wheel input.',
+  wheelReveal: 'Match an idle opening with two independent downward wheel trials on desktop.',
   touch: 'Sample the page before and after a touch swipe.',
   hover: 'Compare a visible control before and after hover.',
   focus: 'Compare a visible control before and after focus.',
@@ -65,7 +67,7 @@ function control(probe, field) {
   return probe?.status === 'sampled' && [probe.before, probe.after].every(s => typeof s?.[field] === 'boolean');
 }
 
-function assessProfile(name, run, settings) {
+function assessProfile(name, run, settings, reveal) {
   const desktop = name === 'desktop', mobile = name === 'mobile';
   const size = settings.profiles?.[name];
   const scheduled = Object.hasOwn(settings.profiles ?? {}, name);
@@ -114,6 +116,12 @@ function assessProfile(name, run, settings) {
     interaction: phase(true, wheel || touch || hover || focus || menu,
       'At least one input has paired observations.', 'No input has paired observations.'),
     wheel: phase(true, wheel, 'Trusted wheel input sampled.', 'No paired readings around a trusted wheel input.'),
+    wheelReveal: {
+      ...phase(desktop && settings.wheelReveal, portableReveal(reveal),
+        'Both wheel trials replaced the panel without document travel. The idle control did not. Journey completion is unverified.',
+        'No repeatable fixed panel replacement attributable to wheel input.'),
+      ...(desktop && settings.wheelReveal && reveal),
+    },
     touch: phase(mobile, touch, 'Trusted touch swipe sampled.', 'No paired readings around a trusted touch swipe.'),
     hover: phase(!mobile, hover, 'Hover states sampled.', 'No paired hover states.'),
     focus: phase(true, focus, 'Focus states sampled.', 'No paired focus states.'),
@@ -126,8 +134,9 @@ function assessProfile(name, run, settings) {
 
 export function assessCoverage(evidence) {
   const profiles = {};
+  const reveal = classifyWheelReveal(evidence ?? {});
   for (const name of ['desktop', 'tablet', 'mobile'])
-    profiles[name] = assessProfile(name, evidence?.runs?.[name], evidence?.settings ?? {});
+    profiles[name] = assessProfile(name, evidence?.runs?.[name], evidence?.settings ?? {}, reveal);
   for (const [phase, measurement] of Object.entries(measurements)) {
     for (const [profile, states] of Object.entries(profiles)) {
       if (phase === 'opening' && evidence.runs?.[profile]?.status === 'captured' && states.viewport.status === 'unverified') continue;

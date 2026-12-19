@@ -121,12 +121,12 @@ async function observePaint(page) {
   };
 }
 
-async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefore = false } = {}) {
+async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefore = false, positioned = false } = {}) {
   const point = await page.evaluate(fallback => {
     const v = visualViewport;
     return (v ? [v.offsetLeft + v.width / 2, v.offsetTop + v.height / 2] : fallback.map(n => n / 2)).map(Math.floor);
   }, viewport);
-  if (kind === 'wheel') await page.mouse.move(...point);
+  if (kind === 'wheel' && !positioned) await page.mouse.move(...point);
   const beforeScreenshot = recordBefore ? await screenshot(`before-${kind}`) : null;
   const recorder = await page.evaluateHandle(({ point: [x, y], kind }) => {
     const events = [];
@@ -234,6 +234,7 @@ async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefor
 export function wheelProbe(page, viewport, screenshot, options) {
   return scrollProbe(page, viewport, screenshot, 'wheel', async point => {
     const deltaY = 600;
+    options?.budget?.take('forward');
     await page.mouse.wheel(0, deltaY);
     return { kind: 'wheel', device: 'mouse', point, deltaY };
   }, options);

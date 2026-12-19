@@ -16,6 +16,7 @@ desktop-*.png
 tablet-*.png
 mobile-*.png
 *-availability.json
+*-wheel-reveal.json
 *-viewport-recovery.json
 motion-grammar.json
 specialists.json
