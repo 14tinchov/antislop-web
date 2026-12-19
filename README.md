@@ -542,7 +542,9 @@ delivered medium separately from decoding and playback. A paused video
 can match the requested medium and decode a frame without showing motion.
 `poster: present` means the element declares a poster. Check that it loads.
 `reducedMotion: decoded-image` identifies a decoded desktop image in the
-video's place. Check the still in the reduced-motion capture. A missing observation
+video's place. Check the still in the reduced-motion capture. Masks, clip
+paths and object positions outside the supported 0% to 100% range leave
+visibility unverified. A missing observation
 does not prove that the fallback works. These checks use the opening view
 and do not require `--motion-video`.
 

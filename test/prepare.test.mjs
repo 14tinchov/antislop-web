@@ -505,7 +505,7 @@ test('only a unique, independent opening video requests a clip in basic and enri
   const opening = (name, samples) => ({ ...profile(name, viewport), scrollOffset: [0, 0], samples });
   const desktop = opening('desktop', [video]);
   const mobile = opening('mobile', [video, image]);
-  const tablet = opening('tablet', [{ ...video, role: 'button' }]);
+  const tablet = opening('tablet', [{ ...video, role: ' button ' }]);
   const capture = { version: 1, settings: { profiles: { desktop: viewport, mobile: viewport, tablet: viewport } },
     runs: { desktop, mobile, tablet } };
   await writeFile(join(directory, 'evidence.json.gz'), gzipSync(JSON.stringify(capture)));

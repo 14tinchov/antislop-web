@@ -64,7 +64,7 @@ test('ambiguous media and mismatched conditions do not identify the delivered ki
     assert.equal(report.media.desktop.medium, 'unverified');
   }
   const shared = capture('canvas');
-  shared.runs.desktop.samples[0].role = 'button';
+  shared.runs.desktop.samples[0].role = 'button link';
   assert.equal(compareVisual(plan, shared).media.desktop.medium, 'unverified');
   assert.equal(compareVisual(plan, capture('div')).media.desktop.delivered, null);
   const other = capture();

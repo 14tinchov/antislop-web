@@ -49,6 +49,13 @@ export async function inspect(panels = []) {
   };
   function exposed(el) {
     if (!('isVisible' in IntersectionObserverEntry.prototype)) return false;
+    const position = getComputedStyle(el).objectPosition.split(' ');
+    if (position.length !== 2 || !position.every(value =>
+      value.endsWith('%') && parseFloat(value) >= 0 && parseFloat(value) <= 100)) return false;
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.maskImage !== 'none' || style.clipPath !== 'none') return false;
+    }
     return new Promise(resolve => {
       const observer = new IntersectionObserver(([entry]) => finish(entry.isVisible && entry.isIntersecting),
         { trackVisibility: true, delay: 100 });
