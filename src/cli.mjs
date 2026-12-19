@@ -63,14 +63,15 @@ async function reuse(input, { brief, out, stack, asset: assets = [] }) {
     throw new Error('--asset requires unique local filenames, not paths or URLs.');
   }
   const { validateSpec } = await import('./portable-spec.mjs');
-  const { reusePrompt } = await import('./compose.mjs');
+  const { openingVideoRequest, reusePrompt } = await import('./compose.mjs');
   const spec = validateSpec(JSON.parse(await readFile(input, 'utf8')));
   requireCoreProfiles(spec.profiles);
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(brief));
   if (!text.trim() || text.includes('\0')) throw new Error('The business brief must contain nonempty text.');
-  const prompt = await writeArtifact(out, 'prompt.md', reusePrompt(spec, text));
+  const openingVideo = openingVideoRequest(spec, assets);
+  const prompt = await writeArtifact(out, 'prompt.md', reusePrompt(spec, text, openingVideo));
   if (stack) {
-    const manifest = { stack, prompt: 'prompt.md', assets };
+    const manifest = { stack, prompt: 'prompt.md', assets, ...(openingVideo && { openingVideo }) };
     await writeFile(join(out, 'build.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   }
   return prompt;

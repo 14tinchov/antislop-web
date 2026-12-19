@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import { firstViewComposition, renderedTone } from './visual.mjs';
+import { compositionSources, firstViewComposition, renderedTone } from './visual.mjs';
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
 import { captureHeroVisual } from './hero-visual.mjs';
@@ -14,7 +14,7 @@ import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewp
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
 
-export function inspect(panels = []) {
+export async function inspect(panels = []) {
   const round = n => Math.round(n * 100) / 100;
   const properties = {
     type: 'fontFamily fontSize fontWeight fontStyle fontStretch lineHeight letterSpacing textTransform textAlign textDecorationLine fontVariationSettings color',
@@ -47,6 +47,33 @@ export function inspect(panels = []) {
     const w = Math.min(innerWidth, box.right) - x, h = Math.min(innerHeight, box.bottom) - y;
     return w > 0 && h > 0 ? [x, y, w, h].map(round) : null;
   };
+  function exposed(el) {
+    if (!('isVisible' in IntersectionObserverEntry.prototype)) return false;
+    const media = getComputedStyle(el);
+    const width = el.clientWidth - parseFloat(media.paddingLeft) - parseFloat(media.paddingRight);
+    const height = el.clientHeight - parseFloat(media.paddingTop) - parseFloat(media.paddingBottom);
+    if (!(width >= 1 && height >= 1)) return false;
+    const position = media.objectPosition.split(' ');
+    if (position.length !== 2 || !position.every(value =>
+      value.endsWith('%') && parseFloat(value) >= 0 && parseFloat(value) <= 100)) return false;
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.contentVisibility === 'hidden' || style.maskImage !== 'none' || style.clipPath !== 'none') return false;
+    }
+    return new Promise(resolve => {
+      const observer = new IntersectionObserver(([entry]) => finish(entry.isVisible && entry.intersectionRatio === 1),
+        { trackVisibility: true, delay: 100 });
+      const timeout = setTimeout(() => finish(false), 300);
+      function finish(visible) {
+        clearTimeout(timeout);
+        observer.disconnect();
+        resolve(visible);
+      }
+      observer.observe(el);
+    });
+  }
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let leadMedia;
   const elements = document.body.querySelectorAll('*');
   for (const [index, el] of Array.from(elements).entries()) {
     if (panels.some(panel => panel.contains(el))) continue;
@@ -90,8 +117,12 @@ export function inspect(panels = []) {
       durationSec: Number.isFinite(el.duration) ? round(el.duration) : null,
       pauseState: el.paused ? 'paused' : 'not-paused',
       autoplay: el.autoplay, muted: el.muted, loop: el.loop,
-      hasPoster: el.hasAttribute('poster'), controls: el.controls,
+      hasPoster: !!el.getAttribute('poster')?.trim(), controls: el.controls,
     } : null;
+    if (viewportBox && (reduced ? replacedMedia?.source === 'image' : video)) {
+      const area = viewportBox[2] * viewportBox[3];
+      if (!leadMedia || area > leadMedia.area) leadMedia = { el, area, video, replacedMedia, viewportBox };
+    }
     const state = Object.fromEntries(['aria-expanded', 'aria-pressed', 'aria-selected', 'aria-current', 'disabled']
       .filter(k => el.hasAttribute(k)).map(k => [k, el.getAttribute(k)]));
     const pseudo = Object.fromEntries(['::before', '::after'].flatMap(p => {
@@ -130,7 +161,7 @@ export function inspect(panels = []) {
   for (const sheet of document.styleSheets) {
     try { visit(sheet.cssRules); } catch { declared.unreadable++; }
   }
-  return {
+  const evidence = {
     viewport: [innerWidth, innerHeight],
     scrollOffset: [scrollX, scrollY],
     height: document.documentElement.scrollHeight,
@@ -141,6 +172,36 @@ export function inspect(panels = []) {
     ...(hidden.length && { hidden }),
     capped: samples.length === 1800,
   };
+  if (reduced && leadMedia) leadMedia.replacedMedia.exposed = await exposed(leadMedia.el);
+  if (leadMedia?.video?.readiness === 'decoded-frame' && !leadMedia.el.paused &&
+      leadMedia.el.requestVideoFrameCallback && await exposed(leadMedia.el)) {
+    const { el, video, viewportBox } = leadMedia;
+    const source = el.currentSrc;
+    const presentations = await new Promise(resolve => {
+      const frames = [];
+      const timeout = setTimeout(() => {
+        el.cancelVideoFrameCallback(id);
+        resolve(frames);
+      }, 750);
+      function observe(_, { presentedFrames, mediaTime }) {
+        const box = clipped(el.getBoundingClientRect());
+        if (el.isConnected && !document.hidden && !el.paused && !el.seeking && !el.ended && el.readyState >= 2 &&
+            el.currentSrc === source && box?.every((n, i) => Math.abs(n - viewportBox[i]) <= 1) &&
+            el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+          frames.push({ presentedFrames, mediaTime });
+          if (frames.length < 2) {
+            id = el.requestVideoFrameCallback(observe);
+            return;
+          }
+        }
+        clearTimeout(timeout);
+        resolve(frames);
+      }
+      let id = el.requestVideoFrameCallback(observe);
+    });
+    if (presentations.length === 2 && await exposed(el)) video.presentations = presentations;
+  }
+  return evidence;
 }
 
 async function readFrame(page, checkViewport = false) {
@@ -461,11 +522,22 @@ export async function capture(target, out, options = {}, attempt) {
             if (page.url() === finalUrl) await page.reload(options);
             else await page.goto(finalUrl, options);
             const initial = await readFrame(page);
-            await settle(page);
+            const reducedFontsReady = await settle(page);
             if ((await observeEntry(page)).status !== 'available-candidate') throw new Error('Entry availability unresolved');
-            await observeConsent(page).catch(() => {});
+            const reducedConsent = await observeConsent(page).catch(() => null);
             await page.screenshot({ path: join(out, 'desktop-reduced-motion.png'), timeout: screenshotTimeoutMs });
             reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await readFrame(page) };
+            if (visual.initial.composition?.dominantMediaBox?.kind === 'video' && reducedFontsReady &&
+                page.url() === finalUrl && reducedConsent?.status === consent.status) {
+              const roots = await page.evaluateHandle(consentPanels);
+              const still = await page.evaluate(inspect, roots).finally(() => roots.dispose());
+              const { dominant, counts, sharedWith } = compositionSources(still);
+              if (!still.capped && still.viewport.every((n, i) => n === viewport[i]) && still.scrollOffset.every(n => n === 0) &&
+                  counts.media === 1 && !sharedWith && dominant.kind === 'img' && dominant.sample.replacedMedia?.exposed &&
+                  !still.samples.some(sample => sample.tag === 'video' && sample.inViewport)) {
+                reduced.fallback = { kind: 'decoded-image', viewportBox: dominant.sample.viewportBox };
+              }
+            }
           } catch {
             captureWarnings.add('Reduced-motion capture unavailable');
           }

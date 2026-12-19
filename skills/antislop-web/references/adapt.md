@@ -5,6 +5,12 @@ Ask for missing facts that would change the content. Never invent business
 facts. Replace the reference brand, text and media with the user's content
 or clearly labeled placeholders.
 
+For an opening video, check that the listed clip is present and approved.
+Use a poster and a still for reduced motion. If no clip is supplied, request
+one or use a substitute the brief permits. Report the requested medium and
+the substitute separately. Do not synthesize a clip. Check visible playback
+over time, even when the video fills the expected area.
+
 For each profile, preserve the observed section order and function and the
 sequence of states and transitions. Fit the content to the measured layout,
 spacing, colors, typographic hierarchy and role sizes. Measurements take
