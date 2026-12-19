@@ -25,7 +25,6 @@ function monitor() {
   const root = document.scrollingElement;
   const panels = new Map();
   const events = [];
-  const readyMs = performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd;
   const elapsed = () => Math.round(performance.now());
   let drift = false;
   let peakY = 0;
@@ -44,14 +43,15 @@ function monitor() {
     if (!panels.has(panel)) panels.set(panel, panels.size);
     const r = panel.getBoundingClientRect();
     const box = [r.x, r.y, r.width, r.height].map(Math.round);
-    const points = [.3, .5, .7];
-    const exposed = points.every(x => points.every(y =>
-      panel.contains(document.elementFromPoint(x * innerWidth, y * innerHeight))));
+    const left = Math.max(0, r.left), top = Math.max(0, r.top);
+    const width = Math.min(innerWidth, r.right) - left, height = Math.min(innerHeight, r.bottom) - top;
+    const exposed = [.25, .5, .75].every(x => [.15, .3, .5, .7, .85].every(y =>
+      panel.contains(document.elementFromPoint(left + x * width, top + y * height))));
     return { ms: elapsed(), viewport: [innerWidth, innerHeight], y: scrollY, peakY, panel: panels.get(panel),
       stable: exposed && !drift && root === document.scrollingElement && scrollX === 0 && visualViewport.scale === 1,
       landmark: [box, panel.localName, panel.innerText.slice(0, 512)] };
   }
-  return { read, events, readyMs, wait: at => new Promise(resolve => setTimeout(resolve, at - elapsed())) };
+  return { read, events, wait: at => new Promise(resolve => setTimeout(resolve, at - elapsed())) };
 }
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -97,10 +97,13 @@ async function trial(page, trace, stimulus, budget) {
       before.sample.ms > inputAtMs + 300) throw Error('No matching reset');
   const probe = stimulus === 'wheel' ? await wheelProbe(page, viewport, () => null, { budget, positioned: true }) : null;
   const after = await frame(page, recorder, sampleAtMs, before);
-  const { events, readyMs } = await recorder.evaluate(r => ({ events: r.events, readyMs: r.readyMs }));
+  const { events, readyMs, loadMs } = await recorder.evaluate(r => {
+    const navigation = performance.getEntriesByType('navigation')[0];
+    return { events: r.events, readyMs: navigation.domContentLoadedEventEnd, loadMs: navigation.loadEventEnd };
+  });
   if (page.url() !== trace.url) throw Error('Navigation during probe');
   return { id: randomUUID(), profile: trace.profile, captureId: trace.captureId, stimulus,
-    reset: { status: opening.status, timeOrigin, readyMs, viewport, scroll }, before: before.sample, after: after.sample, events, probe };
+    reset: { status: opening.status, timeOrigin, readyMs, loadMs, viewport, scroll }, before: before.sample, after: after.sample, events, probe };
 }
 
 export async function captureWheelReveal({ context, contextOptions, isolateLocal, budget, ...metadata }) {

@@ -223,6 +223,7 @@ The probe shares a 15-second limit with the desktop wheel check.
 Read `profiles.desktop.wheelReveal` in `coverage`. Only a repeatable change
 to a visible central panel with a matching idle control reaches `reuse`.
 The probe looks for a section, article, or region at the viewport center.
+It requires comparable page load times and a change in panel text, tag, or geometry.
 It can miss late handlers, moving backgrounds, and scenes drawn in one element.
 An unverified result does not mean that the page is static.
 With an independent `--holdout`, `visual-check` reports the trigger,
