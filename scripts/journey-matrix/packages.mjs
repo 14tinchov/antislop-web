@@ -23,7 +23,9 @@ export async function install(root, revision) {
   const { captureOrderedScroll } = await load('ordered-scroll');
   const { captureNarrativeVideo } = await load('narrative-recording');
   const { startAttempt } = await load('attempt');
-  return { captureOrderedScroll, captureNarrativeVideo, startAttempt };
+  const { observeEntry } = await load('entry-availability');
+  const { wheelProbe } = await load('probe');
+  return { captureOrderedScroll, captureNarrativeVideo, startAttempt, observeEntry, wheelProbe };
 }
 
 export async function workspace() {

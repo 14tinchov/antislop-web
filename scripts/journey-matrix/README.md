@@ -100,3 +100,36 @@ The content heuristic can miss custom layouts. Matching text and geometry
 cannot detect every state change. Fresh contexts cannot undo server effects.
 Reject false completions first, then require every supported positive before
 considering cost. Keep blind controls separate and public modes disabled.
+
+## Distinguish delayed wheel input from a timer
+
+For [CAP-14](https://github.com/14tinchov/antislop-web/issues/108), install
+dependencies and Chromium as above. Run this command from the repository root:
+
+```sh
+node scripts/journey-matrix/receptivity.mjs
+```
+
+The script installs the package from `HEAD` offline. Each synthetic desktop
+case opens two fresh contexts. Once both openings are visible, the fixture
+clock starts. One page receives no input. The other receives one wheel event
+in each window. The native case resets to the top between windows.
+
+| Case | 0 to 1,200 ms | 1,800 to 3,000 ms |
+| --- | --- | --- |
+| Delayed wheel | Neither page advances | Only the wheel page advances |
+| Timer | Neither page advances | Both pages advance |
+| Static | No change | No change |
+| Animated background | Only background color changes | Only background color changes |
+| Native scroll | Wheel scrolls 400 px | Wheel scrolls 400 px |
+| Gate at 16 seconds | No response | No response |
+
+Read the private `receptivity.json` for opening samples, trusted events,
+panel hits, pixel colors, offsets, expected outcomes and costs. Each pair
+shares a 15-second deadline including setup and cleanup. The limits are
+three contexts per profile, four forward gestures and one reverse per
+candidate. A missed window fails the run without a retry.
+
+The matrix rejects both blanket abstention and completion based on zero
+range. Measured wheel response does not establish journey completion.
+A static page and a gate beyond the observation window remain indistinguishable.
