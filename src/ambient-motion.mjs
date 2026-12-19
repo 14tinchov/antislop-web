@@ -76,7 +76,8 @@ function track(intervals, x) {
       distance += Math.abs(active[j].lanes.get(x) ?? 0);
       duration += active[j].duration;
       lower = Math.max(lower, (distance - 1) / duration);
-      upper = Math.min(upper, (distance + 1) / duration);
+      // Motion may begin partway through the first interval, so it only bounds speed from below.
+      if (i > 0) upper = Math.min(upper, (distance + 1) / duration);
     }
   }
   const continuity = lower <= 1.25 * upper ? 'smooth' : lower > 1.5 * upper ? 'stepped' : 'unverified';

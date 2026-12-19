@@ -73,6 +73,9 @@ test('late descent establishes presence but sparse samples cannot establish cont
   const startingAt = start => observe(times.map(ms => Math.max(0, ms - start) / 100));
   for (const start of [500, 1000, 2000, 2500]) {
     assert.equal(startingAt(start).ambient.continuity, 'smooth');
+    const delayed = scene(times.map(ms => Math.max(0, ms + 100 - start) / 100));
+    for (const [i, frame] of delayed.entries()) frame.before.ms = frame.after.ms = times[i] + 100;
+    assert.equal(ambientEvidence(delayed).ambient.continuity, 'smooth');
   }
   const { ambient, ambientTimes } = startingAt(4000);
   assert.equal(ambient.presence, 'moving');
