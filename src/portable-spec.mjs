@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 const profiles = ['desktop', 'tablet', 'mobile'];
 const typeRoles = ['display', 'heading', 'body', 'control'];
 const regionRoles = ['headline', 'media', 'control'];
@@ -43,6 +45,24 @@ const properties = {
   surface: { backgroundColor: type.backgroundColor }, text: { color: type.color },
 };
 const changed = { propertyChanged: ['keyword', oneOf('transform', 'opacity', 'clipPath', 'borderRadius', 'backgroundPosition')] };
+
+const ambientTraits = {
+  presence: ['moving', 'stationary'], continuity: ['smooth', 'stepped'],
+  direction: ['down', 'up'], distribution: ['spread', 'localized'], occlusion: [],
+};
+
+export function ambientObservation(source) {
+  return Object.fromEntries(Object.entries(ambientTraits).map(([key, values]) => {
+    const value = source?.[key];
+    const applicable = key === 'presence' || source?.presence === 'moving';
+    return [key, applicable && values.includes(value) ? value : 'unverified'];
+  }));
+}
+
+export function ambientRole(normal) {
+  if (normal?.presence !== 'moving') return;
+  return { role: 'ambient', ...ambientObservation(normal), reducedMotion: ambientObservation(normal.reducedMotion) };
+}
 
 function measurementSchema(role, state) {
   if (state === 'checkpoints' && role === 'page') return changed;
@@ -116,7 +136,7 @@ function validObservation(item, measured) {
     typeof field === 'string' && Object.hasOwn(observations[role], field) && observations[role][field].includes(value);
 }
 
-function projectProfile(run, journey) {
+function projectProfile(run, journey, name) {
   if (run.status === 'unavailable') return { status: 'unavailable' };
   const measurements = [];
   function add(role, values, state = 'initial') {
@@ -163,6 +183,8 @@ function projectProfile(run, journey) {
   });
   const result = { status: 'observed', viewport: { unit: 'px', value: run.viewport }, measurements };
   if (channels.length) result.channels = channels;
+  const ambient = name === 'desktop' && ambientRole(run.ambient);
+  if (ambient) result.ambient = ambient;
   if (journey?.status === 'observed') {
     result.scroll = journey.tracks.map(({ role, intervals }) => ({
       role, state: 'scroll', input: journey.inputMethod, unit: 'px',
@@ -179,7 +201,7 @@ export function buildSpec(brief, interpretations = []) {
   if (brief?.version !== 1) throw new Error('Unsupported portable brief version. Expected version 1.');
   if (!only(brief.profiles, profiles)) throw new Error('Invalid portable brief profiles.');
   const measured = Object.fromEntries(Object.entries(brief.profiles).map(([name, run]) =>
-    [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture?.scrollJourney)]));
+    [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture?.scrollJourney, name)]));
   const readings = interpretations.flatMap(({ role, field, profile, phase, state, confidence, detail }) => {
     if (typeof detail !== 'string') return [];
     const value = observationLabel(detail);
@@ -238,11 +260,12 @@ function validScroll(track) {
     track.intervals.length <= 6 && track.intervals.every(validInterval);
 }
 
-function validProfile(run) {
+function validProfile([name, run]) {
   if (run?.status === 'unavailable') return only(run, ['status']);
-  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll']) && run.status === 'observed' &&
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'ambient']) && run.status === 'observed' &&
     only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
     Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&
+    (!('ambient' in run) || (name === 'desktop' && record(run.ambient) && isDeepStrictEqual(run.ambient, ambientRole(run.ambient)))) &&
     (!('scroll' in run) || (Array.isArray(run.scroll) && run.scroll.length > 0 && run.scroll.length <= 24 && run.scroll.every(validScroll))) &&
     (!('channels' in run) || (Array.isArray(run.channels) && run.channels.length > 0 &&
       run.channels.length <= 32 && run.channels.every(validChannel)));
@@ -251,7 +274,7 @@ function validProfile(run) {
 export function validateSpec(spec) {
   if (spec?.version !== 1) throw new Error('Unsupported portable spec version. Expected version 1.');
   if (!only(spec, ['version', 'profiles', 'interpretations']) || !only(spec.profiles, profiles) ||
-      !Object.values(spec.profiles).every(validProfile) || !Object.values(spec.profiles).some(run => run.status === 'observed') ||
+      !Object.entries(spec.profiles).every(validProfile) || !Object.values(spec.profiles).some(run => run.status === 'observed') ||
       !Array.isArray(spec.interpretations) || !spec.interpretations.every(item => validObservation(item, spec.profiles))) {
     throw new Error('Invalid portable spec. Expected closed profiles, measurements, channels and interpretations.');
   }

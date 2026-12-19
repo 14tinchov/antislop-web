@@ -4,6 +4,7 @@ import { compositionSources, firstViewComposition } from './visual.mjs';
 import { entryPlan, compareEntry } from './entry-checks.mjs';
 import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
+import { ambientObservation } from './portable-spec.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
 const geometry = ['x', 'y', 'width', 'height'];
@@ -38,9 +39,53 @@ function conditions(evidence, profile) {
   });
 }
 
+function validCadence(times) {
+  return Array.isArray(times) && times.length >= 4 && times.length <= 9 &&
+    times.every((ms, i) => Number.isFinite(ms) && ms >= 0 &&
+      (!i || (ms > times[i - 1] && ms - times[i - 1] <= 750)));
+}
+
+function ambientSample(trace) {
+  const { presence, continuity } = ambientObservation(trace?.ambient);
+  const times = trace?.ambientTimes;
+  return { presence, continuity, times: validCadence(times) ? [...times] : null };
+}
+
+function comparableCadence(left, right) {
+  if (!validCadence(left) || !right || left.length !== right.length) return false;
+  return left.every((ms, i) => {
+    if (!i) return true;
+    const a = ms - left[i - 1], b = right[i] - right[i - 1];
+    return Math.abs(a - b) <= .25 * Math.min(a, b);
+  });
+}
+
+function compareAmbient(expected, actual, unavailable) {
+  const checks = [];
+  for (const mode of ['normal', 'reducedMotion']) {
+    const left = expected?.[mode], right = actual?.[mode];
+    const reference = ambientObservation(left), candidate = ambientObservation(right);
+    for (const key of ['presence', 'continuity']) {
+      const property = mode === 'normal' ? key : `${mode}.${key}`;
+      const check = { phase: 'ambient', role: 'ambient', property, expected: reference[key], actual: candidate[key] };
+      let reason = unavailable;
+      if (!reason && [check.expected, check.actual].includes('unverified')) reason = 'Missing ambient motion evidence';
+      if (!reason && key === 'continuity' && !comparableCadence(left.times, right.times)) {
+        reason = 'Ambient sample cadence differs or is missing';
+      }
+      checks.push(reason ? { ...check, status: 'unverified', reason }
+        : { ...check, status: check.expected === check.actual ? 'passed' : 'failed' });
+    }
+  }
+  return checks;
+}
+
 function journey(run, profile) {
   return {
     entry: entryPlan(run, profile),
+    ...(profile === 'desktop' && { ambient: {
+      normal: ambientSample(run.heroVisual), reducedMotion: ambientSample(run.reduced),
+    } }),
     scroll: scrollPlan(run, profile),
     controls: controlPlan(run, profile),
   };
@@ -73,13 +118,18 @@ function compareJourneys(plan, evidence, contexts) {
     if (!expected) reason = 'Missing, reused or incompatible holdout';
     else if (!context || !isDeepStrictEqual(context, contexts[profile])) reason = 'Capture conditions differ';
     else if (expected.sources.includes(provenance(evidence.runs[profile]))) reason = 'Reused reference profile';
+    const actual = reason ? null : journey(evidence.runs[profile], profile);
+    if (profile === 'desktop') {
+      for (const check of compareAmbient(expected?.ambient, actual?.ambient, reason)) {
+        rows.push({ profile, dimension: 'visual', ...check });
+      }
+    }
     if (reason) {
       for (const phase of ['entry', 'scroll', 'focus', 'controls']) {
         rows.push({ profile, phase, status: 'unverified', reason });
       }
       continue;
     }
-    const actual = journey(evidence.runs[profile], profile);
     const checks = [
       ...compareEntry(expected.entry, actual.entry, profile),
       ...compareScroll(expected.scroll, actual.scroll, profile),

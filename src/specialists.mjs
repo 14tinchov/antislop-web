@@ -404,6 +404,7 @@ export function specialistPrompt(brief, report) {
       ...(profile.videos?.length && { videos: profile.videos }),
       ...(profile.videoScenes?.length && { videoScenes: profile.videoScenes }),
       ...(style.openingSequence && { openingSequence: style.openingSequence }),
+      ...(style.ambient && { ambient: style.ambient }),
       ...(profile.openingAnimation && { declaredOpeningTiming: profile.openingAnimation.examples }) }]];
   }));
   return [
