@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
+import { firstViewComposition } from '../src/visual.mjs';
+
+function capture(tag = 'video', profile = 'desktop') {
+  const viewport = [800, 600];
+  const box = [0, 0, 800, 400];
+  const sample = { tag, kind: 'media', box, viewportBox: box, inViewport: true, state: {}, paint: { objectFit: 'cover' } };
+  if (tag === 'video') {
+    sample.replacedMedia = { source: 'decoded-video', intrinsic: [320, 180] };
+    sample.video = { readiness: 'decoded-frame', pauseState: 'not-paused', hasPoster: true,
+      presentations: [{ presentedFrames: 10, mediaTime: 0.5 }, { presentedFrames: 11, mediaTime: 0.55 }] };
+  }
+  const run = {
+    viewport, status: 'captured', capped: false, fontsReady: true,
+    entryAvailability: { status: 'available-candidate' }, consent: { status: 'not-observed' },
+    scrollOffset: [0, 0], checkpoints: [{ action: 'initial', early: { scrollY: 0 }, late: { scrollY: 0 } }],
+    samples: [sample], reduced: { fallback: { kind: 'decoded-image', viewportBox: [...box] } },
+  };
+  run.visual = { initial: { composition: firstViewComposition(run) } };
+  return { version: 1, browser: 'chromium', runs: { [profile]: run }, settings: {
+    profiles: { [profile]: viewport }, channel: 'chromium', deviceScaleFactor: 1,
+    firstViewWaitMs: 0, checkScrollDelayMs: [160, 440], reducedMotionProfile: 'desktop',
+  } };
+}
+
+test('video kind, decoding, playback, poster and reduced motion have independent verdicts', () => {
+  const plan = visualPlan(capture());
+  const candidate = capture();
+  const result = () => compareVisual(plan, candidate).media.desktop;
+  assert.deepEqual(result(), { requested: 'video', delivered: 'video', medium: 'matched',
+    availability: 'decoded', playback: 'advancing', poster: 'present', reducedMotion: 'decoded-image' });
+  const run = candidate.runs.desktop;
+  const sample = run.samples[0];
+  sample.video.pauseState = 'paused';
+  sample.video.hasPoster = false;
+  run.reduced.fallback.viewportBox[2] = 30;
+  assert.deepEqual(result(), { requested: 'video', delivered: 'video', medium: 'matched',
+    availability: 'decoded', playback: 'unverified', poster: 'absent', reducedMotion: 'unverified' });
+  delete sample.replacedMedia;
+  assert.equal(result().availability, 'unverified');
+  const mobile = capture('video', 'mobile');
+  assert.equal(compareVisual(visualPlan(mobile), mobile).media.mobile.reducedMotion, 'not-applicable');
+});
+
+test('a same-size canvas is a substitution even when allowed', () => {
+  const plan = visualPlan(capture());
+  plan.media.desktop.allowed = ['canvas'];
+  const report = compareVisual(plan, capture('canvas'));
+  assert.deepEqual(report.media.desktop, { requested: 'video', delivered: 'canvas', medium: 'substituted',
+    availability: 'unverified', playback: 'not-applicable', poster: 'not-applicable', reducedMotion: 'not-applicable' });
+  const width = report.checks.find(row => row.role === 'dominantMediaBox' && row.property === 'widthPct');
+  assert.equal(width.actual, width.expected);
+  assert.equal(width.status, 'unverified');
+});
+
+test('ambiguous media and mismatched conditions do not identify the delivered kind', () => {
+  const plan = visualPlan(capture());
+  const candidate = capture();
+  candidate.runs.desktop.samples.push(capture('canvas').runs.desktop.samples[0]);
+  for (const report of [compareVisual(plan, candidate), compareVisual(visualPlan(candidate), capture())]) {
+    assert.equal(report.media.desktop.delivered, null);
+    assert.equal(report.media.desktop.medium, 'unverified');
+  }
+  const shared = capture('canvas');
+  shared.runs.desktop.samples[0].kind = 'control';
+  assert.equal(compareVisual(plan, shared).media.desktop.medium, 'unverified');
+  assert.equal(compareVisual(plan, capture('div')).media.desktop.delivered, null);
+  const other = capture();
+  other.settings.firstViewWaitMs++;
+  assert.equal(compareVisual(plan, other).media.desktop.playback, 'unverified');
+});
+
+test('missing, frozen or conflicting presented frames cannot prove playback', () => {
+  const plan = visualPlan(capture());
+  for (const second of [null, { presentedFrames: 10, mediaTime: 0.55 }, { presentedFrames: 11, mediaTime: 0.5 },
+    { presentedFrames: 11, mediaTime: null }]) {
+    const candidate = capture();
+    const frames = candidate.runs.desktop.samples[0].video.presentations;
+    frames.pop();
+    if (second) frames.push(second);
+    assert.equal(compareVisual(plan, candidate).media.desktop.playback, 'unverified');
+  }
+});
