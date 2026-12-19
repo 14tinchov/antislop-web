@@ -1,5 +1,14 @@
 # Apply a business brief
 
+Before adaptation, translate the design into English if needed. Keep the
+source identity and all business examples out of the reusable prompt.
+Preserve visual roles, responsive constraints, scene order, and uncertainty.
+Never turn an unverified trigger into a requirement.
+
+Start each generation request from the same portable design. Apply only
+the current business brief. Keep separate private SHA-256 digests of the exact
+prompt bytes and the exact bytes of each request.
+
 Identify the audience, offer, primary action and assets the user can use.
 Ask for missing facts that would change the content. Never invent business
 facts. Replace the reference brand, text and media with the user's content
