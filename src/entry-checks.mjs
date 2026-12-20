@@ -1,10 +1,10 @@
 import { openingSequence } from './opening-sequence.mjs';
-import { openingCadence } from './hero-motion.mjs';
+import { mobileJitterMs, openingCadence } from './hero-motion.mjs';
 
 const tolerances = {
   desktop: { ms: 60, px: 4 },
   tablet: { ms: 75, px: 3 },
-  mobile: { ms: 90, px: 2 },
+  mobile: { ms: mobileJitterMs, px: 2 },
 };
 
 function observation({ role, property, onsetMs, durationMs, samples }) {

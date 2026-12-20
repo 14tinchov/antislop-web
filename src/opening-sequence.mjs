@@ -1,3 +1,5 @@
+import { mobileJitterMs as jitter, openingCadence, openingOffsets } from './hero-motion.mjs';
+
 const maxFrames = 34;
 const maxTargets = 144;
 const maxTracks = 32;
@@ -60,6 +62,29 @@ function timing(samples, first) {
   const shape = easing(samples.slice(first, last));
   if (shape) result.easing = shape;
   return result;
+}
+
+function supportedMobileEntry({ frames, dom }, times, tracks, w, h) {
+  const { earlyMs, lateMs, switchMs, windowMs } = openingCadence;
+  if (times.length !== dom.openingCount || times[0] > earlyMs + jitter ||
+    times.at(-1) < windowMs - lateMs - jitter ||
+    times.some((ms, i) => i && ms - times[i - 1] > (ms < switchMs ? earlyMs : lateMs) + jitter)) return false;
+  const stable = sample => sample?.y === 0 && sample.clear === true &&
+    sample.viewport?.[0] === w && sample.viewport[1] === h && Number.isFinite(sample.ms);
+  if (!Array.isArray(frames) || frames.length !== openingOffsets.length ||
+    !frames.every((frame, i) => frame?.phase === 'entry' && frame.requestedY === null &&
+      frame.screenshot === `mobile-hero-entry-${i}.png` && stable(frame.before) && stable(frame.after) &&
+      frame.before.ms >= (i ? frames[i - 1].after.ms : 0) && frame.after.ms > frame.before.ms &&
+      Math.abs(frame.before.ms - openingOffsets[i]) <= lateMs + jitter)) return false;
+  return tracks.every(({ id, onsetMs, durationMs }) => {
+    const end = onsetMs[0] + durationMs[1];
+    return dom.opening.every(({ targets }) => {
+      const target = targets.find(target => target.id === id);
+      return !target.opacity || target.exposed === true;
+    }) && frames[0].after.ms <= onsetMs[0] && frames.at(-1).before.ms >= end &&
+      frames.some(({ before, after, painted }) => before.ms >= onsetMs[0] && after.ms <= end &&
+        Array.isArray(painted) && painted.includes(id));
+  });
 }
 
 export function openingSequence(run) {
@@ -139,5 +164,9 @@ export function openingSequence(run) {
     }
   }
   if (!observed || times.length < 2 || changes.length > maxTracks) partial = true;
+  if ((run.heroVisual.entryOnly || run.heroVisual.dom.openingCount !== undefined) &&
+      (partial || !supportedMobileEntry(run.heroVisual, times, tracks, w, h))) {
+    return { status: 'partial', tracks: [] };
+  }
   return { status: partial ? 'partial' : 'sampled', windowMs: [times[0], times.at(-1)], tracks };
 }

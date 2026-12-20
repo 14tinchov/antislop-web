@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { installHeroMotion, readHeroMotion, sampleHeroScroll } from '../src/hero-motion.mjs';
+import { captureHeroVisual } from '../src/hero-visual.mjs';
+import { compareEntry, entryPlan } from '../src/entry-checks.mjs';
+import { openingSequence } from '../src/opening-sequence.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
@@ -14,6 +20,108 @@ function briefFor(opening, scroll = []) {
   };
   return portableBrief(fingerprint({ runs: { desktop } }));
 }
+
+test('mobile entry measures the visible stagger without a scroll journey', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const viewport = [390, 844];
+  async function visit({ reverse = false, reducedMotion = 'no-preference', covered = false, stationary = false } = {}) {
+    const out = await mkdtemp(join(tmpdir(), 'mobile-entry-'));
+    t.after(() => rm(out, { recursive: true, force: true }));
+    const context = await browser.newContext({
+      viewport: { width: viewport[0], height: viewport[1] }, isMobile: true, hasTouch: true, reducedMotion,
+    });
+    const events = [];
+    await context.exposeFunction('report', event => events.push(event));
+    const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <style>
+        body { margin: 0; height: 200vh }
+        div { width: 150px; height: 100px; background: black }
+        @media (max-width: 500px) and (prefers-reduced-motion: no-preference) {
+          div { animation: show 600ms linear ${reverse ? 700 : 350}ms both }
+          div + div { animation-delay: ${reverse ? 350 : 700}ms }
+        }
+        @keyframes show { from { opacity: 0 } to { opacity: 1 } }
+        ${stationary ? 'div { animation: none }' : ''}
+        aside { position: absolute; inset: 0 0 auto; height: 100px; background: white; pointer-events: none }
+      </style>
+      <div>PRIVATE</div><div></div>${covered ? '<aside></aside>' : ''}
+      <script>
+        report('visit');
+        for (const name of ['scroll', 'wheel', 'touchstart', 'click']) addEventListener(name, () => report(name));
+        for (const name of ['scrollTo', 'scrollBy', 'scroll']) window[name] = () => report(name);
+      </script>`;
+    const heroVisual = await captureHeroVisual(context, new URL(`data:text/html,${encodeURIComponent(html)}`), out, 'mobile');
+    await context.close();
+    assert.deepEqual(events, ['visit']);
+    assert.equal(heroVisual.dom.scroll, undefined);
+    const pixels = [];
+    for (const { phase, requestedY, screenshot, before, after } of heroVisual.frames) {
+      assert.equal(phase, 'entry');
+      assert.equal(requestedY, null);
+      assert.ok(before.ms < after.ms && before.y === 0 && after.y === 0);
+      const { data, width } = PNG.sync.read(await readFile(join(out, screenshot)));
+      pixels.push([50, 150].map(y => data[4 * (y * width + 75)]));
+    }
+    return { viewport, heroVisual, pixels };
+  }
+  const reference = await visit();
+  const reversed = await visit({ reverse: true });
+  for (const [run, roles] of [[reference, ['text', 'visual']], [reversed, ['visual', 'text']]]) {
+    const mobile = { ...run, status: 'captured', samples: [], background: [], checkpoints: [], failures: [], css: {}, hover: {} };
+    const brief = portableBrief(fingerprint({ runs: { mobile } }));
+    const sequence = brief.profiles.mobile.openingSequence;
+    assert.equal(sequence.status, 'sampled');
+    assert.deepEqual(sequence.tracks.map(track => track.role), roles);
+    const exported = validateSpec(JSON.parse(JSON.stringify(buildSpec(brief))));
+    assert.deepEqual(exported.profiles.mobile.channels.map(track => track.onsetMs),
+      sequence.tracks.map(track => track.onsetMs));
+    const first = run === reference ? 0 : 1;
+    assert.ok(run.pixels.some(pair => pair[first] < 240 && pair[1 - first] === 255));
+    assert.deepEqual(run.pixels.at(-1), [0, 0]);
+    for (const [i, track] of sequence.tracks.entries()) {
+      assert.equal(track.property, 'opacity');
+      const [lo, hi] = track.onsetMs;
+      const delay = i ? 700 : 350;
+      assert.ok(lo <= delay + 90 && hi >= delay - 90 && hi - lo <= 155);
+      assert.ok(track.durationMs[0] <= 690 && track.durationMs[1] >= 510);
+    }
+    assert.ok(sequence.tracks[1].staggerMs[0] > 0);
+  }
+  const plan = entryPlan(reference, 'mobile');
+  const checks = compareEntry(plan, entryPlan(reversed, 'mobile'), 'mobile');
+  assert.ok(checks.some(row => row.property === 'order' && row.status === 'failed'));
+  for (const still of await Promise.all([visit({ reducedMotion: 'reduce' }), visit({ stationary: true })])) {
+    const actual = entryPlan(still, 'mobile');
+    assert.deepEqual(actual.tracks, []);
+    assert.ok(still.pixels.every(pair => pair.every(value => value === 0)));
+    assert.ok(compareEntry(plan, actual, 'mobile').every(check => check.status === 'failed'));
+  }
+  const hidden = await visit({ covered: true });
+  assert.ok(hidden.pixels.every(pair => pair[0] === 255));
+  function unsupported(run) {
+    const sequence = openingSequence(run);
+    assert.notEqual(sequence.status, 'sampled');
+    assert.deepEqual(sequence.tracks, []);
+    assert.equal(entryPlan(run, 'mobile'), null);
+  }
+  unsupported(hidden);
+  for (const remove of [
+    trace => trace.frames.pop(),
+    trace => delete trace.frames,
+    trace => { delete trace.frames; delete trace.entryOnly; },
+    trace => { trace.dom.opening.at(-1).targets.find(t => t.role === 'text').exposed = false; },
+    trace => { trace.frames[1].before.clear = false; },
+    trace => { trace.frames[1].painted = []; },
+    trace => trace.dom.opening.pop(),
+    trace => { trace.dom.opening = trace.dom.opening.filter((_, i) => i % 4 === 0); },
+    trace => { trace.dom.opening[4].y = 1; },
+  ]) {
+    const run = structuredClone(reference);
+    remove(run.heroVisual);
+    unsupported(run);
+  }
+});
 
 test('the portable opening follows painted stagger and keeps incomplete timing uncertain', async t => {
   const browser = await chromium.launch();

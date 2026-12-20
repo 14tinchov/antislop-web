@@ -2,20 +2,29 @@ import { classifyOpeningPaint } from './opening-paint.mjs';
 import { renderedTone } from './visual.mjs';
 import { observeConsent } from './editorial-state.mjs';
 import { join } from 'node:path';
-import { installHeroMotion, readHeroMotion } from './hero-motion.mjs';
+import { PNG } from 'pngjs';
+import { installHeroMotion, openingOffsets, readHeroMotion } from './hero-motion.mjs';
 import { ambientMotion } from './ambient-motion.mjs';
+import { covered, entryGeometry } from './entry-availability.mjs';
+import { paintedDifference } from './animation-painted-probe.mjs';
+import { openingSequence } from './opening-sequence.mjs';
 
-const ambientOffsets = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000];
-const entryOffsets = [...ambientOffsets, 5000, 6500, 8000, 10000, 12000];
+const entryOffsets = [...openingOffsets, 5000, 6500, 8000, 10000, 12000];
 
 function shotPosition() {
   return { ms: performance.now(), y: scrollY, viewport: [innerWidth, innerHeight], x: scrollX, origin: performance.timeOrigin };
 }
 
-async function timedShot(page, options) {
-  const { x, origin, ...before } = await page.evaluate(shotPosition);
+async function timedShot(page, options, entryOnly = false) {
+  async function position() {
+    if (!entryOnly) return page.evaluate(shotPosition);
+    const sample = await page.evaluate(entryGeometry);
+    const { clock: ms, scroll: [x, y], viewport, timeOrigin: origin } = sample;
+    return { ms, x, y, viewport, origin, clear: !covered(sample) && !sample.paintTransition };
+  }
+  const { x, origin, ...before } = await position();
   const png = await page.screenshot(options);
-  const { x: endX, origin: endOrigin, ...after } = await page.evaluate(shotPosition);
+  const { x: endX, origin: endOrigin, ...after } = await position();
   return { before, after, png, origin: x === 0 && endX === 0 && origin === endOrigin ? origin : null };
 }
 
@@ -26,12 +35,12 @@ export function ambientEvidence(frames) {
     origin === null || origin !== frames[0].origin || !stable(before) || !stable(after))) {
     return { ambient: ambientMotion([]), ambientTimes: [] };
   }
-  const ambient = ambientMotion(frames, ambientOffsets.length);
+  const ambient = ambientMotion(frames, openingOffsets.length);
   if (frames.length < entryOffsets.length) {
     if (ambient.presence === 'stationary') ambient.presence = 'unverified';
     ambient.continuity = 'unverified';
   }
-  const samples = ambient.continuity === 'unverified' ? frames : frames.slice(0, ambientOffsets.length);
+  const samples = ambient.continuity === 'unverified' ? frames : frames.slice(0, openingOffsets.length);
   return { ambient, ambientTimes: samples.map(({ before, after }) => (before.ms + after.ms) / 2) };
 }
 
@@ -49,29 +58,51 @@ export async function captureReducedAmbient(page) {
   return ambientEvidence(frames);
 }
 
+function mobileEntry(frames, shots, opening, viewport) {
+  const trace = { status: 'sampled', entryOnly: true, frames, dom: { opening, openingCount: opening.length } };
+  const first = PNG.sync.read(shots[0].png);
+  const last = PNG.sync.read(shots.at(-1).png);
+  for (let i = 1; i < shots.length - 1; i++) {
+    const image = PNG.sync.read(shots[i].png);
+    const sample = opening.findLast(row => row.ms <= frames[i].before.ms);
+    frames[i].painted = (sample?.targets ?? []).filter(target => target.exposed &&
+      paintedDifference(first, image, target.box, viewport, last) > 0).map(target => target.id);
+  }
+  if (shots.some(shot => !shot.origin || shot.origin !== shots[0].origin) ||
+    openingSequence({ heroVisual: trace, viewport }).status !== 'sampled') trace.status = 'partial';
+  return trace;
+}
+
 export async function captureHeroVisual(context, target, out, profile) {
   const page = await context.newPage();
+  const entryOnly = profile === 'mobile';
   const frames = [], paints = [], ambientFrames = [];
   let opening;
   try {
-    await installHeroMotion(page);
+    await installHeroMotion(page, entryOnly);
     const response = await page.goto(target.href, { waitUntil: 'commit', timeout: 15000 });
     if (response && !response.ok()) throw Error(`HTTP ${response.status()}`);
     const start = performance.now();
     async function shot(phase, requestedY = null) {
       const screenshot = `${profile}-hero-${phase}-${frames.length}.png`;
-      const frame = await timedShot(page, { path: join(out, screenshot), timeout: 2500 });
+      const frame = await timedShot(page, { path: join(out, screenshot), timeout: 2500 }, entryOnly);
       const { before, after, png } = frame;
       frames.push({ phase, requestedY, screenshot, before, after });
       if (phase === 'entry') {
         ambientFrames.push(frame);
+        if (entryOnly) return;
         paints.push({ id: frames.length - 1, scrollY: before.y, afterY: after.y,
           viewport: before.viewport, afterViewport: after.viewport, paint: renderedTone(png) });
       }
     }
-    for (const ms of entryOffsets) {
+    for (const ms of entryOnly ? openingOffsets : entryOffsets) {
       await page.waitForTimeout(Math.max(0, ms - (performance.now() - start)));
       await shot('entry');
+    }
+    if (entryOnly) {
+      opening = await readHeroMotion(page);
+      const { width, height } = page.viewportSize();
+      return mobileEntry(frames, ambientFrames, opening, [width, height]);
     }
     await observeConsent(page).catch(() => {});
     const height = await page.evaluate(() => innerHeight);
@@ -92,6 +123,7 @@ export async function captureHeroVisual(context, target, out, profile) {
     return { status: 'sampled', frames, ...ambientEvidence(ambientFrames), openingPaint:classifyOpeningPaint(paints), dom: { opening, scroll } };
   } catch {
     opening ??= await readHeroMotion(page).catch(() => []);
+    if (entryOnly) return { status: 'partial', entryOnly, frames, dom: { opening } };
     return { status: 'partial', frames, ...ambientEvidence(ambientFrames), openingPaint:classifyOpeningPaint(paints), dom: { opening } };
   } finally {
     await page.close();

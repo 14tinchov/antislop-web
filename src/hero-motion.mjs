@@ -1,7 +1,9 @@
-export const openingCadence = { earlyMs: 65, lateMs: 200, switchMs: 1200 };
+export const openingCadence = { earlyMs: 65, lateMs: 200, switchMs: 1200, windowMs: 4000 };
+export const mobileJitterMs = 90;
+export const openingOffsets = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, openingCadence.windowMs];
 
-export async function installHeroMotion(page) {
-  await page.addInitScript(({ earlyMs, lateMs, switchMs }) => {
+export async function installHeroMotion(page, checkExposure = false) {
+  await page.addInitScript(({ earlyMs, lateMs, switchMs, windowMs, checkExposure }) => {
     if (window !== window.top) return;
     const opening = [];
     const targets = new Map();
@@ -71,6 +73,8 @@ export async function installHeroMotion(page) {
           id, role, graphic, box: boxOf(rect),
           opacity: round(Number(style.opacity)),
           visible: style.visibility === 'visible' && style.display !== 'none',
+          ...(checkExposure && { exposed: element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+            element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) }),
           clip: clipOf(style),
           overflow: [style.overflowX, style.overflowY].map(value =>
             ['hidden', 'clip', 'scroll', 'auto'].includes(value)),
@@ -89,13 +93,13 @@ export async function installHeroMotion(page) {
         opening.push(snapshot());
         last = now;
       }
-      if (elapsed < 4000 && opening.length < 34) requestAnimationFrame(record);
+      if (elapsed < windowMs && opening.length < 34) requestAnimationFrame(record);
     }
     requestAnimationFrame(record);
     Object.defineProperty(window, '__extractorHeroMotion', {
       value: { opening, snapshot }
     });
-  }, openingCadence);
+  }, { ...openingCadence, checkExposure });
 }
 
 export async function readHeroMotion(page) {
