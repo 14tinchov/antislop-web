@@ -23,8 +23,13 @@ const usage = `Usage:
   npm run style -- plan <extraction> --out <new directory> [--model <provider/model>] [--checks <checks.json>]
   npm run style -- review <candidate capture> --reference <extraction> --plan <validation-plan.json> --out <new directory> [--model <provider/model>]
 
-  extract and compare accept --screenshot-timeout-ms <8000-120000>, --gesture-frames and --wheel-reveal.
+  extract and compare accept --screenshot-timeout-ms <8000-120000>, --gesture-frames, --wheel-reveal and --mobile-opening.
   --wheel-reveal permits three extra desktop visits to check a fixed opening panel.
+  --mobile-opening permits one extra mobile visit for timed entry screenshots, without scroll, video or retries.
+  This adds capture time and private PNG storage. It does not record a scroll journey.
+  Repeat the flag on --resume to reuse compatible frames. A resume cannot add this permission.
+  Missing, obscured, sparse or truncated samples leave timing unverified (exit 2).
+  Check profiles.mobile.heroMotion in coverage separately from opening availability.
   Full scroll and motion video are not supported in v0.0.1.`;
 
 async function readEvidence(directory) {
@@ -182,7 +187,7 @@ async function main() {
       brief: { type: 'string' }, stack: { type: 'string' }, asset: { type: 'string', multiple: true },
       plan: { type: 'string' }, holdout: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
-      'wheel-reveal': { type: 'boolean' },
+      'wheel-reveal': { type: 'boolean' }, 'mobile-opening': { type: 'boolean' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
       resume: { type: 'string' }, viewport: { type: 'string', multiple: true }, 'opening-attempts': { type: 'string', multiple: true },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
@@ -191,7 +196,7 @@ async function main() {
   if (values.help || !positionals.length) return console.log(usage);
   if (values['full-scroll'] || values['motion-video']) unsupportedJourney();
   const [command, input] = positionals;
-  if (values['wheel-reveal'] && !['extract', 'compare'].includes(command)) throw new Error(usage);
+  if ((values['wheel-reveal'] || values['mobile-opening']) && !['extract', 'compare'].includes(command)) throw new Error(usage);
   if (values.holdout !== undefined && (command !== 'visual-plan' || !values.holdout.trim())) throw new Error(usage);
   const handoff = values.stack !== undefined || values.asset !== undefined;
   if (handoff && command !== 'reuse') throw new Error(usage);
@@ -288,6 +293,7 @@ async function main() {
   const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
   const options = { profiles, settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
+    ...(values['mobile-opening'] && { mobileOpening: true }),
     screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
     gestureFrames: values['gesture-frames'] === true, wheelReveal: values['wheel-reveal'] === true };
   const attempt = reference ? null : await startAttempt(target.href, values.out, options, values.resume, values.viewport?.[0]);

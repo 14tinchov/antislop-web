@@ -317,6 +317,7 @@ export async function capture(target, out, options = {}, attempt) {
   requireCoreCapture(options);
   const { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false,
     profiles = defaultProfiles, openingAttempts, wheelReveal = false } = options;
+  const mobileOpening = options.mobileOpening === true;
   const channel = browserChannel;
   let browser;
   const runs = {};
@@ -521,7 +522,8 @@ export async function capture(target, out, options = {}, attempt) {
             await tab?.close().catch(() => {});
           }
         }
-        const heroVisual = name === 'desktop' ? await captureHeroVisual(context, target, out, name) : undefined;
+        const heroVisual = name === 'desktop' || (name === 'mobile' && mobileOpening)
+          ? await captureHeroVisual(context, target, out, name) : undefined;
         let reduced = null;
         if (name === 'desktop') {
           try {
@@ -568,7 +570,7 @@ export async function capture(target, out, options = {}, attempt) {
     }
     return { version: 1, browser: browser?.version() ?? attempt.browser, capturedAt: new Date().toISOString(), target: target.href,
        settings: { channel, profiles, deviceScaleFactor: 1, firstViewWaitMs: settleMs, ...(gestureFrames && { gestureFrames }),
-        ...(wheelReveal && { wheelReveal }),
+        ...(wheelReveal && { wheelReveal }), ...(mobileOpening && { mobileOpening }),
         checkScrollDelayMs: [160, 440], reducedMotionProfile: 'desktop' }, runs };
   } finally {
     await browser?.close();

@@ -24,6 +24,15 @@ Use doubles to test transport errors. Verify real host behavior separately
 with permission and a budget. Capture success does not establish coverage,
 and a screenshot cannot establish motion.
 
+## Check mobile entrance timing
+
+Run `node scripts/journey-matrix/mobile-opening.mjs "$PACKAGE"` from the
+checkout. Set `PACKAGE` to the installed `antislop-web` directory first.
+The script serves a synthetic page on loopback and prints the private
+evidence directory. The opt-in capture must add one visit. The equivalent
+candidate must pass the order check. Swapping the two delays must fail it
+even though the final screenshots match.
+
 ## Check ambient motion on desktop
 
 Run `node --test test/ambient-motion.test.mjs` for the seeded controls.
