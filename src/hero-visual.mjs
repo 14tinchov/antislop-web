@@ -66,7 +66,7 @@ function mobileEntry(frames, shots, opening, viewport) {
     const image = PNG.sync.read(shots[i].png);
     const sample = opening.findLast(row => row.ms <= frames[i].before.ms);
     frames[i].painted = (sample?.targets ?? []).filter(target => target.exposed &&
-      paintedDifference(first, image, target.box, viewport, last) > 0).map(target => target.id);
+      target.paintBoxes.every(box => paintedDifference(first, image, box, viewport, last) > 0)).map(target => target.id);
   }
   if (shots.some(shot => !shot.origin || shot.origin !== shots[0].origin) ||
     openingSequence({ heroVisual: trace, viewport }).status !== 'sampled') trace.status = 'partial';

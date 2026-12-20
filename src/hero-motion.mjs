@@ -65,8 +65,21 @@ export async function installHeroMotion(page, checkExposure = false) {
     const hitTesting = checkExposure ? new CSSStyleSheet() : null;
     hitTesting?.replaceSync('@layer { *, ::before, ::after { pointer-events: auto !important } }');
 
+    function textRects(element) {
+      const range = document.createRange();
+      const rects = [];
+      for (const node of element.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || !/\S/.test(node.nodeValue)) continue;
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          if (rect.width && rect.height && rect.right > 0 && rect.bottom > 0 &&
+            rect.left < innerWidth && rect.top < innerHeight) rects.push(rect);
+        }
+      }
+      return rects;
+    }
+
     function exposed(element, rect, role) {
-      if (!element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
       const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
       const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
       const hit = document.elementFromPoint(x, y);
@@ -84,11 +97,16 @@ export async function installHeroMotion(page, checkExposure = false) {
         if (!element.isConnected) continue;
         const style = getComputedStyle(element);
         const rect = element.getBoundingClientRect();
+        const paint = checkExposure && role === 'text' ? textRects(element) : [rect];
         measured.push({
           id, role, graphic, box: boxOf(rect),
           opacity: round(Number(style.opacity)),
           visible: style.visibility === 'visible' && style.display !== 'none',
-          ...(checkExposure && { exposed: exposed(element, rect, role) }),
+          ...(checkExposure && {
+            exposed: paint.length > 0 && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+              paint.every(box => exposed(element, box, role)),
+            paintBoxes: paint.map(boxOf),
+          }),
           clip: clipOf(style),
           overflow: [style.overflowX, style.overflowY].map(value =>
             ['hidden', 'clip', 'scroll', 'auto'].includes(value)),

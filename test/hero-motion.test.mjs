@@ -25,7 +25,7 @@ test('mobile entry measures the visible stagger without a scroll journey', async
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const viewport = [390, 844];
-  async function visit({ reverse = false, reducedMotion = 'no-preference', cover, stationary = false, inline = false } = {}) {
+  async function visit({ reverse = false, reducedMotion = 'no-preference', cover, stationary = false, inline = false, wide = false } = {}) {
     const out = await mkdtemp(join(tmpdir(), 'mobile-entry-'));
     t.after(() => rm(out, { recursive: true, force: true }));
     const context = await browser.newContext({
@@ -37,6 +37,7 @@ test('mobile entry measures the visible stagger without a scroll journey', async
       <style>
         body { margin: 0; height: 200vh }
         div { width: 150px; height: 100px; background: black }
+        ${wide ? 'div:first-child { width: 360px; background: white; color: black } aside { width: 150px }' : ''}
         @media (max-width: 500px) and (prefers-reduced-motion: no-preference) {
           div { animation: show 600ms linear ${reverse ? 700 : 350}ms both }
           div + div { animation-delay: ${reverse ? 350 : 700}ms }
@@ -119,6 +120,9 @@ test('mobile entry measures the visible stagger without a scroll journey', async
   const hidden = await visit({ cover: 'aside', stationary: true });
   assert.ok(hidden.pixels.every(pair => pair[0] === 255));
   unsupported(hidden);
+  const offCenter = await visit({ cover: 'aside', wide: true });
+  assert.ok(offCenter.pixels.some(([red]) => red > 0 && red < 255));
+  unsupported(offCenter);
   for (const remove of [
     trace => trace.frames.pop(),
     trace => delete trace.frames,
