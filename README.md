@@ -225,10 +225,10 @@ Check `profiles.mobile.heroMotion` in `coverage` and the role intervals in
 or truncated samples can leave timing unverified. An empty track list does
 not prove the page was static.
 
-The mobile check looks for changes in contrast inside each role. After the
-timed samples it temporarily hides and restores each moving target to check
-its contribution to the image. This costs two in-memory screenshots per
-target, up to 32 targets, without another visit.
+The mobile check samples opacity changes. During a fade it temporarily hides
+and restores the target to check its contribution to the image. This costs
+two in-memory screenshots per target, up to seven targets in the same visit.
+Simultaneous fades can compete for a sample and leave timing unverified.
 Low contrast or an unresolved overlay can leave timing unverified. The
 check also withholds timing if the page exceeds its 2,000-element inspection
 limit.

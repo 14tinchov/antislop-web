@@ -52,12 +52,13 @@ export async function installHeroMotion(page, checkExposure = false) {
         const effect = style.clipPath !== 'none' || style.clip !== 'auto' ||
           style.transform !== 'none' || style.animationName !== 'none' ||
           style.opacity !== '1' || style.overflowX !== 'visible' || style.overflowY !== 'visible';
-        const role = directText ? 'text' : 'visual';
+        const heading = checkExposure && element.matches('h1,h2,h3,h4,h5,h6,[role="heading"]') && /\S/.test(element.textContent);
+        const role = directText || heading ? 'text' : 'visual';
         if (!directText && !graphic && !substantial && !effect) continue;
         if (counts[role] >= limits[role]) continue;
         const id = nextId++;
         ids.set(element, id);
-        targets.set(id, { element, role, graphic });
+        targets.set(id, { element, role, graphic, heading });
         counts[role]++;
       }
     }
@@ -65,15 +66,16 @@ export async function installHeroMotion(page, checkExposure = false) {
     const hitTesting = checkExposure ? new CSSStyleSheet() : null;
     hitTesting?.replaceSync('@layer { *, ::before, ::after { pointer-events: auto !important } }');
 
-    function textRects(element) {
+    function textRects(element, heading) {
       const range = document.createRange();
       const rects = [];
-      for (const node of element.childNodes) {
-        if (node.nodeType !== Node.TEXT_NODE || !/\S/.test(node.nodeValue)) continue;
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if ((!heading && node.parentElement !== element) || !/\S/.test(node.nodeValue)) continue;
         range.selectNodeContents(node);
         for (const rect of range.getClientRects()) {
           if (rect.width && rect.height && rect.right > 0 && rect.bottom > 0 &&
-            rect.left < innerWidth && rect.top < innerHeight) rects.push(rect);
+            rect.left < innerWidth && rect.top < innerHeight) rects.push({ rect, owner: node.parentElement });
         }
       }
       return rects;
@@ -121,11 +123,11 @@ export async function installHeroMotion(page, checkExposure = false) {
 
     function measure() {
       const measured = [];
-      for (const [id, { element, role, graphic }] of targets) {
+      for (const [id, { element, role, graphic, heading }] of targets) {
         if (!element.isConnected) continue;
         const style = getComputedStyle(element);
         const rect = element.getBoundingClientRect();
-        const paint = checkExposure && role === 'text' ? textRects(element) : [rect];
+        const paint = checkExposure && role === 'text' ? textRects(element, heading) : [{ rect, owner: element }];
         const transparent = checkExposure && !element.checkVisibility({ checkOpacity: true });
         measured.push({
           id, role, graphic, box: boxOf(rect),
@@ -133,8 +135,8 @@ export async function installHeroMotion(page, checkExposure = false) {
           visible: style.visibility === 'visible' && style.display !== 'none',
           ...(checkExposure && {
             transparent,
-            exposed: !transparent && paint.length > 0 && paint.every(box => exposed(element, box, role)),
-            paintBoxes: paint.map(boxOf),
+            exposed: !transparent && paint.length > 0 && paint.every(part => exposed(part.owner, part.rect, role)),
+            paintBoxes: paint.map(part => boxOf(part.rect)),
           }),
           clip: clipOf(style),
           overflow: [style.overflowX, style.overflowY].map(value =>

@@ -79,7 +79,8 @@ function supportedMobileEntry({ frames, dom }, times, tracks, w, h) {
   return tracks.every(({ id, onsetMs, durationMs }) => {
     const end = onsetMs[0] + durationMs[1];
     return frames[0].after.ms <= onsetMs[0] && frames.at(-1).before.ms >= end &&
-      frames.some(({ before, after, painted }) => before.ms >= onsetMs[0] && after.ms <= end &&
+      frames.some(({ before, after, painted, probe }) => before.ms >= onsetMs[0] && probe?.id === id &&
+        probe.endMs >= after.ms && probe.endMs <= end &&
         Array.isArray(painted) && painted.includes(id));
   });
 }

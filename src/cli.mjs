@@ -27,7 +27,7 @@ const usage = `Usage:
   --wheel-reveal permits three extra desktop visits to check a fixed opening panel.
   --mobile-opening permits one extra mobile visit for timed entry screenshots, without scroll, video or retries.
   This adds capture time and private PNG storage. It does not record a scroll journey.
-  Up to 32 moving targets get two in-memory screenshots each, hidden and restored.
+  Up to seven fading targets get two in-memory screenshots each, hidden and restored.
   Repeat the flag on --resume to reuse compatible frames. A resume cannot add this permission.
   Missing, obscured, sparse or truncated samples leave timing unverified (exit 2).
   Check profiles.mobile.heroMotion in coverage separately from opening availability.

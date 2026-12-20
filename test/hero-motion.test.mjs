@@ -37,11 +37,11 @@ test('mobile entry measures the visible stagger without a scroll journey', async
     const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
       <style>
         body { margin: 0; height: 200vh }
-        div, canvas { width: 150px; height: 100px; background: black; color: white }
+        div, canvas, h1 { width: 150px; height: 100px; background: black; color: white; margin: 0 }
         ${wide ? 'div:first-child { width: 360px; background: white; color: black } aside { width: 150px }' : ''}
         @media (max-width: 500px) and (prefers-reduced-motion: no-preference) {
-          div, canvas { animation: show 600ms linear ${reverse ? 700 : 350}ms both }
-          div + div, canvas { animation-delay: ${reverse ? 350 : 700}ms }
+          div, canvas, h1 { animation: show 600ms linear ${reverse ? 700 : 350}ms both }
+          div + div, h1 + div, canvas { animation-delay: ${reverse ? 350 : 700}ms }
         }
         @keyframes show { from { opacity: 0 } to { opacity: 1 } }
         ${stationary ? 'div { animation: none }' : ''}
@@ -67,10 +67,15 @@ test('mobile entry measures the visible stagger without a scroll journey', async
           ${stationary ? '' : 'pointer-events: none; animation: cover 600ms linear 350ms both'}
         }`}
       </style>
-      <div>${wrapped ? 'PRI<span>VATE</span>' : 'PRIVATE'}</div>${backdrop === 'canvas' ? '<canvas></canvas>' : '<div></div>'}
+      ${wrapped === 'full' ? '<h1><span>PRIVATE</span></h1>' : `<div>${wrapped ? 'PRI<span>VATE</span>' : 'PRIVATE'}</div>`}
+      ${backdrop === 'canvas' ? '<canvas></canvas>' : '<div></div>'}
       ${cover === 'aside' ? `<aside ${inline ? 'style="pointer-events:none!important"' : ''}></aside>` : ''}
       <script>
         report('visit');
+        ${backdrop ? `setTimeout(() => {
+          document.querySelector('div').style.filter = 'none';
+          document.querySelector('canvas')?.getContext('2d').fillRect(0, 0, 300, 150);
+        }, 2000);` : ''}
         for (const name of ['scroll', 'wheel', 'touchstart', 'click']) addEventListener(name, () => report(name));
         for (const name of ['scrollTo', 'scrollBy', 'scroll']) window[name] = () => report(name);
       </script>`;
@@ -113,8 +118,10 @@ test('mobile entry measures the visible stagger without a scroll journey', async
     assert.ok(sequence.tracks[1].staggerMs[0] > 0);
   }
   const plan = entryPlan(reference, 'mobile');
-  const wrapped = await visit({ wrapped: true });
-  assert.deepEqual(entryPlan(wrapped, 'mobile')?.tracks.map(track => track.role), ['text', 'visual']);
+  for (const wrapped of [true, 'full']) {
+    const title = await visit({ wrapped });
+    assert.deepEqual(entryPlan(title, 'mobile')?.tracks.map(track => track.role), ['text', 'visual']);
+  }
   const checks = compareEntry(plan, entryPlan(reversed, 'mobile'), 'mobile');
   assert.ok(checks.some(row => row.property === 'order' && row.status === 'failed'));
   for (const still of await Promise.all([visit({ reducedMotion: 'reduce' }), visit({ stationary: true })])) {
