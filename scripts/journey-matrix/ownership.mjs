@@ -57,7 +57,7 @@ function verify(fixture, mode, row, ordered) {
   assert.equal((trace.frames ?? trace.samples)[0].y, 0);
   if (fixture.expected === 'main' && fixture.name !== 'nested-shell') {
     assert.ok(row.probes > 0);
-    assert.deepEqual(offsets.document, [0, 40]);
+    assert.deepEqual(offsets.document, [0, fixture.documentRange ?? 40]);
     const range = fixture.range ?? 448;
     assert.deepEqual(offsets.main, [range, range]);
   }
@@ -114,6 +114,21 @@ async function recovery(orderedScroll) {
 }
 
 const wrapper = cases.find(f => f.name === 'transparent-wrapper');
+const spanShell = {
+  name: 'block-span-shell', expected: 'main',
+  html: wrapper.html.replace('<header>', '<span style="display:block;height:48px;position:relative;z-index:1">')
+    .replace('</header>', '</span>'),
+};
+const footerShell = {
+  name: 'wrapped-footer', expected: 'main', range: 424, documentRange: 24,
+  html: `<!doctype html><meta name="viewport" content="width=device-width"><style>
+    body {margin:0;display:flex;flex-direction:column;justify-content:end;height:100vh;overflow:hidden;padding-bottom:24px}
+    footer {height:24px;position:relative;z-index:1}
+    main {position:fixed;inset:0 0 0 80px;overflow:auto;padding-bottom:24px}
+    section {height:400px}
+    </style><div><footer>Title</footer></div><main data-root="main">
+    <section>First</section><section id="terminal">Last</section></main>`,
+};
 const divShell = {
   name: 'generic-content',
   expected: 'main',
@@ -152,7 +167,7 @@ const offsetPanel = {
 };
 let shell;
 try {
-  for (const fixture of [tallShell, ...panels, alignedPanel, offsetPanel, divShell, emptyShell, ...cases]) {
+  for (const fixture of [spanShell, footerShell, tallShell, ...panels, alignedPanel, offsetPanel, divShell, emptyShell, ...cases]) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (fixture.name === 'combined-shell-visible') shell = rows[0].trace;
     for (const [i, mode] of modes.entries()) {
