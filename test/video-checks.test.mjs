@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
+import { reconcile, worksheet } from '../src/human-review.mjs';
 import { firstViewComposition } from '../src/visual.mjs';
 
 function capture(tag = 'video', profile = 'desktop') {
@@ -47,6 +48,16 @@ test('cover checks only the axis that crops the decoded image', () => {
     const checks = position => compareVisual(plan, image(position, size)).checks;
     assert.deepEqual(checks(reversed).filter(c => c.status === 'failed').map(c => c.property), [property]);
     assert.equal(checks(same).find(c => c.property === property).status, 'passed');
+    const sheet = worksheet(plan, {});
+    const mobile = rows => Object.fromEntries(rows.filter(row => row.profile === 'mobile')
+      .map(row => [row.criterion, row]));
+    const review = () => mobile(reconcile(plan, image(reversed, size), {}, sheet).rows);
+    Object.assign(mobile(sheet.rows).initial, { status: 'passed', note: 'Layout matches.' });
+    const blind = review();
+    assert.equal(blind.initial.machine.counts.failed, 0);
+    assert.equal(blind['art-direction'].machine, undefined);
+    Object.assign(mobile(sheet.rows)['art-direction'], { status: 'failed', note: 'The crop moved.' });
+    assert.equal(review()['art-direction'].machine.findings[0].property, property);
   }
 });
 

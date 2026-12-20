@@ -89,6 +89,9 @@ test('private notes about a reversed entrance precede the automated verdict', as
   };
   const plan = visualPlan(evidence('source'), evidence('holdout'));
   const candidate = evidence('candidate', { text: 400, visual: 100 });
+  const screenshot = join(cwd, 'desktop-initial.png');
+  candidate.runs.desktop.checkpoints[0].screenshot = 'desktop-initial.png';
+  await writeFile(screenshot, 'original pixels');
   const save = () => writeFile(join(cwd, 'evidence.json.gz'), gzipSync(JSON.stringify(candidate)));
   const planPath = join(cwd, 'plan.json');
   await writeFile(planPath, JSON.stringify(plan));
@@ -129,6 +132,11 @@ test('private notes about a reversed entrance precede the automated verdict', as
   Object.assign(draft.initial, { status: 'passed', note: 'Both backgrounds match.' });
   await writeFile(join(cwd, notes[1]), JSON.stringify(sheet));
   assert.equal(desktop((await review('matching', ...notes)).rows).initial.result, 'agreement');
+  await writeFile(screenshot, 'different pixels');
+  await assert.rejects(review('changed-image', ...notes), /stale/i);
+  await rm(screenshot);
+  await assert.rejects(review('missing-image', ...notes), /stale/i);
+  await writeFile(screenshot, 'original pixels');
   await writeFile(planPath, JSON.stringify(plan, null, 2));
   await assert.rejects(review('changed-plan', ...notes), /stale/i);
   await writeFile(planPath, JSON.stringify(plan));

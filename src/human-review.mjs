@@ -12,7 +12,7 @@ const criteria = {
   focus: { phase: 'focus', prompt: 'Compare the visible focus treatment and its removal.' },
   'keyboard-focus': { prompt: 'Use Tab and Shift+Tab. Check order, visibility and focus return.' },
   gestures: { profile: 'mobile', prompt: 'Try permitted taps and swipes. Describe feedback and recovery.' },
-  'art-direction': { prompt: 'Compare framing, crop, lighting, perspective and visual weight.' },
+  'art-direction': { state: 'initial', prompt: 'Compare framing, crop, lighting, perspective and visual weight. Only crop position is measured here.' },
   'wheel-reveal': { phase: 'wheelReveal', profile: 'desktop', prompt: 'If permitted, compare the opening at rest and after one wheel input.' },
 };
 
@@ -60,7 +60,12 @@ function readNotes(sheet, notes) {
 function machineResult(report, { profile, criterion }) {
   const { state, phase } = criteria[criterion];
   if (!state && !phase) return { status: 'unsupported' };
-  const matches = row => row.profile === profile && (state ? row.state === state : row.phase === phase);
+  const matches = row => {
+    if (row.profile !== profile) return false;
+    if (phase) return row.phase === phase;
+    const crop = ['cropXPercent', 'cropYPercent'].includes(row.property);
+    return row.state === state && crop === (criterion === 'art-direction');
+  };
   const checks = (state ? report.checks : report.journeys ?? []).filter(matches);
   const excluded = state ? report.excluded.filter(matches).map(({ role, property, excludeReason }) =>
     ({ role, property, excludeReason })) : [];

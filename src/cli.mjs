@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
 import { requireCoreCapture, requireCoreProfiles, unsupportedJourney } from './capture-scope.mjs';
-import { captureGaps, profilesFor, startAttempt } from './attempt.mjs';
+import { captureGaps, profilesFor, screenshotDigests, startAttempt } from './attempt.mjs';
 import { compare, fingerprint, portableBrief } from './style.mjs';
 
 const usage = `Usage:
@@ -63,7 +63,10 @@ async function humanReview(directory, options) {
   const plan = JSON.parse(planBytes);
   requireCoreProfiles(plan?.journeys?.profiles);
   const candidate = await decodeEvidence(candidateBytes);
-  const binding = { planSha256: sha256(planBytes), candidateSha256: sha256(candidateBytes) };
+  const binding = {
+    planSha256: sha256(planBytes), candidateSha256: sha256(candidateBytes),
+    screenshots: await screenshotDigests(directory),
+  };
   const result = options.notes
     ? reconcile(plan, candidate, binding, JSON.parse(await readFile(options.notes, 'utf8')))
     : worksheet(plan, binding);
@@ -222,7 +225,7 @@ async function main() {
   if (values.notes !== undefined && (command !== 'human-review' || !values.notes.trim())) throw new Error(usage);
   if (command === 'human-review') {
     if (positionals.length !== 2 || !input.trim() || !values.plan?.trim() || !values.out?.trim() ||
-        tokens.filter(token => token.kind === 'option').length !== (values.notes ? 3 : 2)) throw new Error(usage);
+        tokens.filter(({ kind }) => kind === 'option').length !== (values.notes ? 3 : 2)) throw new Error(usage);
     return console.log(await humanReview(input, values));
   }
   if ((values['wheel-reveal'] || values['mobile-opening']) && !['extract', 'compare'].includes(command)) throw new Error(usage);

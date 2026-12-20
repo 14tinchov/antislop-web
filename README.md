@@ -647,7 +647,7 @@ Read `runs/compared/reconciliation.json` by profile and criterion. A match
 covers only the measured checks. For example, a visible focus treatment does
 not verify keyboard navigation. Unsupported checks retain the human note.
 Neither file grants approval. Keep both out of exports and generator inputs.
-If the bytes of the plan or `evidence.json.gz` change, start a new worksheet.
+Start a new worksheet if the plan, `evidence.json.gz`, or any capture screenshot changes.
 
 ### Correct a measured difference
 
