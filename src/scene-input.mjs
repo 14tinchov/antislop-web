@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'probe-v2';
+export const targetSelection = 'probe-v3';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 function inventory() {
@@ -22,6 +22,12 @@ function inventory() {
       if (getComputedStyle(el).position === 'fixed') return el;
     }
   }
+  function textBlock(el, root) {
+    for (; el && el !== root && el !== document.body; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (style.float === 'none' && style.display !== 'inline' && style.display !== 'contents') return el;
+    }
+  }
   const pageText = [];
   const content = new Map(roots.map(root => [root, new Set()]));
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -29,9 +35,9 @@ function inventory() {
     const el = node.parentElement;
     if (!node.data.trim() || el.closest(`${secondary},header,nav,script,style`)) continue;
     const root = owner(node);
-    if (root === doc && !fixedLayer(el)) pageText.push(node);
-    const block = el.closest('section,footer,p,article,div');
-    content.get(root).add(block && block !== root && owner(block) === root ? block : node);
+    const block = textBlock(el, root);
+    if (root === doc && !fixedLayer(el)) pageText.push({ node, block });
+    content.get(root).add(block && block.scrollHeight <= block.clientHeight ? block : node);
   }
   const box = node => {
     if (node.nodeType !== Node.TEXT_NODE) return node.getBoundingClientRect();
@@ -42,7 +48,7 @@ function inventory() {
   const groups = roots.map(root => [...content.get(root)].filter(node => box(node).height > 0));
   const layers = roots.slice(1).filter(root => !root.closest(secondary) && fixedLayer(root));
   const documentRange = doc.scrollHeight - doc.clientHeight;
-  function behind(node, layer) {
+  function behind({ node, block }, layer) {
     const surface = box(layer);
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -57,12 +63,15 @@ function inventory() {
     const rects = [...range.getClientRects()];
     if (!rects.length) return false;
     if (rects.some(rect => rect.bottom > innerHeight || covered(rect, node.parentElement))) return true;
-    const block = node.parentElement.closest('section,article,p,div');
     if (!block || block.contains(layer)) return false;
+    for (const child of block.children) {
+      const style = getComputedStyle(child);
+      if (style.position !== 'static' || (style.float === 'none' && !['inline', 'contents'].includes(style.display))) return false;
+    }
     const rect = box(block);
     return rect.bottom >= innerHeight && covered(rect, block);
   }
-  const panels = new Set(layers.filter(layer => documentRange > 0 && pageText.some(node => behind(node, layer))));
+  const panels = new Set(layers.filter(layer => documentRange > 0 && pageText.some(text => behind(text, layer))));
   const competing = layers.some(layer => !panels.has(layer));
   const targets = roots.map((root, i) => {
     const { x, y, width, height } = box(root);

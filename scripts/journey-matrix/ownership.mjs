@@ -119,6 +119,10 @@ const spanShell = {
   html: wrapper.html.replace('<header>', '<span style="display:block;height:48px;position:relative;z-index:1">')
     .replace('</header>', '</span>'),
 };
+const inlineShell = {
+  name: 'inline-title-shell', expected: 'main',
+  html: spanShell.html.replace('display:block;height:48px;', ''),
+};
 const footerShell = {
   name: 'wrapped-footer', expected: 'main', range: 424, documentRange: 24,
   html: `<!doctype html><meta name="viewport" content="width=device-width"><style>
@@ -167,7 +171,7 @@ const offsetPanel = {
 };
 let shell;
 try {
-  for (const fixture of [spanShell, footerShell, tallShell, ...panels, alignedPanel, offsetPanel, divShell, emptyShell, ...cases]) {
+  for (const fixture of [spanShell, inlineShell, footerShell, tallShell, ...panels, alignedPanel, offsetPanel, divShell, emptyShell, ...cases]) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (fixture.name === 'combined-shell-visible') shell = rows[0].trace;
     for (const [i, mode] of modes.entries()) {
