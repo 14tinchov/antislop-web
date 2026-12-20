@@ -4,7 +4,7 @@ import { compositionSources, firstViewComposition, openingImageCrop } from './vi
 import { entryPlan, compareEntry } from './entry-checks.mjs';
 import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
-import { ambientObservation } from './portable-spec.mjs';
+import { ambientObservation, portableLettering } from './portable-spec.mjs';
 import { classifyWheelReveal, portableReveal, revealVersion } from './wheel-reveal.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
@@ -201,10 +201,46 @@ function videoDelivery(role, fallback, desktop) {
   };
 }
 
+function letteringPlan(run, heading, add) {
+  const type = run.typography;
+  const pair = portableLettering(type.lettering);
+  if (!pair) return;
+  const nodeState = heading?.state && type.status === 'sampled' && !type.scanCapped &&
+    isDeepStrictEqual(run.viewport, type.viewport) && Number.isFinite(type.viewportScale)
+    ? { ...heading.state, viewportScale: type.viewportScale } : null;
+  const { status, hierarchy, placement, primary, accent } = pair;
+  add('lettering', 'hierarchy', hierarchy, 0, nodeState);
+  add('lettering', 'wrap', placement && `${primary.lines}/${accent.lines} ${placement}`, 0, nodeState);
+  const plan = { status, nodeState };
+  for (const role of ['primary', 'accent']) {
+    const { medium, color, sizePx, style, weight } = pair[role];
+    add('lettering', `${role}Color`, color, 0, nodeState);
+    add('lettering', `${role}SizePx`, sizePx, 1, nodeState);
+    add('lettering', `${role}Style`, style, 0, nodeState);
+    add('lettering', `${role}Weight`, weight, 0, nodeState);
+    plan[role] = { medium, face: type.lettering[role].face ?? null };
+  }
+  return plan;
+}
+
+function letteringDelivery(expected, actual) {
+  const comparable = expected.nodeState && isDeepStrictEqual(expected.nodeState, actual?.nodeState);
+  const outcome = (a, b) => !a || !b ? 'unverified' : a === b ? 'matched' : 'substituted';
+  const result = { humanReview: !comparable || expected.status !== 'measured' || actual.status !== 'measured' };
+  for (const role of ['primary', 'accent']) {
+    const requested = expected[role].medium;
+    const delivered = comparable ? actual[role].medium : null;
+    result[role] = { requested, delivered, medium: outcome(requested, delivered),
+      face: outcome(expected[role].face, comparable && actual[role].face) };
+  }
+  return result;
+}
+
 export function visualPlan(evidence, holdout) {
   const checks = [];
   const contexts = {};
   const media = {};
+  const lettering = {};
   for (const profile of ['desktop', 'tablet', 'mobile']) {
     const run = evidence.runs?.[profile];
     if (!run && !evidence.settings?.profiles?.[profile]) continue;
@@ -249,6 +285,10 @@ export function visualPlan(evidence, holdout) {
       if (!matches.length) continue;
       const node = matches.length === 1 ? matches[0] : null;
       const state = structuredClone(node?.state ?? null);
+      if (role === 'h1' && run.typography?.lettering) {
+        const pair = letteringPlan(run, node, add);
+        if (pair) lettering[profile] = pair;
+      }
       geometry.forEach((key, i) => add(role, key, node?.box?.[i], 1, state));
       add(role, 'backgroundColor', node?.paint?.backgroundColor, 0, state);
       if (role === 'img' || role === 'video') {
@@ -256,6 +296,7 @@ export function visualPlan(evidence, holdout) {
         continue;
       }
       for (const key of typography) {
+        if (role === 'h1' && lettering[profile] && key === 'fontFamily') continue;
         const value = node?.type?.[key];
         const px = /^-?\d+(?:\.\d+)?px$/.test(value);
         add(role, key, px ? parseFloat(value) : value, px ? 1 : 0, state);
@@ -266,6 +307,7 @@ export function visualPlan(evidence, holdout) {
     }
   }
   const plan = { version: 1, contexts, checks };
+  if (Object.keys(lettering).length) plan.lettering = lettering;
   if (Object.keys(media).length) plan.media = media;
   if (holdout) plan.journeys = reserveJourneys(evidence, holdout, contexts);
   return plan;
@@ -308,6 +350,13 @@ export function compareVisual(plan, candidateEvidence) {
     checks.push({ ...check, actual, status: passed ? 'passed' : 'failed' });
   }
   const report = { version: 1, checks, excluded };
+  if (plan.lettering) {
+    report.lettering = {};
+    for (const [profile, expected] of Object.entries(plan.lettering)) {
+      const comparable = candidate.contexts[profile] && isDeepStrictEqual(plan.contexts[profile], candidate.contexts[profile]);
+      report.lettering[profile] = letteringDelivery(expected, comparable ? candidate.lettering?.[profile] : null);
+    }
+  }
   if (plan.media) {
     report.media = {};
     for (const [profile, request] of Object.entries(plan.media)) {

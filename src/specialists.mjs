@@ -395,6 +395,7 @@ export function specialistPrompt(brief, report) {
       ? { inputPx: action.inputPx, prevented: action.event?.defaultPrevented, ...action.trace.at(-1) }
       : 'not-tested';
     return [[name, { viewport: style.viewport, screens: profile.pageHeightInScreens, tone, colors, typography, openingTypography,
+      ...(style.lettering && { lettering: style.lettering }),
       ...(style.layout && { layout: style.layout }),
       complexGraphics: profile.complexGraphics,
       ...(profile.singleScreen && {singleScreen:true}),

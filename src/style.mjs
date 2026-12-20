@@ -6,7 +6,7 @@ import { compareTypography, portableTypography } from './typography.mjs';
 import { compareVisual, firstViewComposition, openingLayout } from './visual.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { journeyGuidance } from './scroll-journey.mjs';
-import { ambientObservation, ambientRole } from './portable-spec.mjs';
+import { ambientObservation, ambientRole, portableLettering } from './portable-spec.mjs';
 import { classifyWheelReveal, portableReveal, revealInstructions } from './wheel-reveal.mjs';
 
 const profileNames = ['desktop', 'tablet', 'mobile'];
@@ -82,6 +82,7 @@ function profile(run, name, identify) {
   const openingTiming = openingAnimationFacts(run).examples;
   const singleScreen = singleScreenFact(run, name);
   const layout = openingLayout(run, identify);
+  const lettering = run.fontsReady && portableLettering(run.typography?.lettering);
   const visual = layout && run.visual?.initial?.composition
     ? { ...run.visual, initial: { ...run.visual.initial, composition: firstViewComposition(run) } }
     : run.visual;
@@ -90,6 +91,7 @@ function profile(run, name, identify) {
     viewport: run.viewport,
     typography,
     openingTypography: portableTypography(run),
+    ...(lettering && { lettering }),
     editorialState: {
       consent: consentFact(run.consent), compositing: compositingFacts(run), paintedContrast: portablePaintedContrast(run.paintedContrast),
       navigation: navigationFact(run.navigation), controlResponses: controlResponses(run.interactions, name), ...(singleScreen && { singleScreen }),
@@ -167,6 +169,7 @@ export function portableBrief(measured) {
       })]));
     return [name, {
       typography, openingTypography: run.openingTypography, viewport: run.viewport,
+      ...(run.lettering && { lettering: run.lettering }),
       ...(run.layout && { layout: run.layout }),
       ...(run.editorialState && { editorialState: run.editorialState }),
       colors: Object.fromEntries(Object.entries(run.colors).map(([role, list]) => [role, list.map(x => x.value)])),
@@ -260,8 +263,16 @@ export function cropInstructions(profiles) {
   ];
 }
 
+export function letteringInstructions(profiles) {
+  if (!Object.values(profiles).some(run => run.lettering)) return [];
+  return [
+    'Keep the opening lettering distinct in each measured profile. Set the new words in the primary and accent roles. Preserve their size hierarchy, weight, slant, tracking, line breaks, placement and separate colors. Check the rendered wrapping at each width.',
+    'Use a licensed substitute with similar proportions or original, accessible SVG lettering. Disclose each substitution. Never trace the reference glyphs or distribute its fonts. Request human review for ambiguous lettering, mixed faces or SVG artwork. A matching box does not establish a visual match.',
+  ];
+}
+
 export function openingInstructions(profiles) {
-  const instructions = [];
+  const instructions = letteringInstructions(profiles);
   if (Object.values(profiles).some(run => run.layout)) instructions.push(
     'For each profile, preserve the opening layout proportions, alignment axes, margins, grid and overlaps. The box and clipped fields give [x, y, width, height] in CSS px relative to the viewport before and after clipping to the screen, respectively. viewportPct expresses the full box as percentages of the viewport. Negative insets indicate overflow. The order field ranks leading edges along each axis and allows ties. The overlaps field measures on-screen intersections, not occlusion or layer order. sharedWith means the media forms the background of another role rather than a separate element. Boxes do not measure painted area. Rendered pixels describe the whole view, not an individual role. If ambiguous is true, do not assume the same candidate appears in another profile.',
   );
