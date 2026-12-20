@@ -80,9 +80,16 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
     function solidColor(element, value) {
       for (let node = element; node; node = node.parentElement) {
         const css = getComputedStyle(node);
-        if (css.filter !== 'none' || css.opacity !== '1' || css.mixBlendMode !== 'normal' || css.maskImage !== 'none') return null;
+        if (css.filter !== 'none' || css.opacity !== '1' || css.mixBlendMode !== 'normal' ||
+            css.maskImage !== 'none' || css.clipPath !== 'none') return null;
       }
       return value;
+    }
+    function alignment({ textAlign, direction }) {
+      if (textAlign === 'center') return 'center';
+      const fromRight = textAlign === 'right' || (textAlign === 'start' && direction === 'rtl') ||
+        (textAlign === 'end' && direction === 'ltr');
+      return fromRight ? 'right' : 'left';
     }
     function part(node, id) {
       const svg = node instanceof SVGSVGElement;
@@ -105,6 +112,7 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
       if (css.writingMode !== 'horizontal-tb') return;
       nodes[id] = text;
       return { id, medium: 'text', color: solidColor(element, css.webkitTextFillColor), sizePx: px(css.fontSize),
+        anchor: alignment(css.display === 'inline' ? getComputedStyle(heading) : css),
         left: Math.min(...rects.map(rect => rect.left)), right: Math.max(...rects.map(rect => rect.right)),
         style: css.fontStyle, weight: Number(css.fontWeight), lineHeightPx: px(css.lineHeight),
         trackingPx: css.letterSpacing === 'normal' ? 0 : px(css.letterSpacing),
@@ -113,12 +121,8 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
     }
     const primary = part(parts[0], 'primary'), accent = part(parts[1], 'accent');
     if (!primary || !accent) return;
-    const { textAlign, direction } = getComputedStyle(heading);
-    const fromRight = textAlign === 'right' || (textAlign === 'start' && direction === 'rtl') ||
-      (textAlign === 'end' && direction === 'ltr');
-    const anchor = textAlign === 'center' ? 'center' : fromRight ? 'right' : 'left';
     const children = parts.filter(node => node instanceof Element).map(child => Array.prototype.indexOf.call(elements, child));
-    return { primary, accent, anchor, children };
+    return { primary, accent, anchor: alignment(getComputedStyle(heading)), children };
   }
   const pair = lettering();
   const samples = Object.fromEntries(Object.entries(roles).map(([role, found]) => {

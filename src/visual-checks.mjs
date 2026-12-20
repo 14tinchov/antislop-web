@@ -211,13 +211,16 @@ function letteringPlan(run, heading, add) {
   const { status, hierarchy, placement, primary, accent } = pair;
   add('lettering', 'hierarchy', hierarchy, 0, nodeState);
   add('lettering', 'wrap', placement && `${primary.lines}/${accent.lines} ${placement}`, 0, nodeState);
-  const { anchor, primary: first, accent: second } = type.lettering;
-  function position({ left, right }) {
+  const { primary: first, accent: second } = type.lettering;
+  function position({ left, right, anchor }) {
     return anchor === 'center' ? (left + right) / 2 : anchor === 'right' ? right : left;
   }
   if (placement === 'inline') {
-    add('lettering', 'inlineX', position({ left: Math.min(first.left, second.left),
+    add('lettering', 'inlineX', position({ anchor: type.lettering.anchor, left: Math.min(first.left, second.left),
       right: Math.max(first.right, second.right) }), 1, nodeState);
+    if (first.lines === 1 && second.lines === 1) {
+      add('lettering', 'gapPx', Math.max(second.left - first.right, first.left - second.right), 1, nodeState);
+    }
   } else if (placement === 'stacked') {
     add('lettering', 'primaryX', position(first), 1, nodeState);
     add('lettering', 'accentX', position(second), 1, nodeState);

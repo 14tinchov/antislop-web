@@ -108,6 +108,15 @@ test('the new copy keeps the measured roles without exporting the words or priva
   assert.deepEqual(resized.checks.filter(row => row.status === 'failed'), []);
   const displaced = compareVisual(left, await capture(page, replacement, `${nested} h1 { text-indent: 90px }`));
   assert.equal(rows(displaced).inlineX, 'failed');
+  const separated = compareVisual(left, await capture(page, replacement, `${nested} em { position: relative; left: 90px }`));
+  assert.equal(rows(separated).gapPx, 'failed');
+  const centeredAccent = 'em { text-align: center }';
+  const stacked = visualPlan(await capture(page, '<span>A</span><em>Red</em>', centeredAccent));
+  const wider = compareVisual(stacked, await capture(page, '<span>A</span><em>Cherry red</em>', centeredAccent));
+  assert.equal(rows(wider).accentX, 'passed');
+  const clipped = compareVisual(plan, await capture(page, next, 'em { clip-path: inset(50%) }'));
+  assert.equal(rows(clipped).accentColor, 'unverified');
+  assert.equal(clipped.lettering.desktop.humanReview, true);
   const moving = await capture(page, next, 'body { animation: grow 5s infinite } @keyframes grow { to { transform: scale(.9) } }');
   assert.equal(rows(compareVisual(plan, moving)).hierarchy, 'unverified');
 });
