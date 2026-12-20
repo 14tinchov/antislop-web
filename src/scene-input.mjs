@@ -17,9 +17,14 @@ function inventory() {
     return doc;
   };
   const secondary = 'aside,dialog,[role=dialog],[role=alertdialog],[aria-modal=true]';
-  const content = [...document.querySelectorAll('section,footer,p,article')].filter(el => !el.closest(secondary));
-  for (const el of document.querySelectorAll('body,main')) {
-    for (const node of el.childNodes) if (node.nodeType === Node.TEXT_NODE && node.data.trim()) content.push(node);
+  const content = new Map(roots.map(root => [root, new Set()]));
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const el = node.parentElement;
+    if (!node.data.trim() || el.closest(`${secondary},header,nav,script,style`)) continue;
+    const root = owner(node);
+    const block = el.closest('section,footer,p,article,div');
+    content.get(root).add(block && block !== root && owner(block) === root ? block : node);
   }
   const box = node => {
     if (node.nodeType !== Node.TEXT_NODE) return node.getBoundingClientRect();
@@ -27,7 +32,8 @@ function inventory() {
     range.selectNodeContents(node);
     return range.getBoundingClientRect();
   };
-  const groups = roots.map(root => content.filter(node => owner(node) === root && box(node).height > 0));
+  const groups = roots.map(root => [...content.get(root)].filter(node => box(node).height > 0));
+  const competing = roots.slice(1).some(root => !root.closest(secondary));
   const targets = roots.map((root, i) => {
     const { x, y, width, height } = box(root);
     const max = root.scrollHeight - root.clientHeight;
@@ -39,7 +45,7 @@ function inventory() {
   });
   function exposed(node, root) {
     const rect = box(node);
-    if (root === doc && rect.bottom <= 0) return true;
+    if (root === doc && rect.bottom <= 0) return !competing;
     const directText = node.nodeType === Node.TEXT_NODE;
     const el = directText ? node.parentElement : node;
     const y = rect.bottom - 1;
@@ -154,7 +160,10 @@ export async function exploreScene(context, target, { allowProbes, createProbeCo
     }
     signal.throwIfAborted();
     const matches = probes.filter(p => p.result === 'verified');
-    return matches.length === 1 ? { probes, opening, key: matches[0].key } : { probes, reason: 'unresolved' };
+    if (matches.length !== 1) return { probes, reason: 'unresolved' };
+    const winner = candidates.find(t => t.key === matches[0].key);
+    if (winner.index === 0 && probes.some(p => p.result === 'unconfirmed')) return { probes, reason: 'unresolved' };
+    return { probes, opening, key: winner.key };
   } catch {
     return { probes, reason: signal.aborted ? 'timeout' : 'probe-failed' };
   }
@@ -162,7 +171,7 @@ export async function exploreScene(context, target, { allowProbes, createProbeCo
 
 export async function sceneTarget(page, x, y, binding) {
   const scene = await inspect(page);
-  const candidates = scene.targets.filter(t => t.candidate && t.content);
+  const candidates = scene.targets.filter(t => t.candidate && (t.content || t.index !== 0));
   const matches = binding ? scene.targets.filter(t => t.key === binding.key) : candidates;
   const reason = binding?.reason ?? (binding && binding.opening !== scene.opening ? 'changed' :
     matches.length !== 1 ? 'unresolved' : null);
@@ -244,6 +253,7 @@ function supported(trace) {
         new Set(o.probeKeys).size !== o.probes.length ||
         !o.probes.every((p, i) => p?.opening === o.opening && p.key === o.probeKeys[i] && provenProbe(p))) return false;
     const verified = o.probes.filter(p => p.result === 'verified');
+    if (o.root === 'document' && o.probes.some(p => p.result === 'unconfirmed')) return false;
     if (verified.length !== 1 || verified[0].key !== o.key || verified[0].steps[0].max !== rows[0]?.max) return false;
   } else if (o.candidates !== 1) return false;
   const [start] = o.observations, end = o.observations.at(-1);

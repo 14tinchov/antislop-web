@@ -112,9 +112,21 @@ async function recovery(orderedScroll) {
   console.log('Rejected flow-v9, retained tablet and reused the corrected profile offline.');
 }
 
+const wrapper = cases.find(f => f.name === 'transparent-wrapper');
+const divShell = {
+  name: 'generic-content',
+  expected: 'main',
+  html: wrapper.html.replace('Application title', '<p style="margin:0">Application title</p>')
+    .replaceAll('<section', '<div style="height:400px"').replaceAll('</section>', '</div>'),
+};
+const emptyShell = {
+  name: 'unproven-competitor',
+  expected: 'partial',
+  html: divShell.html.replace('First section', '').replace('Final section', ''),
+};
 let shell;
 try {
-  for (const fixture of cases) {
+  for (const fixture of [divShell, emptyShell, ...cases]) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (fixture.name === 'combined-shell-visible') shell = rows[0].trace;
     for (const [i, mode] of modes.entries()) {
