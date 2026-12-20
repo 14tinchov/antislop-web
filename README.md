@@ -225,6 +225,11 @@ Check `profiles.mobile.heroMotion` in `coverage` and the role intervals in
 or truncated samples can leave timing unverified. An empty track list does
 not prove the page was static.
 
+The mobile check looks for changes in contrast inside the text bounds.
+Low contrast or an unresolved overlay can leave timing unverified. The
+check also withholds timing if the page exceeds its 2,000-element inspection
+limit.
+
 To check whether a downward wheel gesture replaces a desktop opening panel
 without moving the document, add `--wheel-reveal` to `extract` and each
 `compare` command. Use this option only with permission for three additional

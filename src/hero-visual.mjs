@@ -58,6 +58,27 @@ export async function captureReducedAmbient(page) {
   return ambientEvidence(frames);
 }
 
+function textEdgesChanged(first, middle, last, [x, y, width, height]) {
+  const right = Math.min(first.width, Math.floor(x + width));
+  const bottom = Math.min(first.height, Math.floor(y + height));
+  let edges = 0;
+  for (let row = Math.max(0, Math.ceil(y)); row < bottom; row++) {
+    for (let col = Math.max(0, Math.ceil(x)); col + 1 < right; col++) {
+      const offset = 4 * (row * first.width + col);
+      for (let i = offset; i < offset + 3; i++) {
+        const before = first.data[i] - first.data[i + 4];
+        const during = middle.data[i] - middle.data[i + 4];
+        const after = last.data[i] - last.data[i + 4];
+        if (Math.min(before, after) + 8 < during && during < Math.max(before, after) - 8) {
+          if (++edges >= 3) return true;
+          break;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 function mobileEntry(frames, shots, opening, viewport) {
   const trace = { status: 'sampled', entryOnly: true, frames, dom: { opening, openingCount: opening.length } };
   const first = PNG.sync.read(shots[0].png);
@@ -66,7 +87,8 @@ function mobileEntry(frames, shots, opening, viewport) {
     const image = PNG.sync.read(shots[i].png);
     const sample = opening.findLast(row => row.ms <= frames[i].before.ms);
     frames[i].painted = (sample?.targets ?? []).filter(target => target.exposed &&
-      target.paintBoxes.every(box => paintedDifference(first, image, box, viewport, last) > 0)).map(target => target.id);
+      target.paintBoxes.every(box => paintedDifference(first, image, box, viewport, last) > 0 &&
+        (target.role !== 'text' || textEdgesChanged(first, image, last, box)))).map(target => target.id);
   }
   if (shots.some(shot => !shot.origin || shot.origin !== shots[0].origin) ||
     openingSequence({ heroVisual: trace, viewport }).status !== 'sampled') trace.status = 'partial';

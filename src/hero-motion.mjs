@@ -91,6 +91,22 @@ export async function installHeroMotion(page, checkExposure = false) {
       });
     }
 
+    function unresolvedCover() {
+      const elements = document.getElementsByTagName('*');
+      if (elements.length > 2000) return true;
+      for (const element of elements) {
+        if (getComputedStyle(element).pointerEvents === 'none') {
+          const rect = element.getBoundingClientRect();
+          if (rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight) return true;
+        }
+        for (const pseudo of ['::before', '::after']) {
+          const style = getComputedStyle(element, pseudo);
+          if (style.content !== 'none' && style.pointerEvents === 'none') return true;
+        }
+      }
+      return false;
+    }
+
     function measure() {
       const measured = [];
       for (const [id, { element, role, graphic }] of targets) {
@@ -103,7 +119,8 @@ export async function installHeroMotion(page, checkExposure = false) {
           opacity: round(Number(style.opacity)),
           visible: style.visibility === 'visible' && style.display !== 'none',
           ...(checkExposure && {
-            exposed: paint.length > 0 && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+            exposed: paint.length > 0 && (role !== 'text' || !style.webkitTextFillColor.endsWith(', 0)')) &&
+              element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
               paint.every(box => exposed(element, box, role)),
             paintBoxes: paint.map(boxOf),
           }),
@@ -122,15 +139,7 @@ export async function installHeroMotion(page, checkExposure = false) {
       if (!hitTesting) return measure();
       document.adoptedStyleSheets.push(hitTesting);
       try {
-        for (const element of document.querySelectorAll('[style]')) {
-          if (element.style.getPropertyPriority('pointer-events') !== 'important' ||
-            getComputedStyle(element).pointerEvents !== 'none') continue;
-          const rect = element.getBoundingClientRect();
-          if (rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight) {
-            return { ...measure(), ambiguousPaint: true };
-          }
-        }
-        return measure();
+        return unresolvedCover() ? { ...measure(), ambiguousPaint: true } : measure();
       } finally {
         document.adoptedStyleSheets.pop();
       }

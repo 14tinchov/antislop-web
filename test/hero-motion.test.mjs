@@ -36,7 +36,7 @@ test('mobile entry measures the visible stagger without a scroll journey', async
     const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
       <style>
         body { margin: 0; height: 200vh }
-        div { width: 150px; height: 100px; background: black }
+        div { width: 150px; height: 100px; background: black; color: white }
         ${wide ? 'div:first-child { width: 360px; background: white; color: black } aside { width: 150px }' : ''}
         @media (max-width: 500px) and (prefers-reduced-motion: no-preference) {
           div { animation: show 600ms linear ${reverse ? 700 : 350}ms both }
@@ -45,10 +45,18 @@ test('mobile entry measures the visible stagger without a scroll journey', async
         @keyframes show { from { opacity: 0 } to { opacity: 1 } }
         ${stationary ? 'div { animation: none }' : ''}
         @keyframes cover { from { background: white } to { background: blue } }
-        ${cover ?? 'aside'} {
+        ${cover === 'transparent' ? `
+          div:first-child { color: transparent; background: transparent }
+          body { animation: cover 600ms linear 350ms both }
+        ` : cover === 'layer' ? `
+          @layer utilities {
+            html::after { content: ""; position: absolute; left: 0; top: 0; width: 150px; height: 100px;
+              pointer-events: none !important; animation: cover 600ms linear 350ms both }
+          }
+        ` : `${cover ?? 'aside'} {
           content: ""; position: absolute; inset: 0 0 auto; height: 100px; background: white;
           ${stationary ? '' : 'pointer-events: none; animation: cover 600ms linear 350ms both'}
-        }
+        }`}
       </style>
       <div>PRIVATE</div><div></div>${cover === 'aside' ? `<aside ${inline ? 'style="pointer-events:none!important"' : ''}></aside>` : ''}
       <script>
@@ -123,6 +131,11 @@ test('mobile entry measures the visible stagger without a scroll journey', async
   const offCenter = await visit({ cover: 'aside', wide: true });
   assert.ok(offCenter.pixels.some(([red]) => red > 0 && red < 255));
   unsupported(offCenter);
+  for (const cover of ['layer', 'transparent']) {
+    const masked = await visit({ cover, wide: true });
+    assert.ok(masked.pixels.some(([red]) => red > 0 && red < 255));
+    unsupported(masked);
+  }
   for (const remove of [
     trace => trace.frames.pop(),
     trace => delete trace.frames,
