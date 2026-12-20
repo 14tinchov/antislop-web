@@ -1,0 +1,82 @@
+# Where the opening loses material and depth cues
+
+VIS-09 found the first identical representation of different openings at
+`export-spec` on the measurement-only path. The source screenshots still
+showed the difference. The installed package came from commit
+`11102a83bbd9d0a84549780b4882c92f0a736df0`. This experiment does not
+qualify a release.
+
+## Reproduce the comparison
+
+Run from the repository root with Node 20 or later and Playwright Chromium
+installed. Use a private temporary directory. The script prints its output
+directory and serves only the original fixture on loopback.
+
+```sh
+project=$(mktemp -d)
+archive=$(npm pack --silent --pack-destination "$project")
+npm install --prefix "$project" --ignore-scripts --no-audit --no-fund "$project/$archive"
+node scripts/check-material.mjs "$project/node_modules/antislop-web"
+```
+
+Inspect `summary.json` and the per-variant reports. The script checks the
+controls and reports differences. It does not require a future verifier
+to miss the defects.
+
+## Observations
+
+The fixture shades a beveled solid and a circular inset in WebGL. An orange
+strip crosses the inset. The matte variant removes only the reflection.
+The flat variant removes only the strip's cast shadow. Geometry, base colors,
+camera, light direction and occlusion stay fixed. The shadow changes local
+pixel brightness. This is a test of visible cues, not recovered 3D geometry.
+
+Chromium 145 used ANGLE Metal at device scale 1 and scroll position zero.
+Two runs gave the same pixel counts. Each count compares the entire settled
+frame with the reference at the same size.
+
+| Authored output | Changed pixels at 1440 × 900 | Changed pixels at 390 × 844 | Static checks per size |
+| --- | ---: | ---: | --- |
+| Identical | 0 | 0 | 6 passed |
+| Matte | 5,320 | 1,563 | 6 passed |
+| Flat | 9,936 | 3,042 | 6 passed |
+
+The independent browser probe repeated each frame without input, moved the
+pointer over the inset, then moved it out. Holds and returns matched the
+initial pixels exactly. Only the matte inset stayed still on pointer entry.
+The narrow viewport used a mouse, not a touch gesture. The forced fallback
+showed gray and remained unverified. If WebGL is unavailable on the reference,
+the script stops without a material verdict.
+
+## Stage evidence
+
+1. Each `extract` initial PNG matched the independent render pixel for pixel.
+   `renderedTone` in `src/visual.mjs` summarizes pixels as tones, swatches
+   and contrast. It does not identify a highlight or a cast shadow.
+2. `style.json` and `brief.json` retained aggregate differences. Removing
+   the reflection reduced the contrasting area from 9% to 8% on desktop
+   and from 10% to 9% on mobile. Removing the shadow raised the midtone
+   share from 8% to 9% and from 9% to 10%, respectively. Compare
+   `profiles.<profile>.visual.initial`, not the whole prompt. Even the
+   identical control had different sample times. `analyze --no-model`
+   skipped the art specialist. Its prompt is separate from `export-spec`.
+3. `exportSpec` in `src/cli.mjs` rebuilds the brief from evidence.
+   Without specialist responses, `projectProfile` in `src/portable-spec.mjs`
+   exports only media bounds, viewport proportions and page background
+   for this scene. It omits the rendered summary. Both negative controls
+   produced the same `portable-spec.json` bytes as the reference.
+4. `reuse` with the same brief produced byte-identical `handoff/prompt.md`
+   content across variants. No generator ran. The authored outputs isolate
+   verification and provide no evidence of generator failure.
+5. `visualPlan` in `src/visual-checks.mjs` checked two background colors
+   and the media box's center, width, top and height. The passes are valid
+   for those properties. Treating them as proof of material fidelity would
+   accept both defects. The static plan has no verdict on either cue.
+
+## Recommended follow-up
+
+Add one explicit `unverified` material and depth review item for a dominant
+opening canvas when the portable specification contains only its bounds.
+Carry that gap into the handoff so a reviewer knows to inspect the surface.
+Use these three controls to check that geometry alone never clears the item.
+This evidence does not justify a new renderer detector or a generator change.

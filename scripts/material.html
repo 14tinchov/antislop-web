@@ -1,0 +1,73 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body { margin:0; height:100vh; display:grid; place-items:center; background:#192432 }
+  canvas { width:min(80vw,64vh); aspect-ratio:1 }
+</style>
+<canvas></canvas>
+<script>
+const canvas = document.querySelector('canvas');
+canvas.width = canvas.height = canvas.clientWidth;
+const variant = location.pathname.slice(1);
+const gl = variant === 'unavailable' ? null : canvas.getContext('webgl', { preserveDrawingBuffer:true });
+if (!gl) {
+  canvas.style.background = 'gray';
+  document.title = 'unverified';
+} else {
+  const program = gl.createProgram();
+  for (const [type, source] of [
+    [gl.VERTEX_SHADER, 'attribute vec2 xy; void main(){ gl_Position=vec4(xy,0.,1.); }'],
+    [gl.FRAGMENT_SHADER, `
+      precision highp float;
+      uniform float size, offset, gloss, shadow;
+      void main(){
+        vec2 p = gl_FragCoord.xy / size * 2. - 1.;
+        vec2 q = abs(p) - vec2(.62,.48);
+        float d = length(max(q,0.)) + min(max(q.x,q.y),0.) - .13;
+        vec3 c = vec3(25.,36.,50.)/255.;
+        if(d<0.){
+          float z = clamp(-d/.085,0.,1.);
+          vec2 slope = normalize(max(q,.0001))*sign(p);
+          vec3 n = normalize(vec3(slope*(1.-z),z));
+          c = vec3(.42,.62,.75)*(.58+.45*dot(n,normalize(vec3(-.5,.8,.6))));
+          if(length(p)<.385){
+            c = vec3(.08,.18,.25) + .10*p.y;
+            float band = abs(p.x+.42*p.y+.11-offset);
+            c += gloss*.78*(1.-smoothstep(.01,.055,band));
+          }
+        }
+        if(d<0. && abs(p.y+.35)<.045) c *= 1.-.58*shadow;
+        if(abs(p.y+.27)<.045 && abs(p.x)<.92)
+          c = vec3(.94,.51,.24);
+        gl_FragColor = vec4(c,1.);
+      }`]
+  ]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+  const xy = gl.getAttribLocation(program, 'xy');
+  gl.enableVertexAttribArray(xy);
+  gl.vertexAttribPointer(xy, 2, gl.FLOAT, false, 0, 0);
+  const set = (key, value) => gl.uniform1f(gl.getUniformLocation(program, key), value);
+  set('size', canvas.width);
+  set('gloss', variant === 'matte' ? 0 : 1);
+  set('shadow', variant === 'flat' ? 0 : 1);
+  function draw(offset) {
+    set('offset', offset);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  draw(0);
+  canvas.onpointerenter = () => draw(.2);
+  canvas.onpointerleave = () => draw(0);
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  document.title = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'WebGL';
+}
+</script>
