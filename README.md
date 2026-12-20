@@ -228,7 +228,8 @@ not prove the page was static.
 The mobile check samples opacity changes. During a fade it temporarily hides
 and restores the target to check its contribution to the image. This costs
 two in-memory screenshots per target, up to seven targets in the same visit.
-Simultaneous fades can compete for a sample and leave timing unverified.
+Simultaneous fades can compete for a sample. Other running animations,
+including animated backgrounds and pseudo-elements, leave timing unverified.
 Low contrast or an unresolved overlay can leave timing unverified. The
 check also withholds timing if the page exceeds its 2,000-element inspection
 limit.

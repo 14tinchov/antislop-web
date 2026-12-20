@@ -48,9 +48,10 @@ test('mobile entry measures the visible stagger without a scroll journey', async
         @keyframes cover { from { background: white } to { background: blue } }
         ${empty ? 'div + div { background: transparent } body { animation: cover 600ms linear 700ms both }' : ''}
         ${backdrop ? `
-          body::before { content: ""; position: absolute; z-index: -1; inset: 0;
+          @keyframes stripes { from { opacity: 0; transform: translateX(-60px) } to { opacity: 1; transform: none } }
+          html::before { content: ""; position: absolute; z-index: -1; inset: 0;
             background: repeating-linear-gradient(90deg, black 0 4px, white 4px 8px);
-            animation: show 600ms linear ${backdrop === 'canvas' ? 700 : 350}ms both }
+            animation: stripes 600ms linear ${backdrop === 'canvas' ? 700 : 350}ms both }
           canvas { background: transparent }
           ${backdrop === 'filter' ? 'div:first-child { filter: opacity(0) }' : ''}
         ` : ''}

@@ -94,6 +94,13 @@ export async function installHeroMotion(page, checkExposure = false) {
     }
 
     function unresolvedCover() {
+      for (const animation of document.getAnimations()) {
+        if (animation.playState !== 'running' && !animation.pending) continue;
+        const effect = animation.effect;
+        if (!effect || effect.pseudoElement || !ids.has(effect.target) || effect.target === document.body) return true;
+        if (effect.getKeyframes().some(frame => Object.keys(frame).some(key =>
+          !['offset', 'computedOffset', 'easing', 'composite', 'opacity'].includes(key)))) return true;
+      }
       const elements = document.getElementsByTagName('*');
       if (elements.length > 2000) return true;
       for (const element of elements) {
