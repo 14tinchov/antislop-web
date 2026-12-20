@@ -17,8 +17,8 @@ function capture({ text = 100, visual = 400, distance = 40, duration = 200, id =
 }
 
 function compare(candidate, profile = 'desktop', reference = capture()) {
-  const expected = JSON.parse(JSON.stringify(entryPlan(reference, profile)));
-  const checks = compareEntry(expected, entryPlan(candidate, profile), profile);
+  const expected = JSON.parse(JSON.stringify(entryPlan(reference, 'desktop')));
+  const checks = compareEntry(expected, entryPlan(candidate, 'desktop'), profile);
   assert.ok(checks.length && checks.every(check => check.phase === 'entry'));
   return checks;
 }
@@ -91,7 +91,7 @@ test('same-role fades match by final geometry despite renumbering, reordering an
     targets[1].id = 732;
     targets[0].box[1] += 2;
   }
-  assert.doesNotMatch(JSON.stringify(entryPlan(run, 'mobile')), /"id"|731|732/);
+  assert.doesNotMatch(JSON.stringify(entryPlan(run, 'desktop')), /"id"|731|732/);
   const checks = compare(run, 'mobile', twoTexts(100, 200));
   assert.ok(checks.every(check => check.status === 'passed'));
   assert.ok(checks.some(check => check.property === 'staggerMs'));

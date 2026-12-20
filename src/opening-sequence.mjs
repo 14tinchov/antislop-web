@@ -1,3 +1,5 @@
+import { mobileJitterMs as jitter, openingCadence, openingOffsets } from './hero-motion.mjs';
+
 const maxFrames = 34;
 const maxTargets = 144;
 const maxTracks = 32;
@@ -62,13 +64,37 @@ function timing(samples, first) {
   return result;
 }
 
-export function openingSequence(run) {
+function supportedMobileEntry({ frames, dom }, times, tracks, w, h) {
+  const { earlyMs, lateMs, switchMs, windowMs } = openingCadence;
+  if (times.length !== dom.openingCount || times[0] > earlyMs + jitter ||
+    times.at(-1) < windowMs - lateMs - jitter ||
+    times.some((ms, i) => i && ms - times[i - 1] > (ms < switchMs ? earlyMs : lateMs) + jitter)) return false;
+  const stable = sample => sample?.y === 0 && sample.clear === true &&
+    sample.viewport?.[0] === w && sample.viewport[1] === h && Number.isFinite(sample.ms);
+  if (!Array.isArray(frames) || frames.length !== openingOffsets.length ||
+    !frames.every((frame, i) => frame?.phase === 'entry' && frame.requestedY === null &&
+      frame.screenshot === `mobile-hero-entry-${i}.png` && stable(frame.before) && stable(frame.after) &&
+      frame.before.ms >= (i ? frames[i - 1].after.ms : 0) && frame.after.ms > frame.before.ms &&
+      Math.abs(frame.before.ms - openingOffsets[i]) <= lateMs + jitter)) return false;
+  return tracks.every(({ id, onsetMs, durationMs }) => {
+    const end = onsetMs[0] + durationMs[1];
+    return frames[0].after.ms <= onsetMs[0] && frames.at(-1).before.ms >= end &&
+      frames.some(({ before, after, painted, probe }) => before.ms >= onsetMs[0] && probe?.id === id &&
+        probe.endMs >= after.ms && probe.endMs <= end &&
+        Array.isArray(painted) && painted.includes(id));
+  });
+}
+
+export function openingSequence(run, profile) {
   if (!run?.heroVisual) return;
+  const mobile = profile === 'mobile' || run.heroVisual.entryOnly === true;
   const opening = run.heroVisual.dom?.opening;
   const unavailable = { status: 'unavailable', tracks: [] };
   if (!Array.isArray(opening) || !Array.isArray(run.viewport)) return unavailable;
   const [w, h] = run.viewport;
   if (![w, h].every(n => Number.isFinite(n) && n > 0)) return unavailable;
+  const inView = ({ opacity, x, y, width, height }) => opacity > 0 &&
+    width > 0 && height > 0 && x < w && y < h && x + width > 0 && y + height > 0;
 
   const times = [];
   const groups = new Map();
@@ -81,7 +107,7 @@ export function openingSequence(run) {
       partial = true;
       break;
     }
-    if (!viewport || frame.x === undefined) partial = true;
+    if (!viewport || frame.x === undefined || (mobile && frame.ambiguousPaint)) partial = true;
     const index = times.length;
     times.push(frame.ms);
     if (frame.targets.length > maxTargets) partial = true;
@@ -98,8 +124,10 @@ export function openingSequence(run) {
         continue;
       }
       if (!sample.supported) partial = true;
+      if (mobile && inView(sample.values) && !target.transparent && target.exposed !== true) partial = true;
       if (!groups.has(id)) groups.set(id, { role, start: index, rows: [] });
       const group = groups.get(id);
+      if (target.exposed) group.exposed = true;
       if (group.role !== role || group.start + group.rows.length !== index) {
         partial = true;
         continue;
@@ -111,9 +139,9 @@ export function openingSequence(run) {
 
   const changes = [];
   let observed = false;
-  for (const [id, { role, start, rows }] of groups) {
-    if (!rows.some(({ opacity, x, y, width, height }) => opacity > 0 &&
-      width > 0 && height > 0 && x < w && y < h && x + width > 0 && y + height > 0)) continue;
+  for (const [id, { role, start, rows, exposed }] of groups) {
+    if (!rows.some(inView)) continue;
+    if (mobile && !exposed) partial = true;
     observed = true;
     if (rows.length !== times.length) partial = true;
     const properties = new Set(rows.flatMap(row => Object.keys(row)));
@@ -139,5 +167,8 @@ export function openingSequence(run) {
     }
   }
   if (!observed || times.length < 2 || changes.length > maxTracks) partial = true;
+  if (mobile && (partial || !supportedMobileEntry(run.heroVisual, times, tracks, w, h))) {
+    return { status: 'partial', tracks: [] };
+  }
   return { status: partial ? 'partial' : 'sampled', windowMs: [times[0], times.at(-1)], tracks };
 }

@@ -44,6 +44,14 @@ node "$ENGINE/src/cli.mjs" extract "$URL" --out "$OUT"
 Add `--gesture-frames` to save images before and after a desktop wheel gesture
 and a mobile swipe. Scroll checkpoints do not show the full sequence.
 
+If the user requests mobile entrance timing and permits one extra mobile
+visit per capture, add `--mobile-opening` to `extract` and each `compare`.
+The extra visit saves timed screenshots without scroll, video, or retries.
+During fades it checks up to seven targets with two in-memory screenshots
+each, one with the target hidden and one after restoration.
+Repeat the flag on `--resume` to reuse compatible frames. A resume cannot
+add permission for a new capture mode.
+
 For the bundled example, run this instead:
 
 ```sh
@@ -61,8 +69,10 @@ node "$ENGINE/src/cli.mjs" coverage "$OUT"
 Report the absolute path to the existing `prompt.md` and `brief.json`.
 Summarize desktop and mobile coverage separately. Identify unverified
 states and distinguish them from states outside the requested scope.
-Timed hero frames and reduced-motion samples are desktop only. A measured
-mobile opening does not establish its motion.
+Check `profiles.mobile.heroMotion` separately from `profiles.mobile.opening`.
+Report only supported timing intervals from the mobile `openingSequence`.
+Missing, obscured, sparse, or truncated samples can leave timing unverified.
+Never copy desktop timing to mobile. Reduced-motion samples are desktop only.
 Keep screenshots and raw evidence private.
 
 **For a basic prompt or coverage request, stop here.** Do not run analysis,

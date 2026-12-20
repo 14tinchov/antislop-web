@@ -107,7 +107,7 @@ function profile(run, name, identify) {
     motion: {
       declaredTransitions: top(transitions, 6),
       observedChanges: top(run.checkpoints.flatMap(c => c.changes.flatMap(ch => Object.keys(ch.properties))), 6),
-      openingSequence: openingSequence(run),
+      openingSequence: openingSequence(run, name),
       ...(name === 'desktop' && run.heroVisual?.ambient && {
         ambient: { ...ambientObservation(run.heroVisual.ambient), reducedMotion: ambientObservation(run.reduced?.ambient) },
       }),

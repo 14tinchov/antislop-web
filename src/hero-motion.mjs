@@ -1,7 +1,9 @@
-export const openingCadence = { earlyMs: 65, lateMs: 200, switchMs: 1200 };
+export const openingCadence = { earlyMs: 65, lateMs: 200, switchMs: 1200, windowMs: 4000 };
+export const mobileJitterMs = 90;
+export const openingOffsets = [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, openingCadence.windowMs];
 
-export async function installHeroMotion(page) {
-  await page.addInitScript(({ earlyMs, lateMs, switchMs }) => {
+export async function installHeroMotion(page, checkExposure = false) {
+  await page.addInitScript(({ earlyMs, lateMs, switchMs, windowMs, checkExposure }) => {
     if (window !== window.top) return;
     const opening = [];
     const targets = new Map();
@@ -50,27 +52,99 @@ export async function installHeroMotion(page) {
         const effect = style.clipPath !== 'none' || style.clip !== 'auto' ||
           style.transform !== 'none' || style.animationName !== 'none' ||
           style.opacity !== '1' || style.overflowX !== 'visible' || style.overflowY !== 'visible';
-        const role = directText ? 'text' : 'visual';
+        const heading = checkExposure && element.matches('h1,h2,h3,h4,h5,h6,[role="heading"]') && /\S/.test(element.textContent);
+        const role = directText || heading ? 'text' : 'visual';
         if (!directText && !graphic && !substantial && !effect) continue;
         if (counts[role] >= limits[role]) continue;
         const id = nextId++;
         ids.set(element, id);
-        targets.set(id, { element, role, graphic });
+        targets.set(id, { element, role, graphic, heading });
         counts[role]++;
       }
     }
 
-    function snapshot() {
-      discover();
+    const hitTesting = checkExposure ? new CSSStyleSheet() : null;
+    hitTesting?.replaceSync('@layer { *, ::before, ::after { pointer-events: auto !important } }');
+
+    function textRects(element, heading) {
+      const range = document.createRange();
+      const rects = [];
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if ((!heading && node.parentElement !== element) || !/\S/.test(node.nodeValue)) continue;
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          if (rect.width && rect.height && rect.right > 0 && rect.bottom > 0 &&
+            rect.left < innerWidth && rect.top < innerHeight) rects.push({ rect, owner: node.parentElement });
+        }
+      }
+      return rects;
+    }
+
+    function exposed(element, rect, role) {
+      const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+      const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (hit !== element) return role !== 'text' && element.contains(hit);
+      // A pseudo-element hit resolves to its host, even when it covers the host's own text.
+      return !['::before', '::after'].some(pseudo => {
+        const style = getComputedStyle(element, pseudo);
+        return style.content !== 'none' && ['absolute', 'fixed'].includes(style.position);
+      });
+    }
+
+    function unresolvedCover() {
+      for (const animation of document.getAnimations()) {
+        if (animation.playState !== 'running' && !animation.pending) continue;
+        const effect = animation.effect;
+        if (!effect || effect.pseudoElement || !ids.has(effect.target) || effect.target === document.body) return true;
+        if (effect.getKeyframes().some(frame => Object.keys(frame).some(key =>
+          !['offset', 'computedOffset', 'easing', 'composite', 'opacity'].includes(key)))) return true;
+      }
+      const elements = document.getElementsByTagName('*');
+      if (elements.length > 2000) return true;
+      for (const element of elements) {
+        if (getComputedStyle(element).pointerEvents === 'none') {
+          const rect = element.getBoundingClientRect();
+          if (rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight) return true;
+        }
+        for (const pseudo of ['::before', '::after']) {
+          const style = getComputedStyle(element, pseudo);
+          if (style.content !== 'none' && style.pointerEvents === 'none') return true;
+        }
+      }
+      return false;
+    }
+
+    function targetSelector(id) {
+      let element = targets.get(id)?.element;
+      if (!element?.isConnected) return null;
+      const path = [];
+      while (element.parentElement) {
+        const index = Array.prototype.indexOf.call(element.parentElement.children, element);
+        path.unshift(`:nth-child(${index + 1})`);
+        element = element.parentElement;
+      }
+      return `:root > ${path.join(' > ')}`;
+    }
+
+    function measure() {
       const measured = [];
-      for (const [id, { element, role, graphic }] of targets) {
+      for (const [id, { element, role, graphic, heading }] of targets) {
         if (!element.isConnected) continue;
         const style = getComputedStyle(element);
         const rect = element.getBoundingClientRect();
+        const paint = checkExposure && role === 'text' ? textRects(element, heading) : [{ rect, owner: element }];
+        const transparent = checkExposure && !element.checkVisibility({ checkOpacity: true });
         measured.push({
           id, role, graphic, box: boxOf(rect),
           opacity: round(Number(style.opacity)),
           visible: style.visibility === 'visible' && style.display !== 'none',
+          ...(checkExposure && {
+            transparent,
+            exposed: !transparent && paint.length > 0 && paint.every(part => exposed(part.owner, part.rect, role)),
+            paintBoxes: paint.map(part => boxOf(part.rect)),
+          }),
           clip: clipOf(style),
           overflow: [style.overflowX, style.overflowY].map(value =>
             ['hidden', 'clip', 'scroll', 'auto'].includes(value)),
@@ -81,6 +155,17 @@ export async function installHeroMotion(page) {
         viewport: [innerWidth, innerHeight], targets: measured };
     }
 
+    function snapshot() {
+      discover();
+      if (!hitTesting) return measure();
+      document.adoptedStyleSheets.push(hitTesting);
+      try {
+        return unresolvedCover() ? { ...measure(), ambiguousPaint: true } : measure();
+      } finally {
+        document.adoptedStyleSheets.pop();
+      }
+    }
+
     const firstFrame = performance.now();
     let last = -Infinity;
     function record(now) {
@@ -89,13 +174,13 @@ export async function installHeroMotion(page) {
         opening.push(snapshot());
         last = now;
       }
-      if (elapsed < 4000 && opening.length < 34) requestAnimationFrame(record);
+      if (elapsed < windowMs && opening.length < 34) requestAnimationFrame(record);
     }
     requestAnimationFrame(record);
     Object.defineProperty(window, '__extractorHeroMotion', {
-      value: { opening, snapshot }
+      value: { opening, snapshot, ...(checkExposure && { targetSelector }) }
     });
-  }, openingCadence);
+  }, { ...openingCadence, checkExposure });
 }
 
 export async function readHeroMotion(page) {

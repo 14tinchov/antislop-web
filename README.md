@@ -214,6 +214,26 @@ mobile. They also sample opening motion and reduced motion on desktop.
 `--gesture-frames` saves images before and after a desktop wheel gesture
 and a mobile swipe. These images do not show the entire scroll sequence.
 
+To measure mobile entrance order and timing, add `--mobile-opening` to
+`extract` and to each `compare` command, including the independent reference.
+Allow one extra mobile visit per capture for timed screenshots and page
+measurements. This visit does not scroll, record video, or retry. The usual
+scroll checkpoints still run separately.
+
+Check `profiles.mobile.heroMotion` in `coverage` and the role intervals in
+`profiles.mobile.openingSequence` in `brief.json`. Missing, obscured, sparse,
+or truncated samples can leave timing unverified. An empty track list does
+not prove the page was static.
+
+The mobile check samples opacity changes. During a fade it temporarily hides
+and restores the target to check its contribution to the image. This costs
+two in-memory screenshots per target, up to seven targets in the same visit.
+Simultaneous fades can compete for a sample. Other running animations,
+including animated backgrounds and pseudo-elements, leave timing unverified.
+Low contrast or an unresolved overlay can leave timing unverified. The
+check also withholds timing if the page exceeds its 2,000-element inspection
+limit.
+
 To check whether a downward wheel gesture replaces a desktop opening panel
 without moving the document, add `--wheel-reveal` to `extract` and each
 `compare` command. Use this option only with permission for three additional
@@ -264,6 +284,8 @@ second command. If you used `--gesture-frames`, repeat it on resume.
 Repeat `--wheel-reveal` to keep compatible panel observations.
 Missing or stale panel evidence leaves that observation unverified without
 invalidating the rest of the capture.
+Repeat `--mobile-opening` to reuse compatible mobile frames. If the original
+capture did not allow the extra visit, start a new extraction instead.
 Start a separate authorized extraction to add gesture frames or to refresh
 a page that changed at the same URL.
 
@@ -303,7 +325,7 @@ Each state has a status and a reason:
 - `unverified` means the run requested the state but the evidence is missing
   or inconclusive. A persistent loader can leave the opening unverified.
 - `not-applicable` means the state was outside the recorded scope. For example,
-  mobile skips hover and timed hero frames even when the opening is measured.
+  mobile skips hover and, by default, timed hero frames.
 
 `next` recommends one measurement and explains the gap. It is `null` when
 there are no outstanding measurements. A successful command means the report
@@ -515,8 +537,9 @@ npm run style -- extract "$URL" --out runs/reference --gesture-frames
 ```
 
 `extract` and `compare` run locally. Both accept `--settle-ms`,
-`--screenshot-timeout-ms`, and `--gesture-frames`. Exit code 2 means incomplete
-capture coverage. Check the reported profiles before using the results.
+`--screenshot-timeout-ms`, `--gesture-frames`, and `--mobile-opening`.
+Exit code 2 means incomplete capture coverage. Check the reported profiles
+before using the results.
 
 The CLI, comparison reports, specialist instructions, response fields,
 and standalone and enriched prompts use English.
@@ -586,7 +609,7 @@ npm run --silent style -- visual-check runs/candidate --plan runs/journeys.json 
 ```
 
 Inspect `journeys` separately from `checks`. Each result names a profile and
-phase. Check desktop entry order and timing, focus, and controls where
+phase. Check entry order and timing per profile, focus, and controls where
 measured. Between entry samples, the check uses the range of the two
 neighboring values. It cannot distinguish curves within that range.
 A functional pass does not establish a visual match. A missing
@@ -597,8 +620,8 @@ Without `--holdout`, the plan and report cover static checks only.
 
 A human must compare motion and controls on both desktop and mobile.
 Watch each opening, scroll in both directions, and exercise the controls.
-The CLI does not record timed mobile hero frames or verify a full scroll
-sequence. Report any behavior you could not observe as unverified.
+The CLI samples mobile entry only with `--mobile-opening`. It does not verify
+a full scroll sequence. Report any behavior you could not observe as unverified.
 
 ### Correct a measured difference
 

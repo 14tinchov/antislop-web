@@ -1,4 +1,5 @@
 import { navigationFact } from './editorial-state.mjs';
+import { openingSequence } from './opening-sequence.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { unverifiedTarget } from './scene-input.mjs';
 import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
@@ -57,6 +58,10 @@ export function openingGap(run, size, viewportGap = profileViewportGap(run, size
   return null;
 }
 
+export function mobileOpeningGap(run) {
+  return openingSequence(run, 'mobile')?.status === 'sampled' ? null : 'Mobile opening timing is unverified. No complete entry sample.';
+}
+
 function gesture(probe, kind) {
   return probe?.status === 'sampled' && probe.input?.kind === kind && probe.event?.trusted === true &&
     probe.samples?.[0]?.ms === 0 && list(probe.samples).some(s => increasing(0, s?.ms) && Number.isFinite(s.scrollY)) &&
@@ -101,9 +106,11 @@ function assessProfile(name, run, settings, reveal) {
       'Ordered frames show scroll displacement.', 'No complete traversal with observed displacement.'),
     motion: phase(true, checkpoints.some(c => motionPair(c?.early, c?.late)),
       'Early and late readings share a checkpoint.', 'No timed checkpoint pair.'),
-    heroMotion: phase(desktop || (mobile && ordered), run?.heroVisual?.status === 'sampled' &&
-      paired(run.heroVisual.frames, f => f?.phase === 'entry' && f.screenshot && f.before?.ms),
-      'Timed hero frames recorded.', 'No complete timed hero frame pair.'),
+    heroMotion: mobile && settings.mobileOpening === true
+      ? state(true, 'Timed mobile opening frames recorded.', viewportGap || mobileOpeningGap(run))
+      : phase(desktop || (mobile && ordered), run?.heroVisual?.status === 'sampled' &&
+        paired(run.heroVisual.frames, f => f?.phase === 'entry' && f.screenshot && f.before?.ms),
+        'Timed hero frames recorded.', 'No complete timed hero frame pair.'),
     reducedMotion: phase(name === (settings.reducedMotionProfile ?? 'desktop'), motionPair(run?.reduced?.initial, run?.reduced?.settled),
       'Reduced-motion arrival and settled readings recorded.', 'No timed reduced-motion pair.'),
     motionVideo: phase(ordered && settings.motionVideo === true, video?.status === 'captured' && video.video &&

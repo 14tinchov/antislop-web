@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { installHeroMotion, readHeroMotion, sampleHeroScroll } from '../src/hero-motion.mjs';
+import { captureHeroVisual } from '../src/hero-visual.mjs';
+import { compareEntry, entryPlan } from '../src/entry-checks.mjs';
+import { openingSequence } from '../src/opening-sequence.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
@@ -14,6 +20,162 @@ function briefFor(opening, scroll = []) {
   };
   return portableBrief(fingerprint({ runs: { desktop } }));
 }
+
+test('mobile entry measures the visible stagger without a scroll journey', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const viewport = [390, 844];
+  async function visit({ reverse = false, reducedMotion = 'no-preference', cover, stationary = false,
+    inline = false, wide = false, wrapped = false, empty = false, backdrop } = {}) {
+    const out = await mkdtemp(join(tmpdir(), 'mobile-entry-'));
+    t.after(() => rm(out, { recursive: true, force: true }));
+    const context = await browser.newContext({
+      viewport: { width: viewport[0], height: viewport[1] }, isMobile: true, hasTouch: true, reducedMotion,
+    });
+    const events = [];
+    await context.exposeFunction('report', event => events.push(event));
+    const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <style>
+        body { margin: 0; height: 200vh }
+        div, canvas, h1 { width: 150px; height: 100px; background: black; color: white; margin: 0 }
+        ${wide ? 'div:first-child { width: 360px; background: white; color: black } aside { width: 150px }' : ''}
+        @media (max-width: 500px) and (prefers-reduced-motion: no-preference) {
+          div, canvas, h1 { animation: show 600ms linear ${reverse ? 700 : 350}ms both }
+          div + div, h1 + div, canvas { animation-delay: ${reverse ? 350 : 700}ms }
+        }
+        @keyframes show { from { opacity: 0 } to { opacity: 1 } }
+        ${stationary ? 'div { animation: none }' : ''}
+        @keyframes cover { from { background: white } to { background: blue } }
+        ${empty ? 'div + div { background: transparent } body { animation: cover 600ms linear 700ms both }' : ''}
+        ${backdrop ? `
+          @keyframes stripes { from { opacity: 0; transform: translateX(-60px) } to { opacity: 1; transform: none } }
+          html::before { content: ""; position: absolute; z-index: -1; inset: 0;
+            background: repeating-linear-gradient(90deg, black 0 4px, white 4px 8px);
+            animation: stripes 600ms linear ${backdrop === 'canvas' ? 700 : 350}ms both }
+          canvas { background: transparent }
+          ${backdrop === 'filter' ? 'div:first-child { filter: opacity(0) }' : ''}
+        ` : ''}
+        ${cover === 'transparent' ? `
+          div:first-child { color: transparent; background: transparent }
+          body { animation: cover 600ms linear 350ms both }
+        ` : cover === 'layer' ? `
+          @layer utilities {
+            html::after { content: ""; position: absolute; left: 0; top: 0; width: 150px; height: 100px;
+              pointer-events: none !important; animation: cover 600ms linear 350ms both }
+          }
+        ` : `${cover ?? 'aside'} {
+          content: ""; position: absolute; inset: 0 0 auto; height: 100px; background: white;
+          ${stationary ? '' : 'pointer-events: none; animation: cover 600ms linear 350ms both'}
+        }`}
+      </style>
+      ${wrapped === 'full' ? '<h1><span>PRIVATE</span></h1>' : `<div>${wrapped ? 'PRI<span>VATE</span>' : 'PRIVATE'}</div>`}
+      ${backdrop === 'canvas' ? '<canvas></canvas>' : '<div></div>'}
+      ${cover === 'aside' ? `<aside ${inline ? 'style="pointer-events:none!important"' : ''}></aside>` : ''}
+      <script>
+        report('visit');
+        ${backdrop ? `setTimeout(() => {
+          document.querySelector('div').style.filter = 'none';
+          document.querySelector('canvas')?.getContext('2d').fillRect(0, 0, 300, 150);
+        }, 2000);` : ''}
+        for (const name of ['scroll', 'wheel', 'touchstart', 'click']) addEventListener(name, () => report(name));
+        for (const name of ['scrollTo', 'scrollBy', 'scroll']) window[name] = () => report(name);
+      </script>`;
+    const heroVisual = await captureHeroVisual(context, new URL(`data:text/html,${encodeURIComponent(html)}`), out, 'mobile');
+    await context.close();
+    assert.deepEqual(events, ['visit']);
+    assert.equal(heroVisual.dom.scroll, undefined);
+    const pixels = [];
+    for (const { phase, requestedY, screenshot, before, after } of heroVisual.frames) {
+      assert.equal(phase, 'entry');
+      assert.equal(requestedY, null);
+      assert.ok(before.ms < after.ms && before.y === 0 && after.y === 0);
+      const { data, width } = PNG.sync.read(await readFile(join(out, screenshot)));
+      if (cover) assert.equal(data[4 * (50 * width + 75) + 2], 255);
+      pixels.push([50, 150].map(y => data[4 * (y * width + 75)]));
+    }
+    return { viewport, heroVisual, pixels };
+  }
+  const reference = await visit();
+  const reversed = await visit({ reverse: true });
+  for (const [run, roles] of [[reference, ['text', 'visual']], [reversed, ['visual', 'text']]]) {
+    const mobile = { ...run, status: 'captured', samples: [], background: [], checkpoints: [], failures: [], css: {}, hover: {} };
+    const brief = portableBrief(fingerprint({ runs: { mobile } }));
+    const sequence = brief.profiles.mobile.openingSequence;
+    assert.equal(sequence.status, 'sampled');
+    assert.deepEqual(sequence.tracks.map(track => track.role), roles);
+    const exported = validateSpec(JSON.parse(JSON.stringify(buildSpec(brief))));
+    assert.deepEqual(exported.profiles.mobile.channels.map(track => track.onsetMs),
+      sequence.tracks.map(track => track.onsetMs));
+    const first = run === reference ? 0 : 1;
+    assert.ok(run.pixels.some(pair => pair[first] < 240 && pair[1 - first] === 255));
+    assert.deepEqual(run.pixels.at(-1), [0, 0]);
+    for (const [i, track] of sequence.tracks.entries()) {
+      assert.equal(track.property, 'opacity');
+      const [lo, hi] = track.onsetMs;
+      const delay = i ? 700 : 350;
+      assert.ok(lo <= delay + 90 && hi >= delay - 90 && hi - lo <= 155);
+      assert.ok(track.durationMs[0] <= 690 && track.durationMs[1] >= 510);
+    }
+    assert.ok(sequence.tracks[1].staggerMs[0] > 0);
+  }
+  const plan = entryPlan(reference, 'mobile');
+  for (const wrapped of [true, 'full']) {
+    const title = await visit({ wrapped });
+    assert.deepEqual(entryPlan(title, 'mobile')?.tracks.map(track => track.role), ['text', 'visual']);
+  }
+  const checks = compareEntry(plan, entryPlan(reversed, 'mobile'), 'mobile');
+  assert.ok(checks.some(row => row.property === 'order' && row.status === 'failed'));
+  for (const still of await Promise.all([visit({ reducedMotion: 'reduce' }), visit({ stationary: true })])) {
+    const actual = entryPlan(still, 'mobile');
+    assert.deepEqual(actual.tracks, []);
+    assert.ok(still.pixels.every(pair => pair.every(value => value === 0)));
+    assert.ok(compareEntry(plan, actual, 'mobile').every(check => check.status === 'failed'));
+  }
+  function unsupported(run) {
+    const sequence = openingSequence(run, 'mobile');
+    assert.notEqual(sequence.status, 'sampled');
+    assert.deepEqual(sequence.tracks, []);
+    assert.equal(entryPlan(run, 'mobile'), null);
+  }
+  for (const hidden of await Promise.all([
+    visit({ cover: 'aside' }), visit({ cover: 'body::after' }), visit({ cover: 'aside', inline: true }),
+  ])) {
+    assert.equal(hidden.pixels[0][0], 255);
+    assert.ok(hidden.pixels.some(([red]) => red > 0 && red < 255));
+    assert.equal(hidden.pixels.at(-1)[0], 0);
+    unsupported(hidden);
+  }
+  const hidden = await visit({ cover: 'aside', stationary: true });
+  assert.ok(hidden.pixels.every(pair => pair[0] === 255));
+  unsupported(hidden);
+  const offCenter = await visit({ cover: 'aside', wide: true });
+  assert.ok(offCenter.pixels.some(([red]) => red > 0 && red < 255));
+  unsupported(offCenter);
+  const empty = await visit({ empty: true });
+  assert.ok(empty.pixels.some(([, red]) => red > 0 && red < 255));
+  unsupported(empty);
+  for (const backdrop of ['canvas', 'filter']) unsupported(await visit({ backdrop }));
+  for (const cover of ['layer', 'transparent']) {
+    const masked = await visit({ cover, wide: true });
+    assert.ok(masked.pixels.some(([red]) => red > 0 && red < 255));
+    unsupported(masked);
+  }
+  for (const remove of [
+    trace => trace.frames.pop(),
+    trace => delete trace.frames,
+    trace => { delete trace.frames; delete trace.entryOnly; },
+    trace => { trace.dom.opening.at(-1).targets.find(t => t.role === 'text').exposed = false; },
+    trace => { trace.frames[1].before.clear = false; },
+    trace => { trace.frames[1].painted = []; },
+    trace => trace.dom.opening.pop(),
+    trace => { trace.dom.opening = trace.dom.opening.filter((_, i) => i % 4 === 0); },
+    trace => { trace.dom.opening[4].y = 1; },
+  ]) {
+    const run = structuredClone(reference);
+    remove(run.heroVisual);
+    unsupported(run);
+  }
+});
 
 test('the portable opening follows painted stagger and keeps incomplete timing uncertain', async t => {
   const browser = await chromium.launch();

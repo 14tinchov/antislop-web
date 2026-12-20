@@ -5,13 +5,14 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
 import { requireCoreCapture, unsupportedJourney } from './capture-scope.mjs';
-import { openingGap } from './coverage.mjs';
+import { mobileOpeningGap, openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput, unverifiedTarget } from './scene-input.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 import { matchedTrials } from './wheel-reveal.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
+const optionalModes = ['wheelReveal', 'mobileOpening'];
 const names = Object.keys(defaultProfiles);
 const derivedFiles = ['evidence.json.gz', 'style.json', 'motion-grammar.json', 'brief.json', 'prompt.md'];
 const privateFile = { mode: 0o600, flag: 'wx' };
@@ -88,7 +89,7 @@ function validate(manifest, target, requested) {
         ['generated', 'reused'].includes(value.provenance)) ||
       !Number.isInteger(options.settleMs) || options.settleMs < 0 || options.settleMs > 30000 ||
       (options.openingAttempts !== undefined && ![1, 2, 3].includes(options.openingAttempts)) ||
-      (options.wheelReveal !== undefined && typeof options.wheelReveal !== 'boolean') ||
+      optionalModes.some(key => options[key] !== undefined && typeof options[key] !== 'boolean') ||
       !Number.isInteger(options.screenshotTimeoutMs) || options.screenshotTimeoutMs < 8000 || options.screenshotTimeoutMs > 120000 ||
       !names.every(name => validViewport(options.profiles?.[name])) ||
       !modes.every(key => typeof options[key] === 'boolean') || (options.motionVideo && !options.fullScroll)) {
@@ -105,12 +106,13 @@ function validate(manifest, target, requested) {
     }
   }
   if (manifest.target !== target) throw new Error('--resume requires the same URL.');
-  if ([...modes, 'wheelReveal'].some(key => requested[key] && !options[key]))
+  if ([...modes, ...optionalModes].some(key => requested[key] && !options[key]))
     throw new Error('--resume cannot expand capture permissions.');
 }
 
 function profileSettings(name, options) {
   const keys = ['channel', 'settleMs', 'screenshotTimeoutMs', ...(name === 'tablet' ? [] : modes)];
+  if (name === 'mobile' && options.mobileOpening) keys.push('mobileOpening');
   return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
 }
 
@@ -128,6 +130,10 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   const opening = checkOpening && openingGap(run, options.profiles[name]);
   const gaps = opening ? [opening] : [];
   if (name === 'tablet') return gaps;
+  if (name === 'mobile' && options.mobileOpening) {
+    const gap = mobileOpeningGap(run);
+    if (gap) gaps.push(gap);
+  }
   const gesture = name === 'mobile' ? run.touch : run.wheel;
   if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) gaps.push('Missing gesture frames');
   if (options.fullScroll) {

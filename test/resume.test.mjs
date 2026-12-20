@@ -38,6 +38,18 @@ async function hashes(directory) {
   return result;
 }
 
+async function reviseMobileRun(directory, change) {
+  const file = 'mobile-run.json';
+  const snapshot = JSON.parse(await readFile(join(directory, file)));
+  change(snapshot.run);
+  const bytes = JSON.stringify(snapshot);
+  await writeFile(join(directory, file), bytes);
+  const manifest = JSON.parse(await readFile(join(directory, 'manifest.json')));
+  manifest.profiles.mobile.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
+  await writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest));
+  return manifest;
+}
+
 async function checkOutput(directory, mobile = [390, 844]) {
   const json = async name => JSON.parse(await readFile(join(directory, name), 'utf8'));
   assert.equal((await json('manifest.json')).version, 1);
@@ -155,10 +167,14 @@ test('extract resumes interrupted captures into a new directory', async t => {
   const html = await readFile(new URL('../examples/synthetic.html', import.meta.url), 'utf8');
   const visits = new Set();
   let failTouchProbe = false;
+  let rejectedVisits = 0;
   let loader = 'none';
   let mobileVisits = 0;
   const server = createServer((req, res) => {
-    if (failTouchProbe && req.url === '/' && visits.has(400)) return res.writeHead(503).end();
+    if (failTouchProbe && req.url === '/' && visits.has(400)) {
+      rejectedVisits++;
+      return res.writeHead(503).end();
+    }
     if (req.url.startsWith('/visit/')) {
       const width = Number(req.url.slice('/visit/'.length));
       visits.add(width);
@@ -212,6 +228,10 @@ test('extract resumes interrupted captures into a new directory', async t => {
     '--import', interrupt, cli, 'extract', url, '--settle-ms', '300', '--out', source,
   ], { env }), { code: 73 });
   assert.deepEqual(visits, new Set([390, 768, 1440]));
+  assert.equal(mobileVisits, 2);
+  const initial = JSON.parse(gunzipSync(await readFile(join(source, 'evidence.json.gz'))));
+  assert.equal(initial.settings.mobileOpening, undefined);
+  assert.equal(initial.runs.mobile.heroVisual, undefined);
   const before = await hashes(source);
   assert.ok(!before[join(source, 'style.json')]);
 
@@ -250,9 +270,40 @@ test('extract resumes interrupted captures into a new directory', async t => {
     const args = ['--opening-attempts', '2'];
     await assert.rejects(resume(join(root, 'other'), { target: `${url}other`, args }), { code: 1, stderr: /same URL/ });
     assert.equal(visits.size, 0);
-    await assert.rejects(resume(join(root, 'expanded'), { args: [...args, '--gesture-frames'] }),
-      { code: 1, stderr: /cannot expand capture permissions/ });
+    for (const flag of ['--gesture-frames', '--mobile-opening']) {
+      await assert.rejects(resume(join(root, 'expanded'), { args: [...args, flag], browser: false }),
+        { code: 1, stderr: /cannot expand capture permissions/ });
+      assert.equal(visits.size, 0);
+      assert.ok(!(await readdir(root)).includes('expanded'));
+    }
+  });
+
+  await t.test('a timed mobile opening resumes offline and only mobile repeats after a truncated sample', async () => {
+    const timed = join(root, 'timed');
+    const copy = join(root, 'timed-offline');
+    const args = ['--mobile-opening'];
+    const coverage = async directory => {
+      const { stdout } = await run(process.execPath, [cli, 'coverage', directory], { env: offline });
+      return JSON.parse(stdout).profiles.mobile;
+    };
+    assert.equal((await coverage(source)).heroMotion.status, 'not-applicable');
+    mobileVisits = 0;
+    await run(process.execPath, [cli, 'extract', url, '--settle-ms', '300', '--out', timed, ...args], { env });
+    assert.equal(mobileVisits, 3, 'core, touch and one timed opening');
+    const { runs, settings } = JSON.parse(gunzipSync(await readFile(join(timed, 'evidence.json.gz'))));
+    assert.equal(settings.mobileOpening, true);
+    assert.equal(runs.tablet.heroVisual, undefined);
+    assert.ok(runs.mobile.heroVisual.frames.length > 1);
+    assert.ok(runs.mobile.heroVisual.frames.every(frame => frame.phase === 'entry'));
+    assert.equal((await coverage(timed)).heroMotion.status, 'measured');
+
+    await resume(copy, { from: timed, args, browser: false });
     assert.equal(visits.size, 0);
+    assert.equal((await coverage(copy)).heroMotion.status, 'measured');
+    await reviseMobileRun(copy, run => { run.heroVisual.dom.opening.length = 1; });
+    await resume(join(root, 'timed-restored'), { from: copy, args });
+    assert.deepEqual([...visits], [390]);
+    assert.equal(mobileVisits, 3);
   });
 
   await t.test('an invalid opening budget fails before capture', async () => {
@@ -278,20 +329,26 @@ test('extract resumes interrupted captures into a new directory', async t => {
     await checkOutput(next, [400, 860]);
   });
 
-  await t.test('compare matches the resized reference and reports missing gesture frames', async () => {
+  await t.test('compare reports missing gesture and mobile entry frames without retrying either visit', async () => {
     const out = join(root, 'comparison');
     visits.clear();
     failTouchProbe = true;
     try {
       await assert.rejects(run(process.execPath, [cli, 'compare', url, '--reference', join(root, 'resized'),
-        '--out', out, '--gesture-frames'], { env }), { code: 2, stderr: /mobile: .*gesture/i });
+        '--out', out, '--gesture-frames', '--mobile-opening'], { env }),
+      { code: 2, stderr: /mobile: .*opening timing.*\nmobile: .*gesture/i });
     } finally {
       failTouchProbe = false;
     }
+    assert.equal(rejectedVisits, 2);
     const { runs } = JSON.parse(gunzipSync(await readFile(join(out, 'evidence.json.gz'))));
     assert.deepEqual(runs.mobile.viewport, [400, 860]);
     assert.equal(runs.mobile.status, 'captured');
     assert.equal(runs.mobile.touch.status, 'unavailable');
+    const { stdout } = await run(process.execPath, [cli, 'coverage', out], { env: offline });
+    const mobile = JSON.parse(stdout).profiles.mobile;
+    assert.equal(mobile.opening.status, 'measured');
+    assert.equal(mobile.heroMotion.status, 'unverified');
   });
 
   await t.test('a corrupt screenshot recaptures only its profile without repairing the source', async () => {
@@ -333,15 +390,9 @@ test('extract resumes interrupted captures into a new directory', async t => {
     const args = ['--opening-attempts', '2'];
     const stale = join(root, 'stale-opening');
     await resume(stale, { browser: false });
-    const saved = await manifest(stale);
-    const file = 'mobile-run.json';
-    const snapshot = JSON.parse(await readFile(join(stale, file)));
-    const entry = snapshot.run.entryAvailability;
-    entry.samples[entry.selected].after.viewport = [844, 390];
-    const bytes = JSON.stringify(snapshot);
-    await writeFile(join(stale, file), bytes);
-    saved.profiles.mobile.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
-    await writeFile(join(stale, 'manifest.json'), JSON.stringify(saved));
+    const saved = await reviseMobileRun(stale, ({ entryAvailability: entry }) => {
+      entry.samples[entry.selected].after.viewport = [844, 390];
+    });
     loader = 'permanent';
     await assert.rejects(resume(blocked, { from: stale, args }), { code: 2, stderr: /mobile: .*2/ });
     assert.deepEqual([...visits], [390]);

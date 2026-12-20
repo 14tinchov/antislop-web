@@ -353,7 +353,8 @@ test('the local example preserves responsive heading sizes without exporting sou
     replay.runs.desktop.pageErrors = ['unrelated metadata'];
     await save(replay);
     const resumed = (await review()).journeys;
-    assert.ok(resumed.some(row => row.profile === 'mobile' && row.phase === 'entry' && row.status === 'passed'));
+    assert.ok(resumed.some(row => row.profile === 'mobile' && row.phase === 'entry' &&
+      row.status === 'unverified' && row.reason === 'Missing or incomplete opening evidence'));
     assert.ok(resumed.filter(row => row.profile === 'desktop').every(row => row.status === 'unverified'));
     replay.runs.desktop.captureId = randomUUID();
     const desktop = replay.runs.desktop;
@@ -379,7 +380,7 @@ test('the local example preserves responsive heading sizes without exporting sou
     assert.equal(ambient(await review()).presence, 'failed');
     assert.ok(report.checks.every(row => row.status === 'passed'));
     const entry = report.journeys.filter(row => row.phase === 'entry');
-    assert.ok(entry.some(row => row.profile === 'mobile' && row.status === 'failed'));
+    assert.ok(entry.some(row => row.profile === 'mobile' && row.status === 'unverified'));
     assert.ok(entry.some(row => row.profile === 'desktop' && row.status === 'passed'));
     assert.ok(entry.every(row => row.profile === 'mobile' || row.status !== 'failed'));
     assert.ok(report.journeys.some(row => row.phase === 'scroll' && row.profile === 'desktop' &&
