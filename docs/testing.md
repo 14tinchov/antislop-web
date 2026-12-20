@@ -71,3 +71,20 @@ Only the first should show playback. Each hiding method must also prevent
 verification of the reduced-motion still.
 The canvas must appear as a substitution even though the brief permits it.
 Keep the clip and captures out of the repository.
+
+## Check a heading and its accent
+
+Run `node scripts/check-lettering.mjs "$PACKAGE"` from the checkout.
+Set `PACKAGE` to the installed `antislop-web` directory. The script serves
+synthetic pages on loopback and reuses the exported design with new copy.
+
+Give a human reviewer the private `review.html` and its local images before
+you share the reports. For each candidate on desktop and mobile, record
+which line draws attention first, whether the accent retains its color and
+visual weight, and where each line wraps. Mark uncertain judgments as
+unverified. Keep this verdict separate from the automated results.
+
+Compare the verdict with the reports. A suitable font replacement should
+preserve the hierarchy. A monochrome SVG should lose the accent color.
+The reversed hierarchy should affect only mobile. Keep the captures and
+reports private. Use a separate, undisclosed control for release qualification.
