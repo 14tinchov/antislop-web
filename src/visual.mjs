@@ -101,6 +101,31 @@ const round = value => Math.round(value * 100) / 100;
 const validBox = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0;
 const pixels = value => /^\d+(?:\.\d+)?px$/.test(value) ? parseFloat(value) : null;
 
+function legacyContentSize({ box, layout, paint, motion }) {
+  if (!validBox(box) || (motion?.transform && motion.transform !== 'none')) return;
+  if ([layout?.padding, paint.borderWidth].some(value => value && value !== '0px')) return;
+  return box.slice(2);
+}
+
+export function openingImageCrop(sources) {
+  if (sources?.counts.media !== 1 || sources.sharedWith || sources.dominant.kind !== 'img') return;
+  const { sample } = sources.dominant;
+  const { paint, replacedMedia } = sample;
+  if (sample.inViewport === false || paint?.objectFit !== 'cover' || replacedMedia?.source !== 'image') return;
+  const position = paint.objectPosition;
+  if (typeof position !== 'string' || !/^\d+(?:\.\d+)?% \d+(?:\.\d+)?%$/.test(position)) return;
+  const [x, y] = position.split(' ').map(parseFloat);
+  if (x > 100 || y > 100) return;
+  const { intrinsic, contentSize = legacyContentSize(sample) } = replacedMedia;
+  const size = pair => Array.isArray(pair) && pair.length === 2 && pair.every(n => Number.isFinite(n) && n > 0);
+  if (!size(intrinsic) || !size(contentSize)) return;
+  const [width, height] = contentSize;
+  const ratio = intrinsic[0] / intrinsic[1];
+  // CSS layout rounds even when one dimension fits the intrinsic ratio exactly.
+  if (height * ratio - width >= 1) return { axis: 'x', percent: x };
+  if (width / ratio - height >= 1) return { axis: 'y', percent: y };
+}
+
 function tracks(value) {
   const sizes = value?.replace(/\[[^\]]*\]/g, ' ').trim().split(/\s+/);
   if (!sizes || sizes.length > 12) return null;
@@ -121,7 +146,9 @@ export function openingLayout({ viewport, samples, capped, scrollOffset, hidden 
   if (capped || scrollOffset?.length !== 2 || scrollOffset.some(n => n !== 0) ||
       viewport?.length !== 2 || !viewport.every(n => Number.isFinite(n) && n > 0) || !samples) return null;
   const visible = samples.filter(s => validBox(s.viewportBox) && validBox(s.box));
-  const { headline, control, dominant, sharedWith, counts } = compositionSources({ viewport, samples: visible });
+  const composition = compositionSources({ viewport, samples: visible });
+  const { headline, control, dominant, sharedWith, counts } = composition;
+  const cropAlignment = openingImageCrop(composition);
   const sources = { headline, media: dominant?.sample, control };
   const [width, height] = viewport;
   const roles = {};
@@ -143,6 +170,7 @@ export function openingLayout({ viewport, samples, capped, scrollOffset, hidden 
         && { textAlign: type.textAlign }),
       ...(candidates > 1 && { ambiguous: true, candidates }),
       ...(name === 'media' && candidates === 1 && !sharedWith && dominant.kind === 'video' && { kind: 'video' }),
+      ...(name === 'media' && cropAlignment && { cropAlignment }),
       ...(name === 'media' && sharedWith && { sharedWith }),
       paintedArea: 'unknown',
     };

@@ -48,6 +48,13 @@ export async function inspect(panels = []) {
     const w = Math.min(innerWidth, box.right) - x, h = Math.min(innerHeight, box.bottom) - y;
     return w > 0 && h > 0 ? [x, y, w, h].map(round) : null;
   };
+  function contentSize(css) {
+    const inset = side => parseFloat(css[`padding${side}`]) + parseFloat(css[`border${side}Width`]);
+    const width = parseFloat(css.width), height = parseFloat(css.height);
+    return css.boxSizing === 'border-box'
+      ? [width - inset('Left') - inset('Right'), height - inset('Top') - inset('Bottom')]
+      : [width, height];
+  }
   function exposed(el) {
     if (!('isVisible' in IntersectionObserverEntry.prototype)) return false;
     const media = getComputedStyle(el);
@@ -111,7 +118,8 @@ export async function inspect(panels = []) {
     const aria = el.getAttribute('aria-label');
     const decodedVideo = tag === 'video' && el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0;
     const replacedMedia = tag === 'img' && el.complete && el.naturalWidth > 0 && el.naturalHeight > 0
-      ? { source: 'image', intrinsic: [el.naturalWidth, el.naturalHeight] }
+      ? { source: 'image', intrinsic: [el.naturalWidth, el.naturalHeight],
+        ...(css.objectFit === 'cover' && { contentSize: contentSize(css) }) }
       : decodedVideo ? { source: 'decoded-video', intrinsic: [el.videoWidth, el.videoHeight] } : null;
     const video = tag === 'video' ? {
       readiness: decodedVideo ? 'decoded-frame' : 'no-decoded-frame',
