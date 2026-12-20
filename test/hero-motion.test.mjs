@@ -26,7 +26,7 @@ test('mobile entry measures the visible stagger without a scroll journey', async
   t.after(() => browser.close());
   const viewport = [390, 844];
   async function visit({ reverse = false, reducedMotion = 'no-preference', cover, stationary = false,
-    inline = false, wide = false, wrapped = false, empty = false } = {}) {
+    inline = false, wide = false, wrapped = false, empty = false, backdrop } = {}) {
     const out = await mkdtemp(join(tmpdir(), 'mobile-entry-'));
     t.after(() => rm(out, { recursive: true, force: true }));
     const context = await browser.newContext({
@@ -37,16 +37,23 @@ test('mobile entry measures the visible stagger without a scroll journey', async
     const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
       <style>
         body { margin: 0; height: 200vh }
-        div { width: 150px; height: 100px; background: black; color: white }
+        div, canvas { width: 150px; height: 100px; background: black; color: white }
         ${wide ? 'div:first-child { width: 360px; background: white; color: black } aside { width: 150px }' : ''}
         @media (max-width: 500px) and (prefers-reduced-motion: no-preference) {
-          div { animation: show 600ms linear ${reverse ? 700 : 350}ms both }
-          div + div { animation-delay: ${reverse ? 350 : 700}ms }
+          div, canvas { animation: show 600ms linear ${reverse ? 700 : 350}ms both }
+          div + div, canvas { animation-delay: ${reverse ? 350 : 700}ms }
         }
         @keyframes show { from { opacity: 0 } to { opacity: 1 } }
         ${stationary ? 'div { animation: none }' : ''}
         @keyframes cover { from { background: white } to { background: blue } }
         ${empty ? 'div + div { background: transparent } body { animation: cover 600ms linear 700ms both }' : ''}
+        ${backdrop ? `
+          body::before { content: ""; position: absolute; z-index: -1; inset: 0;
+            background: repeating-linear-gradient(90deg, black 0 4px, white 4px 8px);
+            animation: show 600ms linear ${backdrop === 'canvas' ? 700 : 350}ms both }
+          canvas { background: transparent }
+          ${backdrop === 'filter' ? 'div:first-child { filter: opacity(0) }' : ''}
+        ` : ''}
         ${cover === 'transparent' ? `
           div:first-child { color: transparent; background: transparent }
           body { animation: cover 600ms linear 350ms both }
@@ -60,7 +67,7 @@ test('mobile entry measures the visible stagger without a scroll journey', async
           ${stationary ? '' : 'pointer-events: none; animation: cover 600ms linear 350ms both'}
         }`}
       </style>
-      <div>${wrapped ? 'PRI<span>VATE</span>' : 'PRIVATE'}</div><div></div>
+      <div>${wrapped ? 'PRI<span>VATE</span>' : 'PRIVATE'}</div>${backdrop === 'canvas' ? '<canvas></canvas>' : '<div></div>'}
       ${cover === 'aside' ? `<aside ${inline ? 'style="pointer-events:none!important"' : ''}></aside>` : ''}
       <script>
         report('visit');
@@ -139,6 +146,7 @@ test('mobile entry measures the visible stagger without a scroll journey', async
   const empty = await visit({ empty: true });
   assert.ok(empty.pixels.some(([, red]) => red > 0 && red < 255));
   unsupported(empty);
+  for (const backdrop of ['canvas', 'filter']) unsupported(await visit({ backdrop }));
   for (const cover of ['layer', 'transparent']) {
     const masked = await visit({ cover, wide: true });
     assert.ok(masked.pixels.some(([red]) => red > 0 && red < 255));

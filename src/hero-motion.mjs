@@ -107,7 +107,17 @@ export async function installHeroMotion(page, checkExposure = false) {
       return false;
     }
 
-    const clearColor = color => color.startsWith('rgba(') && color.endsWith(', 0)');
+    function targetSelector(id) {
+      let element = targets.get(id)?.element;
+      if (!element?.isConnected) return null;
+      const path = [];
+      while (element.parentElement) {
+        const index = Array.prototype.indexOf.call(element.parentElement.children, element);
+        path.unshift(`:nth-child(${index + 1})`);
+        element = element.parentElement;
+      }
+      return `:root > ${path.join(' > ')}`;
+    }
 
     function measure() {
       const measured = [];
@@ -123,9 +133,7 @@ export async function installHeroMotion(page, checkExposure = false) {
           visible: style.visibility === 'visible' && style.display !== 'none',
           ...(checkExposure && {
             transparent,
-            exposed: !transparent && paint.length > 0 && (role !== 'text' || !clearColor(style.webkitTextFillColor)) &&
-              paint.every(box => exposed(element, box, role)),
-            hasPaint: role === 'text' || graphic || style.backgroundImage !== 'none' || !clearColor(style.backgroundColor),
+            exposed: !transparent && paint.length > 0 && paint.every(box => exposed(element, box, role)),
             paintBoxes: paint.map(boxOf),
           }),
           clip: clipOf(style),
@@ -161,7 +169,7 @@ export async function installHeroMotion(page, checkExposure = false) {
     }
     requestAnimationFrame(record);
     Object.defineProperty(window, '__extractorHeroMotion', {
-      value: { opening, snapshot }
+      value: { opening, snapshot, ...(checkExposure && { targetSelector }) }
     });
   }, { ...openingCadence, checkExposure });
 }

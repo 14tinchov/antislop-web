@@ -80,14 +80,38 @@ function edgesChanged(first, middle, last, [x, y, width, height], role) {
   return false;
 }
 
-function mobileEntry(frames, shots, opening, viewport) {
+async function confirmsPaint(page, target, viewport, origin, last) {
+  const selector = await page.evaluate(id => window.__extractorHeroMotion.targetSelector(id), target.id);
+  if (!selector) return false;
+  const hide = target.role === 'text'
+    ? '-webkit-text-fill-color: transparent !important; text-shadow: none !important'
+    : 'visibility: hidden !important';
+  const hidden = await timedShot(page, { style: `${selector} { ${hide} }`, timeout: 2500 }, true);
+  const restored = await timedShot(page, { timeout: 2500 }, true);
+  if (![hidden, restored].every(shot => shot.origin === origin &&
+    [shot.before, shot.after].every(sample => sample.y === 0 && sample.clear &&
+      sample.viewport[0] === viewport[0] && sample.viewport[1] === viewport[1]))) return false;
+  const without = PNG.sync.read(hidden.png);
+  const after = PNG.sync.read(restored.png);
+  return target.paintBoxes.every(box => paintedDifference(last, after, box, viewport) === 0 &&
+    paintedDifference(last, without, box, viewport, after) > 0);
+}
+
+async function mobileEntry(page, frames, shots, opening, viewport) {
   const trace = { status: 'sampled', entryOnly: true, frames, dom: { opening, openingCount: opening.length } };
+  const { tracks } = openingSequence({ heroVisual: { status: 'sampled', dom: { opening } }, viewport });
+  const moving = new Set(tracks.map(track => track.id));
   const first = PNG.sync.read(shots[0].png);
   const last = PNG.sync.read(shots.at(-1).png);
+  const confirmed = new Set();
+  for (const target of opening.at(-1)?.targets ?? []) {
+    if (moving.has(target.id) && target.exposed &&
+      await confirmsPaint(page, target, viewport, shots[0].origin, last)) confirmed.add(target.id);
+  }
   for (let i = 1; i < shots.length - 1; i++) {
     const image = PNG.sync.read(shots[i].png);
     const sample = opening.findLast(row => row.ms <= frames[i].before.ms);
-    frames[i].painted = (sample?.targets ?? []).filter(target => target.exposed && target.hasPaint &&
+    frames[i].painted = (sample?.targets ?? []).filter(target => target.exposed && confirmed.has(target.id) &&
       target.paintBoxes.every(box => paintedDifference(first, image, box, viewport, last) > 0 &&
         edgesChanged(first, image, last, box, target.role))).map(target => target.id);
   }
@@ -125,7 +149,7 @@ export async function captureHeroVisual(context, target, out, profile) {
     if (entryOnly) {
       opening = await readHeroMotion(page);
       const { width, height } = page.viewportSize();
-      return mobileEntry(frames, ambientFrames, opening, [width, height]);
+      return await mobileEntry(page, frames, ambientFrames, opening, [width, height]);
     }
     await observeConsent(page).catch(() => {});
     const height = await page.evaluate(() => innerHeight);

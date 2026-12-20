@@ -47,6 +47,8 @@ and a mobile swipe. Scroll checkpoints do not show the full sequence.
 If the user requests mobile entrance timing and permits one extra mobile
 visit per capture, add `--mobile-opening` to `extract` and each `compare`.
 The extra visit saves timed screenshots without scroll, video, or retries.
+It then checks up to 32 moving targets with two in-memory screenshots each,
+one with the target hidden and one after restoration.
 Repeat the flag on `--resume` to reuse compatible frames. A resume cannot
 add permission for a new capture mode.
 
