@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compareScroll, scrollPlan } from '../src/scroll-checks.mjs';
 import { scrollJourney } from '../src/scroll-journey.mjs';
+import { documentTravel } from '../scripts/journey-matrix/evidence.mjs';
 
 function run(inputMethod = 'wheel', node = 1) {
   const viewport = inputMethod === 'touch' ? [390, 844] : [800, 600];
@@ -14,7 +15,8 @@ function run(inputMethod = 'wheel', node = 1) {
     rows: [{ id: node, parent: 0, kind: 'media', position: 'static', text: 'private-text',
       box: [y / 2, 400 - y * .75, 100, 80], opacity: y / 480, transform: `matrix(1,0,0,1,0,${y / 4})` }],
   }));
-  return { viewport, orderedScroll: { status: 'captured', termination: 'bottom', consent: { status: 'not-observed' }, inputMethod, frames } };
+  return { viewport, orderedScroll: { status: 'captured', termination: 'bottom', consent: { status: 'not-observed' },
+    inputMethod, frames, ...documentTravel(frames) } };
 }
 
 const plan = (capture, profile = 'desktop') => JSON.parse(JSON.stringify(scrollPlan(capture, profile)));
@@ -43,6 +45,7 @@ test('a sampled defect fails at its own step despite an identical last frame', (
     const candidate = run();
     const { frames } = candidate.orderedScroll;
     change(frames);
+    Object.assign(candidate.orderedScroll, documentTravel(frames));
     assert.deepEqual(frames.at(-1), reference.orderedScroll.frames.at(-1));
     if (property.startsWith('return')) assert.equal(scrollJourney(candidate.orderedScroll, frames).status, 'unverified');
     const result = compareScroll(plan(reference), plan(candidate), 'desktop');

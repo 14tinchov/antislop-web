@@ -51,22 +51,29 @@ export function installObserver() {
 export async function observe(browser, pkg, fixture, mode, dir, { allowProbes = false } = {}) {
   const mobile = mode === 'mobile';
   const narrative = mode === 'narrative';
-  const context = await browser.newContext({
-    viewport, isMobile: mobile, hasTouch: mobile, ...(narrative && { recordVideo: { dir, size: viewport } }),
-  });
+  const profile = { viewport, isMobile: mobile, hasTouch: mobile };
+  const context = await browser.newContext({ ...profile, ...(narrative && { recordVideo: { dir, size: viewport } }) });
+  const url = new URL('https://journey.test/');
+  const serve = (ctx, body) => ctx.route('**/*', route => route.request().url() === url.href
+    ? route.fulfill({ contentType: 'text/html', body })
+    : route.abort());
+  let probes = 0;
+  async function createProbeContext() {
+    const probe = await browser.newContext(profile);
+    await serve(probe, fixture.probeHtml ?? fixture.html);
+    probes++;
+    return probe;
+  }
   try {
-    const url = new URL('https://journey.test/');
-    await context.route('**/*', route => route.request().url() === url.href
-      ? route.fulfill({ contentType: 'text/html', body: fixture.html })
-      : route.abort());
+    await serve(context, fixture.html);
     let observation;
     await context.exposeFunction('reportJourney', value => { observation = value; });
     await context.addInitScript(installObserver);
     const trace = narrative
-      ? await pkg.captureNarrativeVideo(context, url, dir, { allowProbes, maxDurationMs: 6000, targetDurationMs: 1200 })
-      : await pkg.captureOrderedScroll(context, url, dir, mode, { allowProbes, settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
+      ? await pkg.captureNarrativeVideo(context, url, dir, { allowProbes, createProbeContext, maxDurationMs: 6000, targetDurationMs: 1200 })
+      : await pkg.captureOrderedScroll(context, url, dir, mode, { allowProbes, createProbeContext, settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
     if (!observation) throw new Error(`No browser observation for ${fixture.name} ${mode}`);
-    return { trace, ...observation };
+    return { trace, ...observation, probes };
   } finally {
     await context.close();
   }

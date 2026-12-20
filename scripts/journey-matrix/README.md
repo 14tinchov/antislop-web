@@ -46,6 +46,27 @@ development controls. Replaying history consumes no design revision. Count
 each new frozen design decision against the shared five-round limit, including
 the blind review.
 
+## Check native capture and recovery
+
+Install the candidate archive in a clean project. Set `package` to its
+`node_modules/antislop-web` directory. Run this command from the checkout:
+
+```sh
+node scripts/journey-matrix/ownership.mjs "$package"
+```
+
+The check uses synthetic routes and the installed recorders. Compare the
+reported offsets with the last section's visibility in each `result.json`.
+For a fixed app, only the main content should move. For a page with a
+floating panel, only the document should move. A locked page must stay
+partial. The check also changes the opening between visits and denies
+extra visits in a separate run.
+
+The recovery check replaces a desktop checkpoint with a hashed `flow-v9`
+document trace, retains a tablet checkpoint, and retries desktop. It closes
+Chromium before the second restore. This exercises the internal checkpoint
+API. The public CLI still rejects advanced captures and resumes.
+
 ## Compare selection strategies
 
 For [CAP-11](https://github.com/14tinchov/antislop-web/issues/85), install

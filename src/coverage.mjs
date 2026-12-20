@@ -89,6 +89,8 @@ function assessProfile(name, run, settings, reveal) {
 
   const checkpoints = list(run?.checkpoints);
   const traversal = run?.orderedScroll;
+  const completeTraversal = ordered && !traversalGap(traversal) &&
+    matches(traversal.expectedViewport, size) && paired(traversal.frames, f => f?.y);
   const video = traversal?.motionVideo, narrative = run?.narrativeVideo;
   const wheel = gesture(run?.wheel, 'wheel'), touch = mobile && gesture(run?.touch, 'touch-swipe');
   const probe = mobile ? run?.touch : run?.wheel;
@@ -101,8 +103,7 @@ function assessProfile(name, run, settings, reveal) {
     viewport: state(true, 'Visible samples match the requested viewport.', viewportGap),
     scroll: phase(true, paired(checkpoints, c => c?.late?.scrollY),
       'Checkpoints show scroll displacement.', 'No confirmed displacement between checkpoints.'),
-    orderedScroll: phase(ordered, !traversalGap(traversal) &&
-      matches(traversal.expectedViewport, size) && paired(traversal.frames, f => f?.y),
+    orderedScroll: phase(ordered, completeTraversal,
       'Ordered frames show scroll displacement.', 'No complete traversal with observed displacement.'),
     motion: phase(true, checkpoints.some(c => motionPair(c?.early, c?.late)),
       'Early and late readings share a checkpoint.', 'No timed checkpoint pair.'),
@@ -113,7 +114,7 @@ function assessProfile(name, run, settings, reveal) {
         'Timed hero frames recorded.', 'No complete timed hero frame pair.'),
     reducedMotion: phase(name === (settings.reducedMotionProfile ?? 'desktop'), motionPair(run?.reduced?.initial, run?.reduced?.settled),
       'Reduced-motion arrival and settled readings recorded.', 'No timed reduced-motion pair.'),
-    motionVideo: phase(ordered && settings.motionVideo === true, video?.status === 'captured' && video.video &&
+    motionVideo: phase(ordered && settings.motionVideo === true, completeTraversal && video?.status === 'captured' && video.video &&
       paired(video.frames, f => f?.image && f.timeMs) && paired(video.telemetry, t => Number.isFinite(t?.y) && t.timeMs),
       'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
     narrativeVideo: phase(desktop && (settings.motionVideo === true || settings.narrativeVideo === true),

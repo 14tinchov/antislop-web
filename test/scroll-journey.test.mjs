@@ -7,15 +7,16 @@ import { promptFor } from '../src/style.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 import { captureGaps } from '../src/attempt.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
+import { documentTravel } from '../scripts/journey-matrix/evidence.mjs';
 
 function capture(rate = 1) {
   const samples = [['opening',0], ['forward',200], ['settled',200], ['hold',200], ['reverse',0], ['return',200], ['forward',400], ['end',400]];
   const frames = samples.map(([phase,y], id) => ({
-    id, phase, y, max:400, root:'document', viewport:[800,600],
+    id, phase, y, input: phase === 'forward' ? 200 : 0, max:400, root:'document', viewport:[800,600],
     rows:[{id:1, parent:0, kind:'media', box:[0,300-y*rate,120,100], position:'static', opacity:1,
       transform:rate === 1 ? 'none' : `matrix(1,0,0,1,0,${y*(1-rate)})`}],
   }));
-  return {status:'captured', termination:'bottom', inputMethod:'wheel', frames};
+  return {status:'captured', termination:'bottom', inputMethod:'wheel', frames, ...documentTravel(frames)};
 }
 
 function prompts(measurements) {
@@ -119,18 +120,31 @@ test('dropping primary rows invalidates the sampled journey', async () => {
   }
 });
 
-test('legacy panel travel cannot prove narrative coverage or qualify for resume', () => {
+test('legacy panel travel and flow-v9 shell travel cannot prove coverage or qualify for resume', () => {
   const viewport = [800, 600];
   const settings = { fullScroll: true, motionVideo: true, profiles: { desktop: viewport } };
   const orderedScroll = { ...capture(), expectedViewport: viewport, motionVideo: { status: 'captured' } };
   for (const root of ['document', 'nested']) {
     const samples = [0, 400].map(y => ({ root, y, ms: y, max: 400 }));
     const narrativeVideo = { status: 'captured', termination: 'bottom', video: 'desktop-narrative.webm',
-      coverage: { complete: true }, samples };
+      coverage: { complete: true }, samples, inputs: [{ ms: 10, delta: 400 }],
+      ...(root === 'document' && documentTravel(samples)) };
     const desktop = { status: 'captured', viewport, samples: [{ inViewport: true }], orderedScroll, narrativeVideo };
     const coverage = assessCoverage({ runs: { desktop }, settings });
     assert.equal(coverage.profiles.desktop.narrativeVideo.status, root === 'document' ? 'measured' : 'unverified');
     assert.equal(captureGaps('desktop', desktop, settings, { checkOpening: false }).length, root === 'document' ? 0 : 1);
+    narrativeVideo.targetSelection = 'flow-v9';
+    desktop.orderedScroll = { ...orderedScroll, targetSelection: 'flow-v9', motionVideo: {
+      status: 'captured', video: 'desktop-motion.webm',
+      frames: [0, 400].map(timeMs => ({ image: `${timeMs}.png`, timeMs })),
+      telemetry: [0, 400].map(y => ({ y, timeMs: y })),
+    } };
+    const phases = assessCoverage({ runs: { desktop }, settings }).profiles.desktop;
+    for (const phase of ['orderedScroll', 'motionVideo', 'narrativeVideo']) {
+      assert.equal(phases[phase].status, 'unverified', phase);
+    }
+    assert.deepEqual(captureGaps('desktop', desktop, settings, { checkOpening: false }),
+      ['full scroll unverified-target', 'narrative video unverified-target']);
   }
 });
 
@@ -153,6 +167,12 @@ test('missing, interrupted or unproven cycles do not earn scroll guidance', () =
   }
   for (const mutate of [
     t => t.truncated = true,
+    t => delete t.ownership,
+    t => t.ownership.observations[1].mixed = true,
+    t => t.ownership.observations.at(-1).connected = false,
+    t => t.ownership.observations.at(-1).exposed = false,
+    t => delete t.ownership.observations.at(-1).exposed,
+    t => t.ownership.observations.forEach(s => s.tops = [300]),
     t => t.frames.pop(),
     t => t.frames[2].stability = false,
     t => t.frames[3].rows[0].box[1] += 20,

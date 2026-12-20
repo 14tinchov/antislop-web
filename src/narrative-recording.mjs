@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { observeConsent } from './editorial-state.mjs';
 import { observeEntry } from './entry-availability.mjs';
-import { sceneTarget, stalledInput, targetSelection } from './scene-input.mjs';
+import { exploreScene, finishOwnership, sceneTarget, stalledInput, targetSelection } from './scene-input.mjs';
 
 export function narrativeCoverage(samples, inputs, viewport, termination) {
   const first = samples[0], last = samples.at(-1);
@@ -26,8 +26,9 @@ export function narrativeCoverage(samples, inputs, viewport, termination) {
 }
 
 export async function captureNarrativeVideo(context, target, out, {
-  settleMs = 0, maxDurationMs = 90000, targetDurationMs = 60000, intervalMs = 25,
+  settleMs = 0, maxDurationMs = 90000, targetDurationMs = 60000, intervalMs = 25, allowProbes, createProbeContext, probeBudgetMs,
 } = {}) {
+  const binding = await exploreScene(context, target, { allowProbes, createProbeContext, settleMs, mobile: false, probeBudgetMs });
   const page = await context.newPage(), video = page.video(), start = performance.now();
   const { width, height } = page.viewportSize(), viewport = [width, height];
   const samples = [], inputs = [];
@@ -36,7 +37,7 @@ export async function captureNarrativeVideo(context, target, out, {
   page.on('pageerror', error => errors.push(String(error.message).slice(0, 300)));
   const x = Math.round(width * .15), y = Math.round(height * .60);
   const sample = async () => {
-    const data = await surface.root.evaluate(surface => {
+    const { observation, ...data } = await surface.root.evaluate((surface, read) => {
       const doc = document.scrollingElement ?? document.documentElement;
       const root = surface.isConnected ? surface : doc;
       const state = window.__antislopNarrativeRegions ??= { ids: new WeakMap(), next: 0 };
@@ -48,9 +49,10 @@ export async function captureNarrativeVideo(context, target, out, {
           visible: r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight,
           footer: el.matches('footer,[role=contentinfo]') }];
       });
-      return { y: root.scrollTop, max: root.scrollHeight - root.clientHeight, regions,
+      return { observation: read(), y: root.scrollTop, max: root.scrollHeight - root.clientHeight, regions,
         root: root === doc ? 'document' : 'nested', viewport: [innerWidth, innerHeight] };
-    });
+    }, surface.read);
+    surface.ownership.observations.push(observation);
     const row = { ms: Math.round(performance.now() - start), ...data };
     samples.push(row);
     return row;
@@ -63,10 +65,11 @@ export async function captureNarrativeVideo(context, target, out, {
     await page.waitForTimeout(settleMs);
     if ((await observeEntry(page)).status !== 'available-candidate') throw Error('Entry availability unresolved');
     await observeConsent(page).catch(() => {});
-    surface = await sceneTarget(page, x, y);
+    surface = await sceneTarget(page, x, y, binding);
     const cdp = await context.newCDPSession(page);
     let previous = await sample(), stalls = 0, footerHits = 0, checked = samples.length;
-    const virtual = previous.max <= 2;
+    const virtual = previous.max <= 2 && !binding;
+    let requested = previous.y;
     let point = virtual ? { x, y } : await surface.point();
     if (point) await page.mouse.move(point.x, point.y);
     const began = performance.now(), targetSpeed = Math.max(300, previous.max * 1000 / targetDurationMs);
@@ -87,11 +90,20 @@ export async function captureNarrativeVideo(context, target, out, {
         footerHits = virtual && footer ? footerHits + 1 : 0;
         if (footerHits >= 2) { termination = 'footer-observed'; break; }
         if (stalls >= Math.ceil(3500 / samplingMs)) { termination = 'stalled'; break; }
-        if (!virtual) point = await surface.point(0, stalls > 0);
+        if (!virtual) {
+          if (stalls >= 2) requested = current.y;
+          point = await surface.point(0, stalls > 0);
+        }
         previous = current;
       }
       if (!point) { termination = 'stalled'; break; }
-      const delta = virtual ? 1200 : Math.max(1, Math.min(height*.25, Math.round(targetSpeed * (intervalMs+16) / 1000)));
+      if (!virtual && requested >= previous.max) {
+        await page.waitForTimeout(intervalMs);
+        continue;
+      }
+      const step = Math.max(1, Math.min(height*.25, Math.round(targetSpeed * (intervalMs+16) / 1000)));
+      const delta = virtual ? 1200 : Math.min(step, previous.max - requested);
+      requested += delta;
       inputs.push({ ms: Math.round(performance.now() - start), delta });
       await cdp.send('Input.dispatchMouseEvent', { type:'mouseWheel', x:point.x,y:point.y,deltaX:0,deltaY:delta });
       await page.waitForTimeout(intervalMs);
@@ -117,8 +129,12 @@ export async function captureNarrativeVideo(context, target, out, {
     }
   }
   const coverage = narrativeCoverage(samples, inputs, viewport, termination);
-  if (errors.length) coverage.complete = false;
-  return { version: 1, status: saved ? coverage.complete ? 'captured' : 'partial' : 'unavailable',
+  const ownership = surface && finishOwnership({ ownership: surface.ownership, samples, inputs, targetSelection });
+  if (errors.length || (coverage.coordinate === 'native' && ownership?.verdict !== 'supported')) {
+    coverage.complete = false;
+    reason ??= ownership?.reason;
+  }
+  return { version: 1, ownership, status: saved ? coverage.complete ? 'captured' : 'partial' : 'unavailable',
     termination, ...(reason && { reason }), ...(saved && { video: filename }), targetSelection, viewport, samples, inputs,
     coverage, errors, durationMs: Math.round(performance.now() - start),
     limitations: 'Forward-only desktop wheel traversal; asynchronous geometry samples and approximate video clock. Region visitation does not prove painted visibility, interaction coverage, or continuous motion fidelity.' };

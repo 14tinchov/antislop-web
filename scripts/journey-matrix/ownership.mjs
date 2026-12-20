@@ -21,11 +21,13 @@ const browser = await chromium.launch({ channel: 'chromium' });
 const viewport = [600, 400];
 const modes = ['desktop', 'mobile', 'narrative'];
 
-async function record(fixture, mode) {
+async function record(fixture, mode, allowProbes = true) {
   const dir = join(root, `${fixture.name}-${mode}`);
   await mkdir(dir);
-  const row = await observe(browser, pkg, fixture, mode, dir, { allowProbes: true });
+  const row = await observe(browser, pkg, fixture, mode, dir, { allowProbes });
   await writeFile(join(dir, 'result.json'), JSON.stringify(row));
+  assert.ok(row.probes <= 3);
+  if (!allowProbes) assert.equal(row.probes, 0);
   return row;
 }
 
@@ -54,10 +56,24 @@ function verify(fixture, mode, row, ordered) {
   assert.ok(visible && continuous);
   assert.equal((trace.frames ?? trace.samples)[0].y, 0);
   if (fixture.expected === 'main' && fixture.name !== 'nested-shell') {
+    assert.ok(row.probes > 0);
     assert.deepEqual(offsets.document, [0, 40]);
     assert.deepEqual(offsets.main, [448, 448]);
   }
   if (offsets.panel) assert.equal(offsets.panel[0], 0);
+}
+
+async function checkBinding(mode) {
+  const wrapper = cases.find(f => f.name === 'transparent-wrapper');
+  const changed = await record({
+    name: 'changed-opening', probeHtml: wrapper.html,
+    html: wrapper.html.replace('Application title', 'Changed title'),
+  }, mode);
+  assert.ok(changed.probes > 0);
+  assert.equal(changed.trace.status, 'partial');
+  assert.equal(changed.offsets.main[0], 0);
+  assert.equal(changed.offsets.document[0], 0);
+  await record({ ...wrapper, name: 'no-probes' }, mode, false);
 }
 
 async function recovery(orderedScroll) {
@@ -74,7 +90,6 @@ async function recovery(orderedScroll) {
   assert.ok(manifest.profiles.desktop.eligible);
   const file = 'desktop-run.json';
   const snapshot = JSON.parse(await readFile(join(source, file)));
-  // Reproduce a validly hashed flow-v9 success on the 40 px shell.
   snapshot.run.orderedScroll = {
     targetSelection: 'flow-v9', status: 'captured', termination: 'bottom', expectedViewport: viewport,
     frames: [0, 40].map((y, id) => ({ id, phase: id ? 'end' : 'opening', root: 'document', viewport, y, max: 40 })),
@@ -108,6 +123,7 @@ try {
       verify(fixture, mode, rows[i], rows[0].trace);
     }
   }
+  await Promise.all(modes.map(checkBinding));
   await recovery(shell);
 } finally {
   await browser.close();
