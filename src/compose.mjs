@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { detailTraits, isMediaDetail, mediaTraits, misplacedDetail, observationLabel } from './portable-spec.mjs';
 import { prepareSpecialists, specialistConfidences, specialistVersion } from './specialists.mjs';
-import { adaptationInstructions, ambientInstructions, fingerprint } from './style.mjs';
+import { adaptationInstructions, ambientInstructions, cropInstructions, fingerprint } from './style.mjs';
 import { revealInstructions } from './wheel-reveal.mjs';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -162,6 +162,7 @@ export function reusePrompt(spec, brief, video = openingVideoRequest(spec)) {
     'Build a responsive page for the business brief below. Use the brief for the audience, offer, copy, actions and authorized assets.',
     'Apply each measured property to its profile, role and state in the specified units. Preserve the opening layout, alignment, margins and overlaps. Read box as [x, y, width, height] relative to the viewport. Keep opening motion separate from scroll progress.',
     ...adaptationInstructions,
+    ...cropInstructions(spec.profiles),
     ...ambientInstructions(spec.profiles),
     ...revealInstructions(spec.profiles),
     'Use a licensed face with matching proportions when only a generic family is available. Do not assume that separate samples represent the same element.',

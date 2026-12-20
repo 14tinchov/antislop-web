@@ -40,6 +40,8 @@ const region = {
 const properties = {
   display: type, heading: type, body: type, control: { ...type, ...region }, headline: { ...region, ...type },
   media: { kind: ['keyword', oneOf('video')], box: region.box, clipped: region.clipped, viewportPct: region.viewportPct,
+    cropAlignment: ['%', value => only(value, ['axis', 'percent']) && ['x', 'y'].includes(value.axis) &&
+      nonnegative(value.percent) && value.percent <= 100],
     candidates: region.candidates, sharedWith: ['role', oneOf('headline', 'control')] },
   grid: { box: region.box, columns: ['px', tracks], rows: ['px', tracks], rowGap: ['px', nonnegative], columnGap: ['px', nonnegative] },
   page: { gap: ['px', nonnegative], radius: ['px', nonnegative], backgroundColor: type.backgroundColor },
@@ -219,7 +221,8 @@ function validMeasurement(item) {
   if (!only(item, ['role', 'state', 'properties'])) return false;
   const { role, state, properties: values } = item;
   const schema = measurementSchema(role, state);
-  if (values?.kind && (values.candidates || values.sharedWith)) return false;
+  if ((values?.kind || values?.cropAlignment) && (values.candidates || values.sharedWith)) return false;
+  if (values?.kind && values.cropAlignment) return false;
   return schema && record(values) && Object.keys(values).length > 0 && Object.entries(values).every(([key, entry]) => {
     if (!Object.hasOwn(schema, key) || !only(entry, ['unit', 'value'])) return false;
     const [unit, valid] = schema[key];

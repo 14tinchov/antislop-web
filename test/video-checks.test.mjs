@@ -25,6 +25,48 @@ function capture(tag = 'video', profile = 'desktop') {
   } };
 }
 
+function image(position, intrinsic = [1600, 800]) {
+  const evidence = capture('img', 'mobile');
+  const run = evidence.runs.mobile;
+  run.viewport = evidence.settings.profiles.mobile = [390, 844];
+  const sample = run.samples[0];
+  sample.box = sample.viewportBox = [8, 8, 350, 240];
+  sample.paint.backgroundColor = 'rgb(255, 255, 255)';
+  sample.paint.objectPosition = position;
+  sample.replacedMedia = { source: 'image', intrinsic, contentSize: [350, 240] };
+  run.visual.initial.composition = firstViewComposition(run);
+  return evidence;
+}
+
+test('cover checks only the axis that crops the decoded image', () => {
+  for (const [size, same, reversed, property] of [
+    [[1600, 800], '0% 100%', '100% 0%', 'cropXPercent'],
+    [[800, 1600], '100% 0%', '0% 100%', 'cropYPercent'],
+  ]) {
+    const plan = visualPlan(image('0% 0%', size));
+    const checks = position => compareVisual(plan, image(position, size)).checks;
+    assert.deepEqual(checks(reversed).filter(c => c.status === 'failed').map(c => c.property), [property]);
+    assert.equal(checks(same).find(c => c.property === property).status, 'passed');
+  }
+});
+
+test('incompatible axes and uncertain image evidence cannot confirm a crop', () => {
+  const reference = image('50% 50%');
+  const plan = visualPlan(reference);
+  const ambiguous = image('50% 50%');
+  ambiguous.runs.mobile.samples.push(capture('canvas').runs.desktop.samples[0]);
+  const legacy = image('50% 50%');
+  delete legacy.runs.mobile.samples[0].replacedMedia.contentSize;
+  for (const candidate of [legacy, ambiguous, image('50% 50%', [800, 1600]), image('50% 50%', [350, 240]),
+    image('50% 50%', null), image('10px 50%'), image('120% 50%')]) {
+    const row = compareVisual(plan, candidate).checks.find(c => c.property === 'cropXPercent');
+    assert.equal(row.status, 'unverified');
+    assert.equal(row.actual, null);
+  }
+  plan.checks = plan.checks.filter(c => c.property !== 'cropXPercent');
+  assert.deepEqual(compareVisual(plan, image('100% 50%')), compareVisual(plan, reference));
+});
+
 test('video kind, decoding, playback, poster and reduced motion have independent verdicts', () => {
   const plan = visualPlan(capture());
   const candidate = capture();

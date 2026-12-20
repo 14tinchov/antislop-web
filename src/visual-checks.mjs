@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
-import { compositionSources, firstViewComposition } from './visual.mjs';
+import { compositionSources, firstViewComposition, openingImageCrop } from './visual.mjs';
 import { entryPlan, compareEntry } from './entry-checks.mjs';
 import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
@@ -220,6 +220,11 @@ export function visualPlan(evidence, holdout) {
     const composition = sources ? firstViewComposition(run, sources) : saved;
     if (composition?.dominantMediaBox?.kind === 'video') {
       media[profile] = { requested: 'video', ...(!mediaRole(sources) && { ambiguous: true }) };
+    }
+    const crop = openingImageCrop(sources);
+    if (crop) {
+      const state = structuredClone(sources.dominant.sample.state ?? null);
+      add('img', crop.axis === 'x' ? 'cropXPercent' : 'cropYPercent', crop.percent, 0, state);
     }
     for (const role of ['headline', 'dominantMediaBox']) {
       if (!composition?.[role]) continue;

@@ -10,6 +10,8 @@ import { interactionProbes, wheelProbe, touchProbe } from '../src/probe.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
 import { specialistPrompt } from '../src/specialists.mjs';
+import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
+import { reusePrompt } from '../src/compose.mjs';
 import { capture, inspect } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { compositingFacts } from '../src/optical-compositing.mjs';
@@ -34,6 +36,56 @@ function capturePrompts(runs) {
   const facts = specialistFacts(capture, measured);
   return [promptFor(brief), specialistPrompt(brief, { version: 2, facts, roles: {} })];
 }
+
+test('both prompts and offline reuse preserve the visible side of a cover image', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800">
+    <rect width="800" height="800" fill="red"/><rect x="800" width="800" height="800" fill="blue"/></svg>`;
+  await page.setContent(`<style>
+    img { width:350px; height:240px; object-fit:cover; object-position:0% 50% }
+    @media (max-width:400px) { img { object-position:100% 50% } }
+  </style><img src="data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}">`);
+  const img = page.locator('img');
+  await img.evaluate(el => el.decode());
+  const runs = {};
+  for (const [name, width, rgb] of [['desktop', 1200, [255, 0, 0]], ['mobile', 390, [0, 0, 255]]]) {
+    await page.setViewportSize({ width, height: 844 });
+    const shot = PNG.sync.read(await img.screenshot());
+    assert.deepEqual([shot.width, shot.height], [350, 240]);
+    const { data } = shot;
+    const center = 4 * (350 * 120 + 175);
+    assert.deepEqual([...data.subarray(center, center + 3)], rgb);
+    runs[name] = { ...await page.evaluate(inspect), status: 'captured', checkpoints: [], failures: [], hover: {} };
+  }
+  const spec = JSON.parse(JSON.stringify(buildSpec(portableBrief(fingerprint({ runs })))));
+  for (const text of [...capturePrompts(runs), reusePrompt(validateSpec(spec), 'Sell watches.')]) {
+    assert.match(text, /same axis/i);
+    const parsed = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
+    for (const [name, percent] of [['desktop', 0], ['mobile', 100]]) {
+      const profile = (parsed.profiles ?? parsed.measurements)[name];
+      const crop = profile.layout?.roles.media.cropAlignment ??
+        profile.measurements.find(row => row.role === 'media').properties.cropAlignment.value;
+      assert.deepEqual(crop, { axis: 'x', percent });
+    }
+    assert.doesNotMatch(text, /data:image|object-position:|<svg/);
+  }
+  const media = spec.profiles.mobile.measurements.find(row => row.role === 'media').properties;
+  media.cropAlignment.value.percent = 101;
+  assert.throws(() => validateSpec(spec), /Invalid portable spec/);
+  for (const profile of [spec.profiles.desktop, spec.profiles.mobile]) {
+    delete profile.measurements.find(row => row.role === 'media').properties.cropAlignment;
+  }
+  assert.doesNotThrow(() => validateSpec(spec));
+  assert.doesNotMatch(reusePrompt(spec, 'Sell watches.'), /cropAlignment/);
+
+  await page.addStyleTag({ content: 'img { box-sizing:border-box; padding-block:50px; object-position:0% 25% }' });
+  const padded = await page.evaluate(inspect);
+  const [prompt] = prompts('mobile', padded.viewport, padded);
+  const { profiles } = JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]);
+  assert.deepEqual(profiles.mobile.layout.roles.media.cropAlignment, { axis: 'y', percent: 25 });
+});
 
 test('both prompts distinguish responsive changes from missing or ambiguous opening roles', async t => {
   const browser = await chromium.launch({ channel: 'chromium' });
