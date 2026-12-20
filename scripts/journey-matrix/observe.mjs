@@ -48,7 +48,7 @@ export function installObserver() {
   });
 }
 
-export async function observe(browser, pkg, fixture, mode, dir) {
+export async function observe(browser, pkg, fixture, mode, dir, { allowProbes = false } = {}) {
   const mobile = mode === 'mobile';
   const narrative = mode === 'narrative';
   const context = await browser.newContext({
@@ -63,8 +63,8 @@ export async function observe(browser, pkg, fixture, mode, dir) {
     await context.exposeFunction('reportJourney', value => { observation = value; });
     await context.addInitScript(installObserver);
     const trace = narrative
-      ? await pkg.captureNarrativeVideo(context, url, dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
-      : await pkg.captureOrderedScroll(context, url, dir, mode, { settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
+      ? await pkg.captureNarrativeVideo(context, url, dir, { allowProbes, maxDurationMs: 6000, targetDurationMs: 1200 })
+      : await pkg.captureOrderedScroll(context, url, dir, mode, { allowProbes, settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
     if (!observation) throw new Error(`No browser observation for ${fixture.name} ${mode}`);
     return { trace, ...observation };
   } finally {
