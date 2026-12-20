@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'probe-v1';
+export const targetSelection = 'probe-v2';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 function inventory() {
@@ -17,12 +17,19 @@ function inventory() {
     return doc;
   };
   const secondary = 'aside,dialog,[role=dialog],[role=alertdialog],[aria-modal=true]';
+  function fixedLayer(el) {
+    for (; el && el !== doc; el = el.parentElement) {
+      if (getComputedStyle(el).position === 'fixed') return el;
+    }
+  }
+  const pageText = [];
   const content = new Map(roots.map(root => [root, new Set()]));
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
     if (!node.data.trim() || el.closest(`${secondary},header,nav,script,style`)) continue;
     const root = owner(node);
+    if (root === doc && !fixedLayer(el)) pageText.push(node);
     const block = el.closest('section,footer,p,article,div');
     content.get(root).add(block && block !== root && owner(block) === root ? block : node);
   }
@@ -33,15 +40,44 @@ function inventory() {
     return range.getBoundingClientRect();
   };
   const groups = roots.map(root => [...content.get(root)].filter(node => box(node).height > 0));
-  const competing = roots.slice(1).some(root => !root.closest(secondary));
+  const layers = roots.slice(1).filter(root => !root.closest(secondary) && fixedLayer(root));
+  const documentRange = doc.scrollHeight - doc.clientHeight;
+  function behind(node, layer) {
+    const surface = box(layer);
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    function covered(rect, element) {
+      const left = Math.max(0, rect.left, surface.left), right = Math.min(innerWidth, rect.right, surface.right);
+      const top = Math.max(0, rect.top, surface.top), bottom = Math.min(innerHeight, rect.bottom, surface.bottom);
+      if (bottom <= top || right <= left) return false;
+      const stack = document.elementsFromPoint((left + right) / 2, (top + bottom) / 2);
+      const index = stack.indexOf(layer);
+      return index >= 0 && stack.indexOf(element) > index;
+    }
+    const rects = [...range.getClientRects()];
+    if (!rects.length) return false;
+    if (rects.some(rect => rect.bottom > innerHeight || covered(rect, node.parentElement))) return true;
+    const block = node.parentElement.closest('section,article,p,div');
+    if (!block || block.contains(layer)) return false;
+    const rect = box(block);
+    return rect.bottom >= innerHeight && covered(rect, block);
+  }
+  const panels = new Set(layers.filter(layer => documentRange > 0 && pageText.some(node => behind(node, layer))));
+  const competing = layers.some(layer => !panels.has(layer));
   const targets = roots.map((root, i) => {
     const { x, y, width, height } = box(root);
     const max = root.scrollHeight - root.clientHeight;
     const locked = !i && /^(hidden|clip)$/.test(getComputedStyle(viewport).overflowY);
-    const column = [.5,.9,.1,.25,.75].map(v => Math.round(innerWidth*v)).find(x =>
-      [.2,.5,.8].every(v => owner(document.elementFromPoint(x, innerHeight*v)) === root));
-    return { key: [root.tagName, x, y, width, height, max, root.innerText], column, max,
-      candidate: max > 0 && !locked && !root.closest(secondary), content: groups[i].length };
+    const top = i ? Math.max(0, y) : 0;
+    const bottom = i ? Math.min(innerHeight, y + height) : innerHeight;
+    const left = i ? Math.max(0, x) : 0;
+    const right = i ? Math.min(innerWidth, x + width) : innerWidth;
+    const band = [.2,.5,.8].map(v => Math.round(top + (bottom - top) * v));
+    const column = [.5,.9,.1,.25,.75].map(v => Math.round(left + (right - left) * v)).find(x =>
+      bottom > top && right > left && band.every(y => owner(document.elementFromPoint(x, y)) === root));
+    return { key: [root.tagName, x, y, width, height, max, root.innerText], column, band, max,
+      candidate: max > 0 && !locked && !root.closest(secondary) && (i ? !panels.has(root) : !competing),
+      content: groups[i].length };
   });
   function exposed(node, root) {
     const rect = box(node);
@@ -91,22 +127,21 @@ function moved(start, end) {
 }
 
 async function probe(page, scene, target, mobile, steps) {
-  const { column: x, index, max } = target;
+  const { column: x, index, max, band } = target;
   if (x === undefined) return 'unreachable';
   const read = () => scene.handle.evaluate((scene, i) => scene.read(i), index);
   const start = await read();
   steps.push(start);
   if (!valid(start, max) || start.y !== 0) return 'changed';
   const cdp = mobile && await page.context().newCDPSession(page);
-  const { height } = page.viewportSize();
   let previous = start;
   for (let n = 0; n < 5; n++) {
     const reverse = previous.y === max;
     if (n === 4 && !reverse) return 'exhausted';
-    const delta = Math.round(height * .45) * (reverse ? -1 : 1);
-    if (mobile) await swipeScene(page, cdp, delta, { x, y: Math.round(height * (reverse ? .2 : .8)) });
+    const delta = Math.round((band[2] - band[0]) * .75) * (reverse ? -1 : 1);
+    if (mobile) await swipeScene(page, cdp, delta, { x, y: reverse ? band[0] : band[2] });
     else {
-      await page.mouse.move(x, height / 2);
+      await page.mouse.move(x, band[1]);
       await page.mouse.wheel(0, delta);
     }
     await page.waitForTimeout(250);
@@ -162,7 +197,7 @@ export async function exploreScene(context, target, { allowProbes, createProbeCo
     const matches = probes.filter(p => p.result === 'verified');
     if (matches.length !== 1) return { probes, reason: 'unresolved' };
     const winner = candidates.find(t => t.key === matches[0].key);
-    if (winner.index === 0 && probes.some(p => p.result === 'unconfirmed')) return { probes, reason: 'unresolved' };
+    if (winner.index === 0 && probes.length !== 1) return { probes, reason: 'unresolved' };
     return { probes, opening, key: winner.key };
   } catch {
     return { probes, reason: signal.aborted ? 'timeout' : 'probe-failed' };
@@ -253,7 +288,7 @@ function supported(trace) {
         new Set(o.probeKeys).size !== o.probes.length ||
         !o.probes.every((p, i) => p?.opening === o.opening && p.key === o.probeKeys[i] && provenProbe(p))) return false;
     const verified = o.probes.filter(p => p.result === 'verified');
-    if (o.root === 'document' && o.probes.some(p => p.result === 'unconfirmed')) return false;
+    if (o.root === 'document' && o.probes.length !== 1) return false;
     if (verified.length !== 1 || verified[0].key !== o.key || verified[0].steps[0].max !== rows[0]?.max) return false;
   } else if (o.candidates !== 1) return false;
   const [start] = o.observations, end = o.observations.at(-1);

@@ -1,6 +1,6 @@
 export function documentTravel(rows) {
   return {
-    targetSelection: 'probe-v1',
+    targetSelection: 'probe-v2',
     ownership: {
       verdict: 'supported', reason: null, root: 'document', candidates: 1, probes: [],
       opening: 'a'.repeat(64), key: 'b'.repeat(64),

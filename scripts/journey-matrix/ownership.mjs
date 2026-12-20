@@ -58,7 +58,8 @@ function verify(fixture, mode, row, ordered) {
   if (fixture.expected === 'main' && fixture.name !== 'nested-shell') {
     assert.ok(row.probes > 0);
     assert.deepEqual(offsets.document, [0, 40]);
-    assert.deepEqual(offsets.main, [448, 448]);
+    const range = fixture.range ?? 448;
+    assert.deepEqual(offsets.main, [range, range]);
   }
   if (offsets.panel) assert.equal(offsets.panel[0], 0);
 }
@@ -124,9 +125,34 @@ const emptyShell = {
   expected: 'partial',
   html: divShell.html.replace('First section', '').replace('Final section', ''),
 };
+const tallShell = {
+  name: 'tall-shell',
+  expected: 'main',
+  range: 496,
+  html: wrapper.html.replaceAll('48px', '96px')
+    .replace('<header>Application title</header>', '<div style="height:96px">Application title</div>'),
+};
+const panels = ['bottom-padding', 'bottom-padding-locked'].map(name => {
+  const fixture = cases.find(f => f.name === name);
+  return {
+    ...fixture, name: `generic-panel-${name}`,
+    html: fixture.html.replace('<aside>', '<div class="panel">').replace('</aside>', '</div>')
+      .replaceAll('aside', '.panel')
+      .replace('Floating panel', '<section>Start</section><section>End</section>')
+      .replace('height:800px', 'height:20px'),
+  };
+});
+const alignedPanel = {
+  name: 'generic-panel-aligned', expected: 'partial',
+  html: panels[1].html.replace('First section', '<span style="float:right">First section</span>'),
+};
+const offsetPanel = {
+  name: 'generic-panel-offset', expected: 'document',
+  html: panels[0].html.replace('inset:0 35%', 'inset:48px 35%'),
+};
 let shell;
 try {
-  for (const fixture of [divShell, emptyShell, ...cases]) {
+  for (const fixture of [tallShell, ...panels, alignedPanel, offsetPanel, divShell, emptyShell, ...cases]) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (fixture.name === 'combined-shell-visible') shell = rows[0].trace;
     for (const [i, mode] of modes.entries()) {
