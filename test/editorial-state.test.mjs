@@ -61,6 +61,7 @@ test('both prompts and offline reuse preserve the visible side of a cover image'
   }
   const spec = JSON.parse(JSON.stringify(buildSpec(portableBrief(fingerprint({ runs })))));
   for (const text of [...capturePrompts(runs), reusePrompt(validateSpec(spec), 'Sell watches.')]) {
+    assert.match(text, /same axis/i);
     const parsed = JSON.parse(text.match(/```json([\s\S]*?)```/)[1]);
     for (const [name, percent] of [['desktop', 0], ['mobile', 100]]) {
       const profile = (parsed.profiles ?? parsed.measurements)[name];
@@ -73,8 +74,11 @@ test('both prompts and offline reuse preserve the visible side of a cover image'
   const media = spec.profiles.mobile.measurements.find(row => row.role === 'media').properties;
   media.cropAlignment.value.percent = 101;
   assert.throws(() => validateSpec(spec), /Invalid portable spec/);
-  delete media.cropAlignment;
+  for (const profile of [spec.profiles.desktop, spec.profiles.mobile]) {
+    delete profile.measurements.find(row => row.role === 'media').properties.cropAlignment;
+  }
   assert.doesNotThrow(() => validateSpec(spec));
+  assert.doesNotMatch(reusePrompt(spec, 'Sell watches.'), /cropAlignment/);
 
   await page.addStyleTag({ content: 'img { box-sizing:border-box; padding-block:50px; object-position:0% 25% }' });
   const padded = await page.evaluate(inspect);

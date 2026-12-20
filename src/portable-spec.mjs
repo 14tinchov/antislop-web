@@ -221,8 +221,8 @@ function validMeasurement(item) {
   if (!only(item, ['role', 'state', 'properties'])) return false;
   const { role, state, properties: values } = item;
   const schema = measurementSchema(role, state);
-  if (values?.kind && (values.candidates || values.sharedWith || values.cropAlignment)) return false;
-  if (values?.cropAlignment && (values.candidates || values.sharedWith)) return false;
+  if ((values?.kind || values?.cropAlignment) && (values.candidates || values.sharedWith)) return false;
+  if (values?.kind && values.cropAlignment) return false;
   return schema && record(values) && Object.keys(values).length > 0 && Object.entries(values).every(([key, entry]) => {
     if (!Object.hasOwn(schema, key) || !only(entry, ['unit', 'value'])) return false;
     const [unit, valid] = schema[key];

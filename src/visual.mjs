@@ -101,12 +101,6 @@ const round = value => Math.round(value * 100) / 100;
 const validBox = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0;
 const pixels = value => /^\d+(?:\.\d+)?px$/.test(value) ? parseFloat(value) : null;
 
-function legacyContentSize({ box, layout, paint, motion }) {
-  if (!validBox(box) || (motion?.transform && motion.transform !== 'none')) return;
-  if ([layout?.padding, paint.borderWidth].some(value => value && value !== '0px')) return;
-  return box.slice(2);
-}
-
 export function openingImageCrop(sources) {
   if (sources?.counts.media !== 1 || sources.sharedWith || sources.dominant.kind !== 'img') return;
   const { sample } = sources.dominant;
@@ -116,7 +110,7 @@ export function openingImageCrop(sources) {
   if (typeof position !== 'string' || !/^\d+(?:\.\d+)?% \d+(?:\.\d+)?%$/.test(position)) return;
   const [x, y] = position.split(' ').map(parseFloat);
   if (x > 100 || y > 100) return;
-  const { intrinsic, contentSize = legacyContentSize(sample) } = replacedMedia;
+  const { intrinsic, contentSize } = replacedMedia;
   const size = pair => Array.isArray(pair) && pair.length === 2 && pair.every(n => Number.isFinite(n) && n > 0);
   if (!size(intrinsic) || !size(contentSize)) return;
   const [width, height] = contentSize;

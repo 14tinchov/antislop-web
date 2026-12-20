@@ -33,7 +33,7 @@ function image(position, intrinsic = [1600, 800]) {
   sample.box = sample.viewportBox = [8, 8, 350, 240];
   sample.paint.backgroundColor = 'rgb(255, 255, 255)';
   sample.paint.objectPosition = position;
-  sample.replacedMedia = { source: 'image', intrinsic };
+  sample.replacedMedia = { source: 'image', intrinsic, contentSize: [350, 240] };
   run.visual.initial.composition = firstViewComposition(run);
   return evidence;
 }
@@ -55,7 +55,9 @@ test('incompatible axes and uncertain image evidence cannot confirm a crop', () 
   const plan = visualPlan(reference);
   const ambiguous = image('50% 50%');
   ambiguous.runs.mobile.samples.push(capture('canvas').runs.desktop.samples[0]);
-  for (const candidate of [ambiguous, image('50% 50%', [800, 1600]), image('50% 50%', [350, 240]),
+  const legacy = image('50% 50%');
+  delete legacy.runs.mobile.samples[0].replacedMedia.contentSize;
+  for (const candidate of [legacy, ambiguous, image('50% 50%', [800, 1600]), image('50% 50%', [350, 240]),
     image('50% 50%', null), image('10px 50%'), image('120% 50%')]) {
     const row = compareVisual(plan, candidate).checks.find(c => c.property === 'cropXPercent');
     assert.equal(row.status, 'unverified');

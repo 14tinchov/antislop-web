@@ -252,11 +252,11 @@ export function ambientInstructions(profiles) {
 }
 
 export function cropInstructions(profiles) {
-  const measured = Object.values(profiles).some(run => run.layout?.roles.media?.cropAlignment ||
+  const measured = Object.values(profiles).some(run => run.layout?.roles?.media?.cropAlignment ||
     run.measurements?.some(row => row.role === 'media' && row.properties.cropAlignment));
   if (!measured) return [];
   return [
-    'For each profile with cropAlignment, scale the replacement image to cover its content box without stretching. On the overflowing axis, align by the measured percent. On x, 0% keeps the left edge and 100% the right. On y, 0% keeps the top and 100% the bottom. Check the new subject’s framing separately. Image alignment does not establish where the subject appears.',
+    'For each profile with cropAlignment, scale the replacement image to cover its content box without stretching. Apply the measured percent only if the replacement overflows on the same axis. Otherwise leave alignment unverified. On x, 0% keeps the left edge and 100% the right. On y, 0% keeps the top and 100% the bottom. Check the framing of the new subject separately.',
   ];
 }
 
