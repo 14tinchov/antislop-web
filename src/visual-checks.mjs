@@ -4,7 +4,7 @@ import { compositionSources, firstViewComposition, openingImageCrop } from './vi
 import { entryPlan, compareEntry } from './entry-checks.mjs';
 import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
-import { ambientObservation } from './portable-spec.mjs';
+import { ambientObservation, portableLettering } from './portable-spec.mjs';
 import { classifyWheelReveal, portableReveal, revealVersion } from './wheel-reveal.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
@@ -201,10 +201,61 @@ function videoDelivery(role, fallback, desktop) {
   };
 }
 
+function letteringPlan(run, heading, add) {
+  const type = run.typography;
+  const pair = portableLettering(type.lettering);
+  if (!pair) return;
+  const nodeState = heading?.state && type.status === 'sampled' && !type.scanCapped &&
+    isDeepStrictEqual(run.viewport, type.viewport) && Number.isFinite(type.viewportScale)
+    ? { ...heading.state, viewportScale: type.viewportScale } : null;
+  const { status, hierarchy, placement, primary, accent } = pair;
+  add('lettering', 'hierarchy', hierarchy, 0, nodeState);
+  add('lettering', 'wrap', placement && `${primary.lines}/${accent.lines} ${placement}`, 0, nodeState);
+  const { primary: first, accent: second } = type.lettering;
+  function position({ left, right, anchor }) {
+    return anchor === 'center' ? (left + right) / 2 : anchor === 'right' ? right : left;
+  }
+  if (placement === 'inline') {
+    add('lettering', 'inlineX', position({ anchor: type.lettering.anchor, left: Math.min(first.left, second.left),
+      right: Math.max(first.right, second.right) }), 1, nodeState);
+    if (first.lines === 1 && second.lines === 1) {
+      add('lettering', 'gapPx', Math.max(second.left - first.right, first.left - second.right), 1, nodeState);
+    }
+  } else if (placement === 'stacked') {
+    add('lettering', 'primaryX', position(first), 1, nodeState);
+    add('lettering', 'accentX', position(second), 1, nodeState);
+  }
+  const plan = { status, nodeState };
+  for (const role of ['primary', 'accent']) {
+    const { medium, color, sizePx, style, weight } = pair[role];
+    add('lettering', `${role}Color`, color, 0, nodeState);
+    add('lettering', `${role}SizePx`, sizePx, 1, nodeState);
+    add('lettering', `${role}Style`, style, 0, nodeState);
+    add('lettering', `${role}Weight`, weight, 0, nodeState);
+    plan[role] = { medium, face: type.lettering[role].face ?? null, color };
+  }
+  return plan;
+}
+
+function letteringDelivery(expected, actual) {
+  const comparable = expected.nodeState && isDeepStrictEqual(expected.nodeState, actual?.nodeState);
+  const outcome = (a, b) => !a || !b ? 'unverified' : a === b ? 'matched' : 'substituted';
+  const result = { humanReview: !comparable || expected.status !== 'measured' || actual.status !== 'measured' };
+  for (const role of ['primary', 'accent']) {
+    const requested = expected[role].medium;
+    const delivered = comparable ? actual[role].medium : null;
+    if (!expected[role].color || !actual?.[role].color) result.humanReview = true;
+    result[role] = { requested, delivered, medium: outcome(requested, delivered),
+      face: outcome(expected[role].face, comparable && actual[role].face) };
+  }
+  return result;
+}
+
 export function visualPlan(evidence, holdout) {
   const checks = [];
   const contexts = {};
   const media = {};
+  const lettering = {};
   for (const profile of ['desktop', 'tablet', 'mobile']) {
     const run = evidence.runs?.[profile];
     if (!run && !evidence.settings?.profiles?.[profile]) continue;
@@ -226,12 +277,23 @@ export function visualPlan(evidence, holdout) {
       const state = structuredClone(sources.dominant.sample.state ?? null);
       add('img', crop.axis === 'x' ? 'cropXPercent' : 'cropYPercent', crop.percent, 0, state);
     }
+    const visible = run?.samples?.filter(sample => sample.inViewport) ?? [];
+    const headings = visible.filter(sample => sample.tag === 'h1');
+    if (headings.length === 1 && run.typography?.lettering) {
+      const pair = letteringPlan(run, headings[0], add);
+      if (pair) lettering[profile] = pair;
+    }
     for (const role of ['headline', 'dominantMediaBox']) {
       if (!composition?.[role]) continue;
       const source = role === 'headline' ? sources?.headline : sources?.dominant?.sample;
       const state = source?.state ? { tag: source.tag, ...source.state } : null;
-      add(role, 'centerX', composition[role].centerX, 0, state);
-      for (const key of ['topPct', 'widthPct', 'heightPct']) add(role, key, composition[role][key], 1, state);
+      const variableCopy = role === 'headline' && lettering[profile] &&
+        (source === headings[0] || run.typography.lettering.children?.includes(source?.node));
+      if (!variableCopy) {
+        add(role, 'centerX', composition[role].centerX, 0, state);
+        add(role, 'widthPct', composition[role].widthPct, 1, state);
+      }
+      for (const key of ['topPct', 'heightPct']) add(role, key, composition[role][key], 1, state);
     }
     const state = 'after-one-screen';
     const points = run?.checkpoints?.filter(point => point.action === state) ?? [];
@@ -243,12 +305,12 @@ export function visualPlan(evidence, holdout) {
         add('viewport', `${tone}Pct`, rendered?.tonePct?.[tone], 1, stable ? { scrollY: offset } : null, state);
       }
     }
-    const visible = run?.samples?.filter(sample => sample.inViewport) ?? [];
     for (const role of roles) {
       const matches = visible.filter(sample => (sample.role === 'button' ? 'button' : sample.tag) === role);
       if (!matches.length) continue;
       const node = matches.length === 1 ? matches[0] : null;
       const state = structuredClone(node?.state ?? null);
+      const variableCopy = role === 'h1' && lettering[profile];
       geometry.forEach((key, i) => add(role, key, node?.box?.[i], 1, state));
       add(role, 'backgroundColor', node?.paint?.backgroundColor, 0, state);
       if (role === 'img' || role === 'video') {
@@ -256,16 +318,21 @@ export function visualPlan(evidence, holdout) {
         continue;
       }
       for (const key of typography) {
+        if (variableCopy && key === 'fontFamily') continue;
         const value = node?.type?.[key];
         const px = /^-?\d+(?:\.\d+)?px$/.test(value);
         add(role, key, px ? parseFloat(value) : value, px ? 1 : 0, state);
       }
       if (role === 'h1' || role === 'h2') {
-        geometry.forEach((key, i) => add(role, `text.${key}`, node?.textViewportBox?.[i], 1, state));
+        geometry.forEach((key, i) => {
+          if (variableCopy && (key === 'x' || key === 'width')) return;
+          add(role, `text.${key}`, node?.textViewportBox?.[i], 1, state);
+        });
       }
     }
   }
   const plan = { version: 1, contexts, checks };
+  if (Object.keys(lettering).length) plan.lettering = lettering;
   if (Object.keys(media).length) plan.media = media;
   if (holdout) plan.journeys = reserveJourneys(evidence, holdout, contexts);
   return plan;
@@ -308,6 +375,13 @@ export function compareVisual(plan, candidateEvidence) {
     checks.push({ ...check, actual, status: passed ? 'passed' : 'failed' });
   }
   const report = { version: 1, checks, excluded };
+  if (plan.lettering) {
+    report.lettering = {};
+    for (const [profile, expected] of Object.entries(plan.lettering)) {
+      const comparable = candidate.contexts[profile] && isDeepStrictEqual(plan.contexts[profile], candidate.contexts[profile]);
+      report.lettering[profile] = letteringDelivery(expected, comparable ? candidate.lettering?.[profile] : null);
+    }
+  }
   if (plan.media) {
     report.media = {};
     for (const [profile, request] of Object.entries(plan.media)) {

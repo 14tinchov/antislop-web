@@ -67,6 +67,64 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
       rank: role === 'headline' ? sizePx : 0 });
   }
   const nodes = {};
+  function lettering() {
+    const headings = new Set(roles.headline.map(({ node }) => node.closest('h1')).filter(Boolean));
+    if (headings.size !== 1 || elements.length > scanLimit) return;
+    const [heading] = headings;
+    const parts = [...heading.childNodes].filter(node => node.nodeType === Node.TEXT_NODE
+      ? node.textContent.trim() : node instanceof Element && node.localName !== 'br');
+    if (parts.length !== 2 || document.fonts.status !== 'loaded') return;
+    for (let node = heading; node; node = node.parentElement) {
+      if (node.getAnimations({ subtree: node === heading }).some(a => a.playState === 'running' || a.pending)) return;
+    }
+    function solidColor(element, value) {
+      for (let node = element; node; node = node.parentElement) {
+        const css = getComputedStyle(node);
+        if (css.filter !== 'none' || css.opacity !== '1' || css.mixBlendMode !== 'normal' ||
+            css.maskImage !== 'none' || css.clipPath !== 'none') return null;
+      }
+      return value;
+    }
+    function alignment({ textAlign, direction }) {
+      if (textAlign === 'center') return 'center';
+      const fromRight = textAlign === 'right' || (textAlign === 'start' && direction === 'rtl') ||
+        (textAlign === 'end' && direction === 'ltr');
+      return fromRight ? 'right' : 'left';
+    }
+    function part(node, id) {
+      const svg = node instanceof SVGSVGElement;
+      const visibility = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
+      if (svg && (!node.checkVisibility(visibility) || !visibleWidth(node.getBoundingClientRect(), node))) return;
+      const element = svg ? node.firstElementChild : node instanceof Element ? node : heading;
+      const text = node.nodeType === Node.TEXT_NODE ? node : element?.firstChild;
+      if (svg && (node.childElementCount !== 1 || element.localName !== 'text' ||
+          element.childNodes.length !== 1 || text.nodeType !== Node.TEXT_NODE)) {
+        return { medium: 'svg' };
+      }
+      if (!text || text.nodeType !== Node.TEXT_NODE || !text.textContent.trim() ||
+          (element !== heading && element.childNodes.length !== 1) ||
+          !element.checkVisibility(visibility)) return;
+      range.selectNodeContents(text);
+      const rects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+      if (!rects.length || rects.some(rect => !visibleWidth(rect, element))) return;
+      const css = getComputedStyle(element);
+      if (svg) return { medium: 'svg', color: css.stroke === 'none' && css.fillOpacity === '1' ? solidColor(element, css.fill) : null };
+      if (css.writingMode !== 'horizontal-tb') return;
+      nodes[id] = text;
+      return { id, medium: 'text', color: solidColor(element, css.webkitTextFillColor), sizePx: px(css.fontSize),
+        anchor: alignment(css.display === 'inline' ? getComputedStyle(heading) : css),
+        left: Math.min(...rects.map(rect => rect.left)), right: Math.max(...rects.map(rect => rect.right)),
+        style: css.fontStyle, weight: Number(css.fontWeight), lineHeightPx: px(css.lineHeight),
+        trackingPx: css.letterSpacing === 'normal' ? 0 : px(css.letterSpacing),
+        lines: new Set(rects.map(rect => rect.top)).size, height: rects[0].height,
+        top: rects[0].top, bottom: rects.at(-1).bottom };
+    }
+    const primary = part(parts[0], 'primary'), accent = part(parts[1], 'accent');
+    if (!primary || !accent) return;
+    const children = parts.filter(node => node instanceof Element).map(child => Array.prototype.indexOf.call(elements, child));
+    return { primary, accent, anchor: alignment(getComputedStyle(heading)), children };
+  }
+  const pair = lettering();
   const samples = Object.fromEntries(Object.entries(roles).map(([role, found]) => {
     found.sort((a, b) => b.rank - a.rank);
     const seen = new Set();
@@ -88,7 +146,7 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
   const byFamily = new Set(Object.values(samples).flatMap(({ samples }) =>
     samples.flatMap(({ css }) => (css.stack.match(/"[^"]*"|'[^']*'|[^,]+/g) ?? []).map(unquote))));
   const faces = fontFaces.filter(face => byFamily.has(unquote(face.family)));
-  const data = { viewport: [innerWidth, innerHeight], viewportScale: visualViewport?.scale,
+  const data = { viewport: [innerWidth, innerHeight], viewportScale: visualViewport?.scale, lettering: pair,
     roles: samples, faces: faces.slice(0, faceCap).map(face => ({
     family: face.family, status: face.status, weight: face.weight, style: face.style, stretch: face.stretch,
     sizeAdjust: face.sizeAdjust, ascentOverride: face.ascentOverride, descentOverride: face.descentOverride,
@@ -114,6 +172,7 @@ export async function captureTypography(page) {
     await cdp.send('CSS.enable');
     await cdp.send('DOM.getDocument', { depth: 0 });
     const samples = Object.values(data.roles).flatMap(role => role.samples);
+    if (data.lettering) samples.push(...[data.lettering.primary, data.lettering.accent].filter(part => part.id));
     await Promise.all(samples.map(async sample => {
       try {
         const { nodeId } = await cdp.send('DOM.requestNode', { objectId: handles.get(sample.id).objectId });
@@ -131,6 +190,22 @@ export async function captureTypography(page) {
     }
   } finally {
     await cdp?.detach().catch(() => {});
+  }
+  if (data?.lettering) {
+    const { primary, accent } = data.lettering;
+    for (const part of [primary, accent]) {
+      const faces = part.rendered?.faces;
+      if (faces?.length === 1) part.face = faces[0].postScriptName;
+      delete part.rendered;
+      delete part.id;
+    }
+    data.lettering.status = primary.face && accent.face ? 'measured' : 'ambiguous';
+    if (data.lettering.status === 'measured') {
+      data.lettering.hierarchy = primary.height === accent.height ? 'equal'
+        : primary.height > accent.height ? 'primary-larger' : 'accent-larger';
+      const overlap = primary.bottom - accent.top;
+      data.lettering.placement = overlap < Math.min(primary.height, accent.height) / 2 ? 'stacked' : 'inline';
+    }
   }
   return data ? { status: 'sampled', ...data } : { status: 'unavailable' };
 }

@@ -32,6 +32,28 @@ const type = {
   textTransform: ['keyword', oneOf('none', 'uppercase', 'lowercase', 'capitalize', 'full-width', 'full-size-kana')],
   color: ['css-color', color], backgroundColor: ['css-color', color],
 };
+
+export function portableLettering(source) {
+  if (!['measured', 'ambiguous'].includes(source?.status)) return;
+  const { status, hierarchy, placement } = source;
+  const measured = status === 'measured';
+  function role(part) {
+    if (!['text', 'svg'].includes(part?.medium)) return;
+    const paint = { medium: part.medium, ...(color(part.color) && { color: part.color }) };
+    if (!measured) return paint;
+    const { sizePx, lines, style, weight, trackingPx, lineHeightPx } = part;
+    if (part.medium !== 'text' || !positive(sizePx) || !Number.isSafeInteger(lines) || lines < 1 ||
+        !type.fontStyle[1](style) || !type.fontWeight[1](weight)) return;
+    return { ...paint, sizePx, lines, style, weight, ...(finite(trackingPx) && { trackingPx }),
+      ...(nonnegative(lineHeightPx) && { lineHeightPx }) };
+  }
+  const primary = role(source.primary), accent = role(source.accent);
+  if (!primary || !accent) return;
+  if (measured && (!['primary-larger', 'equal', 'accent-larger'].includes(hierarchy) ||
+      !['inline', 'stacked'].includes(placement))) return;
+  return { status, primary, accent, ...(measured && { hierarchy, placement }) };
+}
+
 const region = {
   box: ['px', box], clipped: ['px', box], viewportPct: ['%', box],
   textAlign: ['keyword', oneOf('left', 'right', 'center', 'start', 'end', 'justify')],
@@ -185,6 +207,8 @@ function projectProfile(run, journey, name) {
       ...(onsetMs && { onsetMs }), ...(durationMs && { durationMs }), ...(staggerMs && { staggerMs }), ...(easing && { easing }) };
   });
   const result = { status: 'observed', viewport: { unit: 'px', value: run.viewport }, measurements };
+  const lettering = portableLettering(run.lettering);
+  if (lettering) result.lettering = lettering;
   if (channels.length) result.channels = channels;
   const ambient = name === 'desktop' && ambientRole(run.ambient);
   if (ambient) result.ambient = ambient;
@@ -268,9 +292,10 @@ function validScroll(track) {
 
 function validProfile([name, run]) {
   if (run?.status === 'unavailable') return only(run, ['status']);
-  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'ambient', 'wheelReveal']) && run.status === 'observed' &&
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'ambient', 'wheelReveal', 'lettering']) && run.status === 'observed' &&
     only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
     Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&
+    (!('lettering' in run) || (record(run.lettering) && isDeepStrictEqual(run.lettering, portableLettering(run.lettering)))) &&
     (!('ambient' in run) || (name === 'desktop' && record(run.ambient) && isDeepStrictEqual(run.ambient, ambientRole(run.ambient)))) &&
     (!('wheelReveal' in run) || (name === 'desktop' && record(run.wheelReveal) &&
       isDeepStrictEqual(run.wheelReveal, portableReveal(run.wheelReveal)))) &&
