@@ -211,6 +211,17 @@ function letteringPlan(run, heading, add) {
   const { status, hierarchy, placement, primary, accent } = pair;
   add('lettering', 'hierarchy', hierarchy, 0, nodeState);
   add('lettering', 'wrap', placement && `${primary.lines}/${accent.lines} ${placement}`, 0, nodeState);
+  const { anchor, primary: first, accent: second } = type.lettering;
+  function position({ left, right }) {
+    return anchor === 'center' ? (left + right) / 2 : anchor === 'right' ? right : left;
+  }
+  if (placement === 'inline') {
+    add('lettering', 'inlineX', position({ left: Math.min(first.left, second.left),
+      right: Math.max(first.right, second.right) }), 1, nodeState);
+  } else if (placement === 'stacked') {
+    add('lettering', 'primaryX', position(first), 1, nodeState);
+    add('lettering', 'accentX', position(second), 1, nodeState);
+  }
   const plan = { status, nodeState };
   for (const role of ['primary', 'accent']) {
     const { medium, color, sizePx, style, weight } = pair[role];
@@ -273,7 +284,8 @@ export function visualPlan(evidence, holdout) {
       if (!composition?.[role]) continue;
       const source = role === 'headline' ? sources?.headline : sources?.dominant?.sample;
       const state = source?.state ? { tag: source.tag, ...source.state } : null;
-      const variableCopy = role === 'headline' && lettering[profile] && source === headings[0];
+      const variableCopy = role === 'headline' && lettering[profile] &&
+        (source === headings[0] || run.typography.lettering.children?.includes(source?.node));
       if (!variableCopy) {
         add(role, 'centerX', composition[role].centerX, 0, state);
         add(role, 'widthPct', composition[role].widthPct, 1, state);

@@ -105,6 +105,7 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
       if (css.writingMode !== 'horizontal-tb') return;
       nodes[id] = text;
       return { id, medium: 'text', color: solidColor(element, css.webkitTextFillColor), sizePx: px(css.fontSize),
+        left: Math.min(...rects.map(rect => rect.left)), right: Math.max(...rects.map(rect => rect.right)),
         style: css.fontStyle, weight: Number(css.fontWeight), lineHeightPx: px(css.lineHeight),
         trackingPx: css.letterSpacing === 'normal' ? 0 : px(css.letterSpacing),
         lines: new Set(rects.map(rect => rect.top)).size, height: rects[0].height,
@@ -112,7 +113,12 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
     }
     const primary = part(parts[0], 'primary'), accent = part(parts[1], 'accent');
     if (!primary || !accent) return;
-    return { primary, accent };
+    const { textAlign, direction } = getComputedStyle(heading);
+    const fromRight = textAlign === 'right' || (textAlign === 'start' && direction === 'rtl') ||
+      (textAlign === 'end' && direction === 'ltr');
+    const anchor = textAlign === 'center' ? 'center' : fromRight ? 'right' : 'left';
+    const children = parts.filter(node => node instanceof Element).map(child => Array.prototype.indexOf.call(elements, child));
+    return { primary, accent, anchor, children };
   }
   const pair = lettering();
   const samples = Object.fromEntries(Object.entries(roles).map(([role, found]) => {
@@ -162,7 +168,7 @@ export async function captureTypography(page) {
     await cdp.send('CSS.enable');
     await cdp.send('DOM.getDocument', { depth: 0 });
     const samples = Object.values(data.roles).flatMap(role => role.samples);
-    if (data.lettering) samples.push(...Object.values(data.lettering).filter(part => part.id));
+    if (data.lettering) samples.push(...[data.lettering.primary, data.lettering.accent].filter(part => part.id));
     await Promise.all(samples.map(async sample => {
       try {
         const { nodeId } = await cdp.send('DOM.requestNode', { objectId: handles.get(sample.id).objectId });

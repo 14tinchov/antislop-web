@@ -101,6 +101,13 @@ test('the new copy keeps the measured roles without exporting the words or priva
   assert.deepEqual(longer.checks.filter(row => row.status === 'failed'), []);
   const shifted = compareVisual(centered, await capture(page, 'Fresh<em>Rose</em>', `${inline} h1 { margin-left: 20px }`));
   assert.ok(shifted.checks.some(row => row.role === 'h1' && row.property === 'x' && row.status === 'failed'));
+  const nested = 'h1 { font-size: 28px } h1 > * { display: inline } span { font-size: 44px }';
+  const left = visualPlan(await capture(page, '<span>A</span><em>Red</em>', nested));
+  const replacement = '<span>Fresh</span><em>Rose</em>';
+  const resized = compareVisual(left, await capture(page, replacement, nested));
+  assert.deepEqual(resized.checks.filter(row => row.status === 'failed'), []);
+  const displaced = compareVisual(left, await capture(page, replacement, `${nested} h1 { text-indent: 90px }`));
+  assert.equal(rows(displaced).inlineX, 'failed');
   const moving = await capture(page, next, 'body { animation: grow 5s infinite } @keyframes grow { to { transform: scale(.9) } }');
   assert.equal(rows(compareVisual(plan, moving)).hierarchy, 'unverified');
 });
