@@ -166,6 +166,16 @@ function profileFile(name, file) {
     /^(ordered-scroll|motion-frame)-\d+\.png$/.test(tail);
 }
 
+export async function screenshotDigests(directory) {
+  const images = {};
+  for (const file of await readdir(directory)) {
+    if (file.endsWith('.png') && names.some(name => profileFile(name, file))) {
+      images[file] = hash(await readRegular(directory, file));
+    }
+  }
+  return images;
+}
+
 export async function startAttempt(target, out, requested, resume, viewport) {
   const source = resume && await realpath(resume);
   const previous = source && JSON.parse(await readRegular(source, 'manifest.json'));

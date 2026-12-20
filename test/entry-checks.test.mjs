@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
 import { compareEntry, entryPlan } from '../src/entry-checks.mjs';
+import { visualPlan } from '../src/visual-checks.mjs';
 
 function capture({ text = 100, visual = 400, distance = 40, duration = 200, id = 1, curve = t => t } = {}) {
   const viewport = [900, 600];
@@ -50,6 +58,91 @@ test('reversing entry order fails even though the final frame is identical', () 
   const reversed = capture({ text: 400, visual: 100 });
   assert.deepEqual(reversed.heroVisual.dom.opening.at(-1), capture().heroVisual.dom.opening.at(-1));
   assert.ok(compare(reversed).some(check => check.property === 'order' && check.status === 'failed'));
+});
+
+function evidence(captureId, entry) {
+  const { viewport, heroVisual } = capture(entry);
+  return {
+    version: 1, browser: 'chromium', target: 'synthetic',
+    settings: { profiles: { desktop: viewport }, channel: 'chromium', deviceScaleFactor: 1,
+      firstViewWaitMs: 0, checkScrollDelayMs: 100 },
+    runs: { desktop: {
+      viewport, captureId, heroVisual, status: 'captured', capped: false, fontsReady: true,
+      entryAvailability: { status: 'available-candidate' }, consent: { status: 'not-observed' },
+      scrollOffset: [0, 0], checkpoints: [{ action: 'initial', early: { scrollY: 0 }, late: { scrollY: 0 } }],
+      samples: [{ inViewport: true, tag: 'span' }],
+      background: ['white', 'white'],
+    } },
+  };
+}
+
+test('private notes about a reversed entrance precede the automated verdict', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'blind-review-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+  const run = async (command, ...args) => (await promisify(execFile)(process.execPath,
+    [cli, command, '.', '--plan', 'plan.json', ...args],
+    { cwd, env: { PLAYWRIGHT_BROWSERS_PATH: join(cwd, 'no-browser') } })).stdout;
+  const review = async (out, ...args) => {
+    const path = await run('human-review', '--out', out, ...args);
+    return JSON.parse(await readFile(join(cwd, path.trim())));
+  };
+  const plan = visualPlan(evidence('source'), evidence('holdout'));
+  const candidate = evidence('candidate', { text: 400, visual: 100 });
+  const screenshot = join(cwd, 'desktop-initial.png');
+  candidate.runs.desktop.checkpoints[0].screenshot = 'desktop-initial.png';
+  await writeFile(screenshot, 'original pixels');
+  const save = () => writeFile(join(cwd, 'evidence.json.gz'), gzipSync(JSON.stringify(candidate)));
+  const planPath = join(cwd, 'plan.json');
+  await writeFile(planPath, JSON.stringify(plan));
+  await save();
+  const sheet = await review('blind');
+  assert.doesNotMatch(JSON.stringify(sheet), /"actual"|"expected"|"machine"/);
+  assert.ok(sheet.rows.every(row => row.status === 'pending'));
+  const notes = ['--notes', 'blind/worksheet.json'];
+  const blank = await review('blank', ...notes);
+  assert.ok(blank.rows.every(row => row.result === 'pending' && !row.machine));
+  const desktop = rows => Object.fromEntries(rows.filter(row => row.profile === 'desktop')
+    .map(row => [row.criterion, row]));
+  const draft = desktop(sheet.rows);
+  Object.assign(draft.opening, { status: 'failed', note: 'Artwork enters before text.' });
+  Object.assign(draft.initial, { status: 'failed', note: 'The final view feels crowded.' });
+  Object.assign(draft.controls, { status: 'passed', note: 'The menu closes.' });
+  Object.assign(draft['keyboard-focus'], { status: 'passed', note: 'Tab reaches the menu.' });
+  Object.assign(draft['art-direction'], { status: 'brief-change', note: 'The brief requests a wider crop.' });
+  sheet.rows = Object.values(draft);
+  await writeFile(join(cwd, notes[1]), JSON.stringify(sheet));
+  const original = await run('visual-check');
+  const report = join(cwd, 'report.json');
+  await writeFile(report, original);
+  const { rows } = await review('result', ...notes);
+  const result = desktop(rows);
+  assert.equal(result.opening.result, 'agreement');
+  assert.ok(result.opening.machine.findings.some(row => row.property === 'order' && row.status === 'failed'));
+  assert.equal(result.initial.result, 'disagreement');
+  assert.equal(result.initial.human.status, 'failed');
+  assert.equal(result.initial.machine.status, 'passed');
+  assert.equal(result.controls.result, 'evidence-gap');
+  assert.equal(result['keyboard-focus'].machine.status, 'unsupported');
+  assert.equal(result['art-direction'].result, 'brief-change');
+  assert.ok(rows.some(row => row.profile === 'mobile' && row.criterion === 'gestures'));
+  assert.ok(rows.filter(row => row.profile === 'mobile').every(row => row.result === 'pending' && !row.machine));
+  assert.equal(await readFile(report, 'utf8'), original);
+  assert.equal(await run('visual-check'), original);
+  Object.assign(draft.initial, { status: 'passed', note: 'Both backgrounds match.' });
+  await writeFile(join(cwd, notes[1]), JSON.stringify(sheet));
+  assert.equal(desktop((await review('matching', ...notes)).rows).initial.result, 'agreement');
+  await writeFile(screenshot, 'different pixels');
+  await assert.rejects(review('changed-image', ...notes), /stale/i);
+  await rm(screenshot);
+  await assert.rejects(review('missing-image', ...notes), /stale/i);
+  await writeFile(screenshot, 'original pixels');
+  await writeFile(planPath, JSON.stringify(plan, null, 2));
+  await assert.rejects(review('changed-plan', ...notes), /stale/i);
+  await writeFile(planPath, JSON.stringify(plan));
+  candidate.runs.desktop.background[1] = 'black';
+  await save();
+  await assert.rejects(review('changed-candidate', ...notes), /stale/i);
 });
 
 test('moving a fade to a static text with the same role fails on both targets', () => {

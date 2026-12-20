@@ -623,6 +623,32 @@ Watch each opening, scroll in both directions, and exercise the controls.
 The CLI samples mobile entry only with `--mobile-opening`. It does not verify
 a full scroll sequence. Report any behavior you could not observe as unverified.
 
+### Record observations before you see the automated results
+
+Use the saved plan and candidate from the previous section. Keep the automated
+report out of the reviewer's session. Both commands run offline without a
+browser or model. Choose a new private directory for each output.
+
+```sh
+npm run --silent style -- human-review runs/candidate --plan runs/journeys.json --out runs/blind
+```
+
+Edit `runs/blind/worksheet.json`. For each desktop and mobile row, set `status`
+to `passed`, `failed`, `unverified`, or `brief-change`. In `note`, describe
+what you saw, what prevented observation, or which requirement explains the
+change. For example, record a reversed entrance even if the final frame matches.
+Leave unfinished rows `pending` to keep their results hidden.
+
+```sh
+npm run --silent style -- human-review runs/candidate --plan runs/journeys.json --notes runs/blind/worksheet.json --out runs/compared
+```
+
+Read `runs/compared/reconciliation.json` by profile and criterion. A match
+covers only the measured checks. For example, a visible focus treatment does
+not verify keyboard navigation. Unsupported checks retain the human note.
+Neither file grants approval. Keep both out of exports and generator inputs.
+Start a new worksheet if the plan, `evidence.json.gz`, or any capture screenshot changes.
+
 ### Correct a measured difference
 
 Use `repair` from `src/repair.mjs` in a trusted Node script. Freeze the

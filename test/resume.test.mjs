@@ -144,6 +144,8 @@ test('v0.0.1 rejects advanced captures before launching a browser, connecting or
     ['visual-plan', 'ordinary', '--holdout', 'ordered'],
     ['visual-check', 'ordered', '--plan', 'plan.json'],
     ['visual-check', 'ordinary', '--plan', 'legacy-plan.json'],
+    ['human-review', 'ordinary', '--plan', 'legacy-plan.json', ...out],
+    ['human-review', 'ordered', '--plan', 'plan.json', ...out],
     ['prepare', 'ordered', '--no-model', ...out],
     ['analyze', 'ordered', '--no-model', ...out],
     ['compose', 'ordered', '--packets', 'ordinary', '--responses', 'ordinary', ...out],
