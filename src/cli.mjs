@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,6 +13,7 @@ import { compare, fingerprint, portableBrief } from './style.mjs';
 const usage = `Usage:
   npm run --silent style -- visual-plan <reference extraction> [--holdout <independent reference capture>]
   npm run --silent style -- visual-check <candidate extraction> --plan <visual-plan.json>
+  npm run --silent style -- human-review <candidate extraction> --plan <visual-plan.json> [--notes <worksheet.json>] --out <new private directory>
   npm run --silent style -- coverage <extraction>
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
   npm run style -- export-spec <extraction> [--packets <directory> --responses <directory>] --out <new directory>
@@ -34,7 +36,10 @@ const usage = `Usage:
   Full scroll and motion video are not supported in v0.0.1.`;
 
 async function readEvidence(directory) {
-  const raw = await readFile(join(directory, 'evidence.json.gz'));
+  return decodeEvidence(await readFile(join(directory, 'evidence.json.gz')));
+}
+
+async function decodeEvidence(raw) {
   const evidence = JSON.parse(await promisify(gunzip)(raw));
   if (evidence?.version !== 1 || !evidence.runs) throw new Error('Unsupported evidence version.');
   requireCoreCapture(evidence.settings, evidence.runs);
@@ -47,6 +52,23 @@ async function writeArtifact(out, name, content) {
   const file = join(out, name);
   await writeFile(file, content, { flag: 'wx', mode: 0o600 });
   return file;
+}
+
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function humanReview(directory, options) {
+  const { worksheet, reconcile } = await import('./human-review.mjs');
+  const planBytes = await readFile(options.plan);
+  const candidateBytes = await readFile(join(directory, 'evidence.json.gz'));
+  const plan = JSON.parse(planBytes);
+  requireCoreProfiles(plan?.journeys?.profiles);
+  const candidate = await decodeEvidence(candidateBytes);
+  const binding = { planSha256: sha256(planBytes), candidateSha256: sha256(candidateBytes) };
+  const result = options.notes
+    ? reconcile(plan, candidate, binding, JSON.parse(await readFile(options.notes, 'utf8')))
+    : worksheet(plan, binding);
+  const name = options.notes ? 'reconciliation.json' : 'worksheet.json';
+  return writeArtifact(options.out, name, JSON.stringify(result, null, 2) + '\n');
 }
 
 async function exportSpec(directory, options) {
@@ -186,7 +208,7 @@ async function main() {
     tokens: true,
     options: { packets: { type: 'string' }, responses: { type: 'string' }, out: { type: 'string' }, reference: { type: 'string' }, 'settle-ms': { type: 'string' }, model: { type: 'string' },
       brief: { type: 'string' }, stack: { type: 'string' }, asset: { type: 'string', multiple: true },
-      plan: { type: 'string' }, holdout: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
+      plan: { type: 'string' }, notes: { type: 'string' }, holdout: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
       'wheel-reveal': { type: 'boolean' }, 'mobile-opening': { type: 'boolean' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
@@ -197,6 +219,12 @@ async function main() {
   if (values.help || !positionals.length) return console.log(usage);
   if (values['full-scroll'] || values['motion-video']) unsupportedJourney();
   const [command, input] = positionals;
+  if (values.notes !== undefined && (command !== 'human-review' || !values.notes.trim())) throw new Error(usage);
+  if (command === 'human-review') {
+    if (positionals.length !== 2 || !input.trim() || !values.plan?.trim() || !values.out?.trim() ||
+        tokens.filter(token => token.kind === 'option').length !== (values.notes ? 3 : 2)) throw new Error(usage);
+    return console.log(await humanReview(input, values));
+  }
   if ((values['wheel-reveal'] || values['mobile-opening']) && !['extract', 'compare'].includes(command)) throw new Error(usage);
   if (values.holdout !== undefined && (command !== 'visual-plan' || !values.holdout.trim())) throw new Error(usage);
   const handoff = values.stack !== undefined || values.asset !== undefined;
