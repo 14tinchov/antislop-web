@@ -107,6 +107,8 @@ export async function installHeroMotion(page, checkExposure = false) {
       return false;
     }
 
+    const clearColor = color => color.startsWith('rgba(') && color.endsWith(', 0)');
+
     function measure() {
       const measured = [];
       for (const [id, { element, role, graphic }] of targets) {
@@ -114,14 +116,16 @@ export async function installHeroMotion(page, checkExposure = false) {
         const style = getComputedStyle(element);
         const rect = element.getBoundingClientRect();
         const paint = checkExposure && role === 'text' ? textRects(element) : [rect];
+        const transparent = checkExposure && !element.checkVisibility({ checkOpacity: true });
         measured.push({
           id, role, graphic, box: boxOf(rect),
           opacity: round(Number(style.opacity)),
           visible: style.visibility === 'visible' && style.display !== 'none',
           ...(checkExposure && {
-            exposed: paint.length > 0 && (role !== 'text' || !style.webkitTextFillColor.endsWith(', 0)')) &&
-              element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+            transparent,
+            exposed: !transparent && paint.length > 0 && (role !== 'text' || !clearColor(style.webkitTextFillColor)) &&
               paint.every(box => exposed(element, box, role)),
+            hasPaint: role === 'text' || graphic || style.backgroundImage !== 'none' || !clearColor(style.backgroundColor),
             paintBoxes: paint.map(boxOf),
           }),
           clip: clipOf(style),

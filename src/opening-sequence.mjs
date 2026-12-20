@@ -123,9 +123,10 @@ export function openingSequence(run, profile) {
         continue;
       }
       if (!sample.supported) partial = true;
-      if (mobile && inView(sample.values) && target.exposed !== true) partial = true;
+      if (mobile && inView(sample.values) && !target.transparent && target.exposed !== true) partial = true;
       if (!groups.has(id)) groups.set(id, { role, start: index, rows: [] });
       const group = groups.get(id);
+      if (target.exposed) group.exposed = true;
       if (group.role !== role || group.start + group.rows.length !== index) {
         partial = true;
         continue;
@@ -137,8 +138,9 @@ export function openingSequence(run, profile) {
 
   const changes = [];
   let observed = false;
-  for (const [id, { role, start, rows }] of groups) {
+  for (const [id, { role, start, rows, exposed }] of groups) {
     if (!rows.some(inView)) continue;
+    if (mobile && !exposed) partial = true;
     observed = true;
     if (rows.length !== times.length) partial = true;
     const properties = new Set(rows.flatMap(row => Object.keys(row)));
