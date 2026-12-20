@@ -19,7 +19,7 @@ function observation({ role, property, onsetMs, durationMs, samples }) {
 }
 
 export function entryPlan(run, profile) {
-  const sequence = openingSequence(run);
+  const sequence = openingSequence(run, profile);
   if (sequence?.status !== 'sampled' || !Object.hasOwn(tolerances, profile)) return null;
   const frames = run.heroVisual.dom.opening;
   const times = frames.map(frame => frame.ms);

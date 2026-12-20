@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { workspace } from './packages.mjs';
 
 if (!process.argv[2]) throw Error('Pass the installed antislop-web package directory.');
@@ -107,3 +107,16 @@ for (const [name, expected] of [['equivalent', 'passed'], ['reversed', 'failed']
   assert.deepEqual(order.map(row => row.status), [expected]);
   console.log(name, 'mobile opening order:', expected);
 }
+
+const damaged = JSON.parse(gunzipSync(await readFile(join(cwd, 'equivalent/evidence.json.gz'))));
+const { status, dom: { opening } } = damaged.runs.mobile.heroVisual;
+damaged.runs.mobile.heroVisual = { status, dom: { opening } };
+await mkdir(join(cwd, 'dom-only'));
+await write('dom-only/evidence.json.gz', gzipSync(JSON.stringify(damaged)));
+const coverage = JSON.parse(await run('coverage', 'dom-only'));
+assert.equal(coverage.profiles.mobile.heroMotion.status, 'unverified');
+const report = JSON.parse(await run('visual-check', 'dom-only', '--plan', 'plan.json'));
+const entry = report.journeys.filter(row => row.profile === 'mobile' && row.phase === 'entry');
+assert.deepEqual(entry.map(row => row.status), ['unverified']);
+await run('export-spec', 'dom-only', '--out', 'incomplete');
+assert.equal(JSON.parse(await read('incomplete/portable-spec.json')).profiles.mobile.channels, undefined);

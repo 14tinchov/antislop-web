@@ -25,7 +25,7 @@ test('mobile entry measures the visible stagger without a scroll journey', async
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const viewport = [390, 844];
-  async function visit({ reverse = false, reducedMotion = 'no-preference', covered = false, stationary = false } = {}) {
+  async function visit({ reverse = false, reducedMotion = 'no-preference', cover, stationary = false, inline = false } = {}) {
     const out = await mkdtemp(join(tmpdir(), 'mobile-entry-'));
     t.after(() => rm(out, { recursive: true, force: true }));
     const context = await browser.newContext({
@@ -43,9 +43,13 @@ test('mobile entry measures the visible stagger without a scroll journey', async
         }
         @keyframes show { from { opacity: 0 } to { opacity: 1 } }
         ${stationary ? 'div { animation: none }' : ''}
-        aside { position: absolute; inset: 0 0 auto; height: 100px; background: white; pointer-events: none }
+        @keyframes cover { from { background: white } to { background: blue } }
+        ${cover ?? 'aside'} {
+          content: ""; position: absolute; inset: 0 0 auto; height: 100px; background: white;
+          ${stationary ? '' : 'pointer-events: none; animation: cover 600ms linear 350ms both'}
+        }
       </style>
-      <div>PRIVATE</div><div></div>${covered ? '<aside></aside>' : ''}
+      <div>PRIVATE</div><div></div>${cover === 'aside' ? `<aside ${inline ? 'style="pointer-events:none!important"' : ''}></aside>` : ''}
       <script>
         report('visit');
         for (const name of ['scroll', 'wheel', 'touchstart', 'click']) addEventListener(name, () => report(name));
@@ -61,6 +65,7 @@ test('mobile entry measures the visible stagger without a scroll journey', async
       assert.equal(requestedY, null);
       assert.ok(before.ms < after.ms && before.y === 0 && after.y === 0);
       const { data, width } = PNG.sync.read(await readFile(join(out, screenshot)));
+      if (cover) assert.equal(data[4 * (50 * width + 75) + 2], 255);
       pixels.push([50, 150].map(y => data[4 * (y * width + 75)]));
     }
     return { viewport, heroVisual, pixels };
@@ -97,14 +102,22 @@ test('mobile entry measures the visible stagger without a scroll journey', async
     assert.ok(still.pixels.every(pair => pair.every(value => value === 0)));
     assert.ok(compareEntry(plan, actual, 'mobile').every(check => check.status === 'failed'));
   }
-  const hidden = await visit({ covered: true });
-  assert.ok(hidden.pixels.every(pair => pair[0] === 255));
   function unsupported(run) {
-    const sequence = openingSequence(run);
+    const sequence = openingSequence(run, 'mobile');
     assert.notEqual(sequence.status, 'sampled');
     assert.deepEqual(sequence.tracks, []);
     assert.equal(entryPlan(run, 'mobile'), null);
   }
+  for (const hidden of await Promise.all([
+    visit({ cover: 'aside' }), visit({ cover: 'body::after' }), visit({ cover: 'aside', inline: true }),
+  ])) {
+    assert.equal(hidden.pixels[0][0], 255);
+    assert.ok(hidden.pixels.some(([red]) => red > 0 && red < 255));
+    assert.equal(hidden.pixels.at(-1)[0], 0);
+    unsupported(hidden);
+  }
+  const hidden = await visit({ cover: 'aside', stationary: true });
+  assert.ok(hidden.pixels.every(pair => pair[0] === 255));
   unsupported(hidden);
   for (const remove of [
     trace => trace.frames.pop(),

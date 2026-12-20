@@ -59,7 +59,7 @@ export function openingGap(run, size, viewportGap = profileViewportGap(run, size
 }
 
 export function mobileOpeningGap(run) {
-  return openingSequence(run)?.status === 'sampled' ? null : 'Mobile opening timing is unverified. No complete entry sample.';
+  return openingSequence(run, 'mobile')?.status === 'sampled' ? null : 'Mobile opening timing is unverified. No complete entry sample.';
 }
 
 function gesture(probe, kind) {

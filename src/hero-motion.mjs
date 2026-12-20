@@ -62,8 +62,23 @@ export async function installHeroMotion(page, checkExposure = false) {
       }
     }
 
-    function snapshot() {
-      discover();
+    const hitTesting = checkExposure ? new CSSStyleSheet() : null;
+    hitTesting?.replaceSync('@layer { *, ::before, ::after { pointer-events: auto !important } }');
+
+    function exposed(element, rect, role) {
+      if (!element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+      const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+      const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (hit !== element) return role !== 'text' && element.contains(hit);
+      // A pseudo-element hit resolves to its host, even when it covers the host's own text.
+      return !['::before', '::after'].some(pseudo => {
+        const style = getComputedStyle(element, pseudo);
+        return style.content !== 'none' && ['absolute', 'fixed'].includes(style.position);
+      });
+    }
+
+    function measure() {
       const measured = [];
       for (const [id, { element, role, graphic }] of targets) {
         if (!element.isConnected) continue;
@@ -73,8 +88,7 @@ export async function installHeroMotion(page, checkExposure = false) {
           id, role, graphic, box: boxOf(rect),
           opacity: round(Number(style.opacity)),
           visible: style.visibility === 'visible' && style.display !== 'none',
-          ...(checkExposure && { exposed: element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
-            element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) }),
+          ...(checkExposure && { exposed: exposed(element, rect, role) }),
           clip: clipOf(style),
           overflow: [style.overflowX, style.overflowY].map(value =>
             ['hidden', 'clip', 'scroll', 'auto'].includes(value)),
@@ -83,6 +97,25 @@ export async function installHeroMotion(page, checkExposure = false) {
       }
       return { ms: round(performance.now()), x: round(scrollX), y: round(scrollY),
         viewport: [innerWidth, innerHeight], targets: measured };
+    }
+
+    function snapshot() {
+      discover();
+      if (!hitTesting) return measure();
+      document.adoptedStyleSheets.push(hitTesting);
+      try {
+        for (const element of document.querySelectorAll('[style]')) {
+          if (element.style.getPropertyPriority('pointer-events') !== 'important' ||
+            getComputedStyle(element).pointerEvents !== 'none') continue;
+          const rect = element.getBoundingClientRect();
+          if (rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight) {
+            return { ...measure(), ambiguousPaint: true };
+          }
+        }
+        return measure();
+      } finally {
+        document.adoptedStyleSheets.pop();
+      }
     }
 
     const firstFrame = performance.now();
