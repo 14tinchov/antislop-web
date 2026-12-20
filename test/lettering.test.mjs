@@ -23,6 +23,7 @@ async function capture(page, heading, css = '') {
     await page.evaluate(() => document.fonts.ready);
     runs[profile] = {
       ...await page.evaluate(inspect), typography: await captureTypography(page),
+      visual: { initial: { composition: {} } },
       status: 'captured', fontsReady: true, failures: [], hover: { status: 'not-tested' },
       consent: { status: 'not-observed' }, entryAvailability: { status: 'available-candidate' },
       checkpoints: [{ action: 'initial', early: { scrollY: 0 }, late: { scrollY: 0 }, changes: [] }],
@@ -93,6 +94,15 @@ test('the new copy keeps the measured roles without exporting the words or priva
   assert.equal(uncertain.lettering.desktop.primary.face, 'unverified');
   assert.equal(rows(uncertain).hierarchy, 'unverified');
   assert.equal(rows(uncertain).accentColor, 'passed');
+  const inline = 'h1 { text-align: center } h1 > * { display: inline }';
+  const centered = visualPlan(await capture(page, 'A<em>Red</em>', inline));
+  const longer = compareVisual(centered, await capture(page, 'Fresh<em>Rose</em>', inline));
+  assert.equal(rows(longer).wrap, 'passed');
+  assert.deepEqual(longer.checks.filter(row => row.status === 'failed'), []);
+  const shifted = compareVisual(centered, await capture(page, 'Fresh<em>Rose</em>', `${inline} h1 { margin-left: 20px }`));
+  assert.ok(shifted.checks.some(row => row.role === 'h1' && row.property === 'x' && row.status === 'failed'));
+  const moving = await capture(page, next, 'body { animation: grow 5s infinite } @keyframes grow { to { transform: scale(.9) } }');
+  assert.equal(rows(compareVisual(plan, moving)).hierarchy, 'unverified');
 });
 
 test('a direct text run and its accent remain distinct when SVG replaces the accent', async t => {
@@ -111,6 +121,10 @@ test('a direct text run and its accent remain distinct when SVG replaces the acc
   assert.equal(rows(report).wrap, 'unverified');
   assert.equal(report.lettering.desktop.accent.medium, 'substituted');
   assert.equal(report.lettering.desktop.humanReview, true);
+  const filtered = await capture(page, 'Fresh<svg height="32"><text y="25" fill="#c24">New</text></svg>',
+    'svg { filter: grayscale(1) }');
+  assert.equal(rows(check(filtered)).accentColor, 'unverified');
+  assert.equal(check(filtered).lettering.desktop.humanReview, true);
   const complex = await capture(page, 'Fresh<svg height="32"><path d="M0 0H30V30Z"/></svg>');
   assert.equal(rows(check(complex)).accentColor, 'unverified');
   assert.equal(check(complex).lettering.desktop.humanReview, true);

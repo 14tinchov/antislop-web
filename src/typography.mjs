@@ -73,8 +73,17 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
     const [heading] = headings;
     const parts = [...heading.childNodes].filter(node => node.nodeType === Node.TEXT_NODE
       ? node.textContent.trim() : node instanceof Element && node.localName !== 'br');
-    if (parts.length !== 2 || document.fonts.status !== 'loaded' ||
-        heading.getAnimations({ subtree: true }).some(animation => animation.playState === 'running' || animation.pending)) return;
+    if (parts.length !== 2 || document.fonts.status !== 'loaded') return;
+    for (let node = heading; node; node = node.parentElement) {
+      if (node.getAnimations({ subtree: node === heading }).some(a => a.playState === 'running' || a.pending)) return;
+    }
+    function solidColor(element, value) {
+      for (let node = element; node; node = node.parentElement) {
+        const css = getComputedStyle(node);
+        if (css.filter !== 'none' || css.opacity !== '1' || css.mixBlendMode !== 'normal' || css.maskImage !== 'none') return null;
+      }
+      return value;
+    }
     function part(node, id) {
       const svg = node instanceof SVGSVGElement;
       const visibility = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
@@ -92,10 +101,10 @@ function openingTypography({ roleNames, limit, faceCap, withNodes, panels }) {
       const rects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
       if (!rects.length || rects.some(rect => !visibleWidth(rect, element))) return;
       const css = getComputedStyle(element);
-      if (svg) return { medium: 'svg', color: css.stroke === 'none' && css.fillOpacity === '1' ? css.fill : null };
+      if (svg) return { medium: 'svg', color: css.stroke === 'none' && css.fillOpacity === '1' ? solidColor(element, css.fill) : null };
       if (css.writingMode !== 'horizontal-tb') return;
       nodes[id] = text;
-      return { id, medium: 'text', color: css.webkitTextFillColor, sizePx: px(css.fontSize),
+      return { id, medium: 'text', color: solidColor(element, css.webkitTextFillColor), sizePx: px(css.fontSize),
         style: css.fontStyle, weight: Number(css.fontWeight), lineHeightPx: px(css.lineHeight),
         trackingPx: css.letterSpacing === 'normal' ? 0 : px(css.letterSpacing),
         lines: new Set(rects.map(rect => rect.top)).size, height: rects[0].height,

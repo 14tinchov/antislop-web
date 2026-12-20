@@ -218,7 +218,7 @@ function letteringPlan(run, heading, add) {
     add('lettering', `${role}SizePx`, sizePx, 1, nodeState);
     add('lettering', `${role}Style`, style, 0, nodeState);
     add('lettering', `${role}Weight`, weight, 0, nodeState);
-    plan[role] = { medium, face: type.lettering[role].face ?? null };
+    plan[role] = { medium, face: type.lettering[role].face ?? null, color };
   }
   return plan;
 }
@@ -230,6 +230,7 @@ function letteringDelivery(expected, actual) {
   for (const role of ['primary', 'accent']) {
     const requested = expected[role].medium;
     const delivered = comparable ? actual[role].medium : null;
+    if (!expected[role].color || !actual?.[role].color) result.humanReview = true;
     result[role] = { requested, delivered, medium: outcome(requested, delivered),
       face: outcome(expected[role].face, comparable && actual[role].face) };
   }
@@ -262,12 +263,22 @@ export function visualPlan(evidence, holdout) {
       const state = structuredClone(sources.dominant.sample.state ?? null);
       add('img', crop.axis === 'x' ? 'cropXPercent' : 'cropYPercent', crop.percent, 0, state);
     }
+    const visible = run?.samples?.filter(sample => sample.inViewport) ?? [];
+    const headings = visible.filter(sample => sample.tag === 'h1');
+    if (headings.length === 1 && run.typography?.lettering) {
+      const pair = letteringPlan(run, headings[0], add);
+      if (pair) lettering[profile] = pair;
+    }
     for (const role of ['headline', 'dominantMediaBox']) {
       if (!composition?.[role]) continue;
       const source = role === 'headline' ? sources?.headline : sources?.dominant?.sample;
       const state = source?.state ? { tag: source.tag, ...source.state } : null;
-      add(role, 'centerX', composition[role].centerX, 0, state);
-      for (const key of ['topPct', 'widthPct', 'heightPct']) add(role, key, composition[role][key], 1, state);
+      const variableCopy = role === 'headline' && lettering[profile] && source === headings[0];
+      if (!variableCopy) {
+        add(role, 'centerX', composition[role].centerX, 0, state);
+        add(role, 'widthPct', composition[role].widthPct, 1, state);
+      }
+      for (const key of ['topPct', 'heightPct']) add(role, key, composition[role][key], 1, state);
     }
     const state = 'after-one-screen';
     const points = run?.checkpoints?.filter(point => point.action === state) ?? [];
@@ -279,16 +290,12 @@ export function visualPlan(evidence, holdout) {
         add('viewport', `${tone}Pct`, rendered?.tonePct?.[tone], 1, stable ? { scrollY: offset } : null, state);
       }
     }
-    const visible = run?.samples?.filter(sample => sample.inViewport) ?? [];
     for (const role of roles) {
       const matches = visible.filter(sample => (sample.role === 'button' ? 'button' : sample.tag) === role);
       if (!matches.length) continue;
       const node = matches.length === 1 ? matches[0] : null;
       const state = structuredClone(node?.state ?? null);
-      if (role === 'h1' && run.typography?.lettering) {
-        const pair = letteringPlan(run, node, add);
-        if (pair) lettering[profile] = pair;
-      }
+      const variableCopy = role === 'h1' && lettering[profile];
       geometry.forEach((key, i) => add(role, key, node?.box?.[i], 1, state));
       add(role, 'backgroundColor', node?.paint?.backgroundColor, 0, state);
       if (role === 'img' || role === 'video') {
@@ -296,13 +303,16 @@ export function visualPlan(evidence, holdout) {
         continue;
       }
       for (const key of typography) {
-        if (role === 'h1' && lettering[profile] && key === 'fontFamily') continue;
+        if (variableCopy && key === 'fontFamily') continue;
         const value = node?.type?.[key];
         const px = /^-?\d+(?:\.\d+)?px$/.test(value);
         add(role, key, px ? parseFloat(value) : value, px ? 1 : 0, state);
       }
       if (role === 'h1' || role === 'h2') {
-        geometry.forEach((key, i) => add(role, `text.${key}`, node?.textViewportBox?.[i], 1, state));
+        geometry.forEach((key, i) => {
+          if (variableCopy && (key === 'x' || key === 'width')) return;
+          add(role, `text.${key}`, node?.textViewportBox?.[i], 1, state);
+        });
       }
     }
   }
