@@ -171,6 +171,7 @@ test('missing, interrupted or unproven cycles do not earn scroll guidance', () =
     t => t.targetSelection = 'probe-v1',
     t => t.targetSelection = 'probe-v2',
     t => t.targetSelection = 'probe-v3',
+    t => t.targetSelection = 'probe-v4',
     t => t.ownership.observations[1].mixed = true,
     t => t.ownership.observations.at(-1).connected = false,
     t => t.ownership.observations.at(-1).exposed = false,

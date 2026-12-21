@@ -173,9 +173,25 @@ const offsetPanel = {
   name: 'generic-panel-offset', expected: 'document',
   html: panels[0].html.replace('inset:0 35%', 'inset:48px 35%'),
 };
+const wrappedPanels = panels.map(({ name, expected, html }) => ({
+  name: `wrapped-${name}`, expected,
+  html: html.replace('inset:0 35%', 'inset:48px 35%')
+    .replace('height:400px;padding-bottom:400px;', '')
+    .replace('<section>First section</section>',
+      '<div id="terminal" style="height:400px;padding-bottom:400px"><section>First section</section></div>'),
+}));
+const splitPanel = {
+  name: 'split-terminal-padding', expected: 'document',
+  html: wrappedPanels[0].html.replace('id="terminal"', '').replace('body {overflow:visible}', 'body {overflow:visible;padding-bottom:200px}')
+    .replace('height:400px;padding-bottom:400px', 'height:400px;padding-bottom:200px'),
+};
+const controls = [
+  ...wrappedPanels, splitPanel, plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
+  alignedPanel, offsetPanel, divShell, emptyShell, ...cases,
+];
 let shell;
 try {
-  for (const fixture of [plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels, alignedPanel, offsetPanel, divShell, emptyShell, ...cases]) {
+  for (const fixture of controls) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (fixture.name === 'combined-shell-visible') shell = rows[0].trace;
     for (const [i, mode] of modes.entries()) {

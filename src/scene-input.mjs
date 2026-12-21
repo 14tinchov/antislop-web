@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'probe-v4';
+export const targetSelection = 'probe-v5';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 function inventory() {
@@ -50,9 +50,23 @@ function inventory() {
   const groups = roots.map(root => [...content.get(root)].filter(node => box(node).height > 0));
   const layers = roots.slice(1).filter(root => !root.closest(secondary) && fixedLayer(root));
   const documentRange = doc.scrollHeight - doc.clientHeight;
-  const body = document.body;
-  const paddingStart = box(body).top + body.clientHeight - parseFloat(getComputedStyle(body).paddingBottom);
-  const endsInPadding = paddingStart > 0 && paddingStart <= documentRange && box(body).bottom >= doc.scrollHeight;
+  function terminalPadding(node) {
+    const padding = [];
+    for (let el = node.parentElement; el && el !== doc; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (style.position === 'absolute' || style.position === 'fixed') return false;
+      const size = parseFloat(style.paddingBottom);
+      if (size > 0 && el.clientHeight) {
+        const end = box(el).top + el.clientTop + el.clientHeight;
+        padding.push({ start: end - size, end });
+      }
+    }
+    let edge = doc.scrollHeight;
+    for (const { start, end } of padding.reverse()) {
+      if (end >= edge) edge = Math.min(edge, start);
+    }
+    return edge <= documentRange && box(node).bottom <= edge;
+  }
   function behind(node, layer) {
     const surface = box(layer);
     const range = document.createRange();
@@ -67,8 +81,8 @@ function inventory() {
     }
     const rects = [...range.getClientRects()];
     if (!rects.length) return false;
-    return rects.some(rect => rect.bottom > innerHeight || covered(rect, node.parentElement) ||
-      (endsInPadding && rect.bottom <= paddingStart && rect.bottom > 0));
+    return rects.some(rect => rect.bottom > innerHeight || covered(rect, node.parentElement)) ||
+      terminalPadding(node);
   }
   const panels = new Set(layers.filter(layer => documentRange > 0 && pageText.some(text => behind(text, layer))));
   const competing = layers.some(layer => !panels.has(layer));
