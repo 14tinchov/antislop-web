@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'probe-v3';
+export const targetSelection = 'probe-v4';
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 function inventory() {
@@ -36,7 +36,7 @@ function inventory() {
     if (!node.data.trim() || el.closest(`${secondary},header,nav,script,style`)) continue;
     const root = owner(node);
     const block = textBlock(el, root);
-    if (root === doc && !fixedLayer(el)) pageText.push({ node, block });
+    if (root === doc && !fixedLayer(el)) pageText.push(node);
     const section = el.closest('section,article');
     const region = section && section !== root && owner(section) === root ? section : block;
     content.get(root).add(region && region.scrollHeight <= region.clientHeight ? region : node);
@@ -50,7 +50,10 @@ function inventory() {
   const groups = roots.map(root => [...content.get(root)].filter(node => box(node).height > 0));
   const layers = roots.slice(1).filter(root => !root.closest(secondary) && fixedLayer(root));
   const documentRange = doc.scrollHeight - doc.clientHeight;
-  function behind({ node, block }, layer) {
+  const body = document.body;
+  const paddingStart = box(body).top + body.clientHeight - parseFloat(getComputedStyle(body).paddingBottom);
+  const endsInPadding = paddingStart > 0 && paddingStart <= documentRange && box(body).bottom >= doc.scrollHeight;
+  function behind(node, layer) {
     const surface = box(layer);
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -64,14 +67,8 @@ function inventory() {
     }
     const rects = [...range.getClientRects()];
     if (!rects.length) return false;
-    if (rects.some(rect => rect.bottom > innerHeight || covered(rect, node.parentElement))) return true;
-    if (!block || block.contains(layer)) return false;
-    for (const child of block.children) {
-      const style = getComputedStyle(child);
-      if (style.position !== 'static' || (style.float === 'none' && !['inline', 'contents'].includes(style.display))) return false;
-    }
-    const rect = box(block);
-    return rect.bottom >= innerHeight && covered(rect, block);
+    return rects.some(rect => rect.bottom > innerHeight || covered(rect, node.parentElement) ||
+      (endsInPadding && rect.bottom <= paddingStart && rect.bottom > 0));
   }
   const panels = new Set(layers.filter(layer => documentRange > 0 && pageText.some(text => behind(text, layer))));
   const competing = layers.some(layer => !panels.has(layer));
