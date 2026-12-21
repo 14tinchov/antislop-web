@@ -37,7 +37,9 @@ function inventory() {
     const root = owner(node);
     const block = textBlock(el, root);
     if (root === doc && !fixedLayer(el)) pageText.push({ node, block });
-    content.get(root).add(block && block.scrollHeight <= block.clientHeight ? block : node);
+    const section = el.closest('section,article');
+    const region = section && section !== root && owner(section) === root ? section : block;
+    content.get(root).add(region && region.scrollHeight <= region.clientHeight ? region : node);
   }
   const box = node => {
     if (node.nodeType !== Node.TEXT_NODE) return node.getBoundingClientRect();
