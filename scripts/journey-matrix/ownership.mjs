@@ -162,6 +162,10 @@ async function recovery(orderedScroll, shortTrace, appTrace) {
     const wrongTarget = structuredClone(shortTrace);
     wrongTarget.ownership.selection = appTrace.ownership.selection;
     await reject('wrong-target', wrongTarget);
+    const clipped = structuredClone(appTrace);
+    const { candidates, selected } = clipped.ownership.selection;
+    candidates[selected].box.bottom = 300;
+    await reject('outside-scrollport', clipped);
   }
   const legacy = { ...shortTrace, targetSelection: 'flow-v9' };
   delete legacy.ownership;
@@ -209,6 +213,15 @@ function changedTerminal(name, change) {
   };
 }
 const automaticNegatives = [
+  {
+    name: 'adjacent-journeys', expected: 'partial',
+    html: `<!doctype html><meta name="viewport" content="width=device-width"><style>
+      body {margin:0;width:50%}
+      section {height:400px} section + section {height:40px}
+      main {position:fixed;inset:0 0 0 50%;overflow:auto}
+      </style><section>Page</section><section>More</section>
+      <main data-root="main"><section>App</section><section id="terminal">End</section></main>`,
+  },
   {
     name: 'centered-shell-title', expected: 'partial',
     html: wrapper.html.replace('<div><header>Application title</header><nav>Sidebar</nav></div>',

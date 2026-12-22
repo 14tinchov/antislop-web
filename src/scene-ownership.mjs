@@ -31,11 +31,12 @@ function documentClaim(page, rival, index) {
     }
     const app = rival.box;
     const above = f.line.bottom <= app.top;
-    if (f.layers[index] === 'front' || above && (f.line.left < app.left || f.line.right > app.right)) continue;
     if (!overlaps(f.line, app)) {
+      if (content > end && (f.line.top >= end || content >= end + page.max)) return 'ambiguous';
       if (overlaps(block, app) && padded && block.top <= app.top && block.bottom >= end) conflict = true;
       continue;
     }
+    if (f.layers[index] === 'front' || above && (f.line.left < app.left || f.line.right > app.right)) continue;
     const spans = block.left < app.left || block.right > app.right;
     if (spans && (content > end || padded && block.bottom >= end))
       return rivalContinues ? 'ambiguous' : 'page';
@@ -90,7 +91,8 @@ function automaticEvidence(o, rows) {
   const matches = obs => obs?.selected === selected && obs.terminal === terminal && obs.max === candidate.max &&
     obs.tops?.length === 1 && obs.tops[0] === fragment.line.top - obs.y &&
     obs.content === contentEdge(fragment) - obs.y && obs.edge === flowEdge(fragment) - obs.y &&
-    (obs.y !== obs.max || obs.edge > 0 && obs.edge <= viewport.bottom && obs.exposed === true);
+    (obs.y !== obs.max || obs.edge > Math.max(viewport.top, candidate.box.top) &&
+      obs.edge <= Math.min(viewport.bottom, candidate.box.bottom) && obs.exposed === true);
   return rows.every((row, i) => row?.viewport?.[0] === viewport.right && row.viewport[1] === viewport.bottom &&
     matches(o.observations[i])) && Array.isArray(o.inputs) && o.inputs.every(input => matches(input?.before));
 }
