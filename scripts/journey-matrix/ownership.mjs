@@ -7,6 +7,7 @@ import { cases as historical } from './cases.mjs';
 import { observe } from './observe.mjs';
 import { workspace } from './packages.mjs';
 import { opening } from './reuse.mjs';
+import { runPairs } from './run-pairs.mjs';
 
 const automatic = process.argv[3] === '--automatic';
 if (!process.argv[2] || process.argv.length > (automatic ? 4 : 3))
@@ -493,31 +494,36 @@ const controls = [
   alignedPanel, offsetPanel, divShell, emptyShell, ...cases.filter(f => f !== shell), ...shellControls, wrappedSidebar,
   ...(automatic ? automaticControls : []),
 ];
-const failures = [];
-let desktopTrace, shortTrace, appTrace, headerTrace, narrativeTrace;
-try {
-  for (const fixture of controls) {
-    const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
-    if (fixture === borderedPanels[0]) desktopTrace = rows[0].trace;
-    if (fixture === shortPage) shortTrace = rows[0].trace;
-    if (fixture === wrapper) {
-      appTrace = rows[0].trace;
-      narrativeTrace = rows[2].trace;
-    }
-    if (fixture === headerApps[0]) headerTrace = rows[0].trace;
-    const companion = rows[0].trace.status === 'captured' ? rows[0].trace : desktopTrace;
-    for (const [i, mode] of modes.entries()) {
-      const { trace, offsets, visible } = rows[i];
-      console.log(fixture.name, mode, trace.status, offsets, visible);
-      try {
-        await verify(fixture, mode, rows[i], companion);
-      } catch (error) {
-        failures.push(new Error(`${fixture.name} ${mode}`, { cause: error }));
-      }
+
+async function recordAndVerify(fixture, fallback) {
+  const rows = await Promise.allSettled(modes.map(mode => record(fixture, mode)));
+  const failures = [];
+  const traces = {};
+  for (const [i, mode] of modes.entries()) {
+    try {
+      if (rows[i].status === 'rejected') throw rows[i].reason;
+      const row = rows[i].value;
+      traces[mode] = row.trace;
+      console.log(fixture.name, mode, row.trace.status, row.offsets, row.visible);
+      const companion = traces.desktop?.status === 'captured' ? traces.desktop : fallback;
+      await verify(fixture, mode, row, companion);
+    } catch (cause) {
+      failures.push(new Error(`${fixture.name} ${mode}`, { cause }));
     }
   }
+  return { fixture, traces, failures };
+}
+
+try {
+  const [first, ...remaining] = controls;
+  const baseline = await recordAndVerify(first);
+  const desktopTrace = baseline.traces.desktop;
+  const results = await runPairs(remaining, fixture => recordAndVerify(fixture, desktopTrace));
+  const failures = [baseline, ...results].flatMap(result => result.failures);
   if (failures.length) throw new AggregateError(failures, 'Native journey checks failed');
-  await recovery(desktopTrace, shortTrace, appTrace, headerTrace, narrativeTrace);
+  const traces = new Map(results.map(({ fixture, traces }) => [fixture, traces]));
+  const app = traces.get(wrapper);
+  await recovery(desktopTrace, traces.get(shortPage).desktop, app.desktop, traces.get(headerApps[0])?.desktop, app.narrative);
 } finally {
   await browser.close();
 }

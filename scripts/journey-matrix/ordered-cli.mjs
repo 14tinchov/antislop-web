@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { workspace } from './packages.mjs';
+import { runPairs } from './run-pairs.mjs';
 
 if (!process.argv[2]) throw Error('Pass the installed antislop-web package directory.');
 const cli = resolve(process.argv[2], 'src/cli.mjs');
@@ -113,10 +114,10 @@ try {
   for (const name of profiles) assert.equal(short.profiles[name].scroll, undefined);
   await extract('reference', url, '--full-scroll');
   await inspect('reference');
-  for (const name of ['holdout', 'candidate']) {
+  await runPairs(['holdout', 'candidate'], async name => {
     await run('compare', url, '--reference', 'reference', '--out', name);
     await inspect(name);
-  }
+  });
   await assert.rejects(run('visual-plan', 'reference', '--holdout', 'reference'), { code: 1 });
   await write('plan.json', await run('visual-plan', 'reference', '--holdout', 'holdout'));
   const check = async name => JSON.parse(await run('visual-check', name, '--plan', 'plan.json')).journeys;
