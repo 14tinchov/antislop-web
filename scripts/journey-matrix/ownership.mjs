@@ -178,6 +178,23 @@ async function recovery(orderedScroll, shortTrace, appTrace, headerTrace) {
     const { candidates, selected } = clipped.ownership.selection;
     candidates[selected].box.bottom = 300;
     await reject('outside-scrollport', clipped);
+    function horizontalTrace(left, right) {
+      const trace = structuredClone(appTrace);
+      const { candidates, selected, terminal } = trace.ownership.selection;
+      const app = candidates[selected];
+      app.box.right = 800;
+      const { line, block } = app.fragments[terminal];
+      Object.assign(line, { left, right });
+      Object.assign(block, { left, right: 800 });
+      return trace;
+    }
+    await reject('outside-viewport', horizontalTrace(650, 730));
+    await reject('touching-viewport', horizontalTrace(600, 680));
+    await reject('touching-scrollport', horizontalTrace(0, 80));
+    const partialWidth = horizontalTrace(560, 640);
+    await replaceTrace(partialWidth);
+    const visible = await startJourneyAttempt(url, join(root, 'visible-strip'), options, source);
+    assert.deepEqual((await visible.restore('desktop')).orderedScroll, JSON.parse(JSON.stringify(partialWidth)));
   }
   const legacy = { ...shortTrace, targetSelection: 'flow-v9' };
   delete legacy.ownership;

@@ -43,8 +43,8 @@ that always returns partial.
 
 Keep the independent review cases separate. These disclosed examples are
 development controls. Replaying history consumes no design revision. Count
-each frozen design revision against the [maintainer's budget](https://github.com/14tinchov/antislop-web/issues/131#issuecomment-7947853164).
-Rounds 14 through 16 cover development. Reserve round 17 for independent blind qualification.
+each frozen design revision against the [maintainer's budget](https://github.com/14tinchov/antislop-web/issues/131#issuecomment-7949960197).
+Round 17 covers horizontal clipping. Reserve round 18 for independent blind qualification.
 
 ## Check native capture and recovery with supplied targets
 

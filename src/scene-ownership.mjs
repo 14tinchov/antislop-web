@@ -9,7 +9,6 @@ const innerEdge = b => b.bottom - b.border - b.padding;
 function terminalIndex(candidate) {
   let last = null;
   for (const [i, fragment] of candidate.fragments.entries()) {
-    if (!overlaps(fragment.line, candidate.box)) continue;
     if (last === null || contentEdge(fragment) >= contentEdge(candidate.fragments[last])) last = i;
   }
   return last;
@@ -77,6 +76,14 @@ export function selectScene(candidates) {
   const terminal = terminalIndex(candidate);
   if (terminal === null || flowEdge(candidate.fragments[terminal]) <= candidate.box.bottom)
     return { reason: 'unproven-terminal' };
+  const { line, block, pads } = candidate.fragments[terminal];
+  let { left, right } = line;
+  for (const box of [page.box, candidate.box, block, ...pads]) {
+    if (!box) continue;
+    left = Math.max(left, box.left);
+    right = Math.min(right, box.right);
+    if (left >= right) return { reason: 'clipped-terminal' };
+  }
   return { selected, terminal, reason: null };
 }
 
@@ -84,7 +91,8 @@ function validCandidates(candidates) {
   const box = b => b && [b.left,b.right,b.top,b.bottom].every(Number.isFinite) && b.left < b.right && b.top < b.bottom;
   const block = b => box(b) && Number.isFinite(b.padding) && b.padding >= 0 && Number.isFinite(b.border) && b.border >= 0;
   return Array.isArray(candidates) && candidates.length > 0 && candidates.every((c, i) =>
-    box(c?.box) && (i > 0 || [c.flow?.left,c.flow?.right,c.flow?.top].every(Number.isFinite) && c.flow.left < c.flow.right) &&
+    box(c?.box) && (i > 0 || c.box.left === 0 && c.box.top === 0 &&
+      [c.flow?.left,c.flow?.right,c.flow?.top].every(Number.isFinite) && c.flow.left < c.flow.right) &&
     Number.isFinite(c.max) && c.max >= 0 && typeof c.secondary === 'boolean' && typeof c.locked === 'boolean' &&
     (i ? Number.isInteger(c.parent) && c.parent >= 0 && c.parent < i : c.parent === null && !c.secondary) &&
     Array.isArray(c.fragments) && c.fragments.every(f => box(f?.line) && (f.block === null || block(f.block)) &&
