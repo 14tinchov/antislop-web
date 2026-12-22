@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { matrixMotion } from './animation-architecture.mjs';
 
 const roles = ['foreground', 'crop', 'background'];
+const anchors = { foreground: ['crop'], crop: [], background: ['crop', 'foreground'] };
 const dimensions = ['dx', 'dy', 'width', 'height', 'opacity'];
 const channels = { foreground: [...dimensions, 'scaleX', 'scaleY'], crop: dimensions, background: dimensions };
 const round = n => Math.round(n * 1e6) / 1e6;
@@ -56,7 +57,10 @@ function comparable(samples, travel) {
 }
 
 export function validLayerPaths(paths, viewport, name) {
-  if (!exact(paths, ['input', 'extent', 'samples', 'onset']) || !['desktop', 'mobile'].includes(name) ||
+  if (!exact(paths, ['input', 'extent', 'samples', 'onset', 'origin']) || !['desktop', 'mobile'].includes(name) ||
+      !exact(paths.origin, roles) || !roles.every(role => exact(paths.origin[role], ['dx', 'dy']) &&
+        ['dx', 'dy'].every(key => validChannel(key, paths.origin[role][key]))) ||
+      paths.origin.crop.dx !== 0 || paths.origin.crop.dy !== 0 ||
       paths.input !== (name === 'desktop' ? 'wheel' : 'touch') ||
       !Number.isFinite(paths.extent) || paths.extent <= 0 || paths.extent > 256) return false;
   const { samples, onset } = paths;
@@ -111,8 +115,21 @@ export function projectLayerPaths(trace, journey) {
   const name = inputMethod === 'wheel' ? 'desktop' : 'mobile';
   const extent = round(max / h);
   const onset = onsets(samples, extent, viewport, name === 'desktop' ? 2 : 4);
-  const layerPaths = { input: inputMethod, extent, samples, onset };
+  const [left, top, width, height] = first.crop.box;
+  const origin = Object.fromEntries(roles.map(role => {
+    const [x, y, rw, rh] = first[role].box;
+    return [role, { dx: round((x - left + (rw - width) / 2) / w), dy: round((y - top + (rh - height) / 2) / h) }];
+  }));
+  const layerPaths = { input: inputMethod, extent, samples, onset, origin };
   return { layerPaths, verified: validLayerPaths(layerPaths, viewport, name) };
+}
+
+function relative(paths, index, role, anchor, key) {
+  const sample = paths.samples[index], opening = paths.samples[0];
+  if (key === 'dx' || key === 'dy') {
+    return paths.origin[role][key] - paths.origin[anchor][key] + sample[role][key] - sample[anchor][key];
+  }
+  return sample[role][key] / opening[role][key] - sample[anchor][key] / opening[anchor][key];
 }
 
 export function compareLayerPaths(expected, actual, px) {
@@ -132,6 +149,13 @@ export function compareLayerPaths(expected, actual, px) {
       status: before === after || (Number.isFinite(before) && Number.isFinite(after) && Math.abs(before - after) <= limit) ? 'passed' : 'failed' });
     add('onset', reference.onset[role], candidate.onset[role], 0);
     for (const [i, sample] of reference.samples.entries()) {
+      for (const anchor of anchors[role]) {
+        for (const key of ['dx', 'dy', 'width', 'height']) {
+          const scale = key === 'width' || key === 'height';
+          add(`${i}.${sample.phase}.relativeTo.${anchor}.${key}`, relative(reference, i, role, anchor, key),
+            relative(candidate, i, role, anchor, key), scale ? .01 : tolerance(key, viewport, px));
+        }
+      }
       if (sample.phase === 'hold') {
         const hold = candidate.samples[i];
         add(`${i}.hold.stable`, true, !changed(hold, candidate.samples[i - 1], role, viewport, px), 0);
@@ -152,4 +176,4 @@ export function compareLayerPaths(expected, actual, px) {
   return rows;
 }
 
-export const layerGuidance = 'Keep layerPaths independent for each profile. Each sample shares a phase and scroll progress. Match signed center offsets dx and dy from opening and projected width and height in viewport fractions. Extent is travel in viewport heights. Onset is the first changed forward sample index, starting at zero, or null when stationary. Preserve the foreground image’s own scaleX and scaleY separately from the crop aperture and the background. Match intermediate overlap, hold, reverse and measured return. Do not substitute a shared zoom or infer a renderer or easing curve.';
+export const layerGuidance = 'Keep layerPaths independent for each profile. Origin gives each opening center relative to the opening crop center. Add each sample’s signed dx and dy to that origin. Offsets and projected sizes are viewport fractions. Extent is travel in viewport heights. Onset is the first changed forward sample index, starting at zero, or null when stationary. Preserve the foreground image’s own scaleX and scaleY separately from the crop aperture and the background. Match relative zoom, intermediate overlap, hold, reverse and measured return at the recorded scroll progress. Do not substitute a shared zoom or infer a renderer or easing curve.';

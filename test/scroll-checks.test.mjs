@@ -127,6 +127,34 @@ test('identical endpoints cannot mask a reversed path, swapped onset, shared zoo
   assert.equal(specFor(still, 'desktop').profiles.desktop.layerPaths, undefined);
 });
 
+test('the opening crop offset survives export and controls intermediate overlap', () => {
+  const reference = layers(), shifted = layers();
+  for (const frame of shifted.orderedScroll.frames) frame.rows[0].crop.box[0] -= 95;
+  const source = specFor(reference, 'desktop').profiles.desktop.layerPaths;
+  const target = specFor(shifted, 'desktop').profiles.desktop.layerPaths;
+  assert.notDeepEqual(source.origin.foreground, target.origin.foreground);
+  assert.ok(compareScroll(plan(reference), plan(shifted), 'desktop').some(row =>
+    row.role === 'foreground' && row.property.includes('hold') && row.status === 'failed'));
+});
+
+test('a shared mobile zoom cannot approximate two distinct projected scales', () => {
+  function zoom(image, backdrop) {
+    const capture = layers('touch');
+    for (const [i, frame] of capture.orderedScroll.frames.entries()) {
+      const active = [2, 3, 4, 6].includes(i);
+      const [row] = frame.rows;
+      const scale = active ? image : 1;
+      row.transform = `matrix(${scale},0,0,${scale},0,0)`;
+      const box = factor => [200 - factor * 100, 200 - factor * 100, factor * 200, factor * 200];
+      row.box = box(scale);
+      row.crop.background.box = box(active ? backdrop : 1);
+    }
+    return plan(capture, 'mobile');
+  }
+  const checks = compareScroll(zoom(1.041, 1.068), zoom(1.05, 1.05), 'mobile');
+  assert.ok(checks.some(row => row.property.includes('forward') && row.status === 'failed'), 'shared zoom passed');
+});
+
 test('nearby positions cannot hide a missing or opposite reversal', () => {
   for (const [input, profile, reverse, candidateReverse, margin] of [
     ['touch', 'mobile', 52, 56, 4],
