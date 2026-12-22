@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ['1/2', '2/2', tarball, automatic, ordered]
+        check: ['1/2', '2/2', tarball, automatic, ordered, wheel]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -44,13 +44,15 @@ jobs:
       - name: Verify ordered capture and replay through the installed CLI
         if: matrix.check == 'ordered'
         run: node scripts/journey-matrix/ordered-cli.mjs "$package"
+      - name: Verify wheel reveals through the installed CLI
+        if: matrix.check == 'wheel'
+        run: node scripts/journey-matrix/wheel-reveal.mjs "$package"
       - name: Check the installed tarball and verify the example prompt
         if: matrix.check == 'tarball'
         run: |
           node scripts/audit-controls.mjs "$package"
           node scripts/journey-matrix/ownership.mjs "$package"
           node "$package/src/doctor.mjs"
-          node scripts/journey-matrix/wheel-reveal.mjs "$package"
           mkdir -p "$package/test" "$package/scripts"
           cp scripts/audit-language.mjs "$package/scripts/"
           cp test/example.test.mjs "$package/test/"
