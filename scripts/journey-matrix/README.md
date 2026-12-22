@@ -43,8 +43,8 @@ that always returns partial.
 
 Keep the independent review cases separate. These disclosed examples are
 development controls. Replaying history consumes no design revision. Count
-each new frozen design decision against the shared five-round limit, including
-the blind review.
+each frozen design revision against the [maintainer's budget](https://github.com/14tinchov/antislop-web/issues/131#issuecomment-7955247218).
+Round 18 checks profile dimensions. Reserve round 19 for independent blind qualification.
 
 ## Check native capture and recovery with supplied targets
 
@@ -74,6 +74,29 @@ offsets, and a stale `flow-v9` version. It retains the tablet checkpoint,
 retries desktop, and closes Chromium before restoring both profiles offline.
 This exercises the internal checkpoint API. The public CLI still rejects
 advanced captures and resumes.
+
+## Check automatic selection
+
+Run the same installed package without supplying the target:
+
+```sh
+node scripts/journey-matrix/ownership.mjs "$package" --automatic
+```
+
+Compare `offsets`, `visible`, and `reached` in each private `result.json` with
+the recorder's claim. On the short page, the document must reach 40/40 and
+expose the last section. On the wrapped sidebar, that same document offset
+with the app at 0/448 is a false completion. Accept only a visible last
+section at 448/448 with the document at zero, or a partial result that cannot
+be reused. A recorder that always returns partial fails the short page.
+
+Both adjacent columns must stay at zero when each has its own continuation.
+A border on the document column must not change that decision. A header may
+cover the heading at the end only when the recording shows it earlier.
+The section edge must still be visible beside a fixed side panel.
+
+Run both checks. The supplied targets isolate input and recovery failures
+from selection failures. Neither check enables advanced modes in the public CLI.
 
 ## Compare selection strategies
 

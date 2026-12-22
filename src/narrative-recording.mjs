@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { observeConsent } from './editorial-state.mjs';
 import { observeEntry } from './entry-availability.mjs';
 import { sceneTarget, stalledInput } from './scene-input.mjs';
-import { finishOwnership, targetSelection } from './scene-ownership.mjs';
+import { finishOwnership } from './scene-ownership.mjs';
 import { sceneSession } from './scene-session.mjs';
 
 const stationaryRoot = sample => sample.max === 0 && sample.y === 0;
@@ -132,7 +132,8 @@ export async function captureNarrativeVideo(context, target, out, {
     }
   }
   const coverage = narrativeCoverage(samples, inputs, viewport, termination);
-  const ownership = surface && finishOwnership({ ownership: surface.ownership, samples, inputs, targetSelection });
+  const targetSelection = surface?.targetSelection;
+  const ownership = surface && finishOwnership({ ownership: surface.ownership, samples, inputs, targetSelection, viewport, coverage });
   if (errors.length || (coverage.coordinate === 'native' && ownership?.verdict !== 'supported')) {
     coverage.complete = false;
     reason ??= ownership?.reason;

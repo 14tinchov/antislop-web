@@ -57,6 +57,7 @@
     "src/portable-temporal-details.mjs",
     "src/probe.mjs",
     "src/repair.mjs",
+    "src/scene-candidates.mjs",
     "src/scene-input.mjs",
     "src/scene-ownership.mjs",
     "src/scene-session.mjs",

@@ -1,3 +1,6 @@
+import { inspectScene } from './scene-candidates.mjs';
+import { automaticSelection, selectScene, targetSelection } from './scene-ownership.mjs';
+
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
 
 function watchSurface(selected) {
@@ -64,8 +67,22 @@ function watchSurface(selected) {
   };
 }
 
-export async function sceneTarget(page, x, y, bindRoot) {
-  const supplied = await bindRoot?.(page, x, y);
+async function automaticTarget(page) {
+  const scene = await page.evaluateHandle(inspectScene);
+  const candidates = await scene.evaluate(s => s.candidates);
+  const decision = selectScene(candidates);
+  const root = await scene.evaluateHandle((s, i) => s.roots[i], decision.selected ?? 0);
+  const read = decision.reason ? await root.evaluateHandle(watchSurface) :
+    await scene.evaluateHandle((s, decision) => s.watch(decision), decision);
+  return { root, read, targetSelection: automaticSelection, ownership: {
+    selection: { version: 1, candidates, ...decision },
+    binding: decision.reason ? 'unresolved' : 'automatic',
+    root: decision.selected ? 'nested' : 'document',
+    reason: decision.reason, observations: [], inputs: [],
+  } };
+}
+
+async function suppliedTarget(page, supplied) {
   const resolved = supplied && await supplied.evaluate(el => el instanceof Element && el.isConnected && el.ownerDocument === document);
   const root = resolved ? supplied : await page.evaluateHandle(() => document.scrollingElement ?? document.documentElement);
   const read = await root.evaluateHandle(watchSurface);
@@ -74,6 +91,12 @@ export async function sceneTarget(page, x, y, bindRoot) {
     root: await root.evaluate(el => el === document.scrollingElement ? 'document' : 'nested'),
     reason: resolved ? null : 'unresolved', observations: [], inputs: [],
   };
+  return { root, read, ownership, targetSelection };
+}
+
+export async function sceneTarget(page, x, y, bindRoot) {
+  const surface = bindRoot === undefined ? await automaticTarget(page) : await suppliedTarget(page, await bindRoot?.(page, x, y));
+  const { ownership, root } = surface;
   let index = 0;
   async function point(distance = 0, retry = false) {
     if (ownership.reason) return null;
@@ -106,7 +129,7 @@ export async function sceneTarget(page, x, y, bindRoot) {
     if (candidate) index = candidate.index;
     return candidate;
   }
-  return { root, point, read, ownership };
+  return { ...surface, point };
 }
 
 export async function wheelScene(page, delta, settleMs) {
