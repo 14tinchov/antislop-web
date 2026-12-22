@@ -27,7 +27,7 @@ function changed(a, b, role, viewport, px) {
 
 function onsets(samples, extent, viewport, px) {
   return Object.fromEntries(roles.map(role => {
-    const index = samples.findIndex(s => s.phase === 'forward' && channels[role].some(key => {
+    const index = samples.findIndex(s => ['forward', 'settled'].includes(s.phase) && channels[role].some(key => {
       const limit = tolerance(key, viewport, px);
       const delta = s[role][key] - samples[0][role][key];
       return key !== 'opacity' && Math.abs(delta) > limit && (key !== 'dy' || Math.abs(delta + s.progress * extent) > limit);
@@ -180,4 +180,4 @@ export function compareLayerPaths(expected, actual, px) {
   return rows;
 }
 
-export const layerGuidance = 'Keep layerPaths independent for each profile. Origin gives each opening center relative to the opening crop center. Add each sample’s signed dx and dy to that origin. Offsets and projected sizes are viewport fractions. Extent is travel in viewport heights. Onset is the first changed forward sample index, starting at zero, or null when stationary. Preserve the foreground image’s own scaleX and scaleY separately from the crop aperture and the background. Match relative zoom, intermediate overlap, hold, reverse and measured return at the recorded scroll progress. Do not substitute a shared zoom or infer a renderer or easing curve.';
+export const layerGuidance = 'Keep layerPaths independent for each profile. Origin gives each opening center relative to the opening crop center. Add each sample’s signed dx and dy to that origin. Offsets and projected sizes are viewport fractions. Extent is travel in viewport heights. Onset is the first changed forward or settled geometry sample index, starting at zero, or null if none was observed. Preserve the foreground image’s own scaleX and scaleY separately from the crop aperture and the background. Match relative zoom, intermediate overlap, hold, reverse and measured return at the recorded scroll progress. Do not substitute a shared zoom or infer a renderer or easing curve.';

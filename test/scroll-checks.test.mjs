@@ -127,6 +127,22 @@ test('identical endpoints cannot mask a reversed path, swapped onset, shared zoo
   assert.equal(specFor(still, 'desktop').profiles.desktop.layerPaths, undefined);
 });
 
+test('delayed background movement survives export and fails in the opposite direction', () => {
+  function delayed(offset) {
+    const capture = layers();
+    for (const frame of capture.orderedScroll.frames) {
+      frame.rows[0].crop.background.box[0] = ['settled', 'hold', 'return'].includes(frame.phase) ? offset : 0;
+    }
+    return capture;
+  }
+  const reference = delayed(60);
+  const spec = specFor(reference, 'desktop');
+  assert.equal(spec.profiles.desktop.layerPaths.onset.background, 3);
+  assert.match(reusePrompt(spec, 'New work'), /forward or settled/);
+  const checks = compareScroll(plan(reference), plan(delayed(-60)), 'desktop');
+  assert.ok(checks.some(row => row.role === 'background' && row.property.endsWith('settled.dx') && row.status === 'failed'));
+});
+
 test('the opening crop offset survives export and controls intermediate overlap', () => {
   const reference = layers(), shifted = layers();
   for (const frame of shifted.orderedScroll.frames) frame.rows[0].crop.box[0] -= 95;
