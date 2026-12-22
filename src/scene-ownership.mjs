@@ -101,14 +101,20 @@ function validCandidates(candidates) {
       f.layers.every(layer => [null,'behind','front'].includes(layer))));
 }
 
-function automaticEvidence(o, rows) {
+function automaticEvidence(trace, rows, requestedViewport) {
+  const o = trace.ownership;
   const selection = o.selection;
   if (selection?.version !== 1 || !validCandidates(selection.candidates)) return false;
+  const viewport = selection.candidates[0].box;
+  const matchesViewport = size => Array.isArray(size) && size.length === 2 &&
+    size[0] === viewport.right && size[1] === viewport.bottom;
+  const declared = trace.frames ? trace.expectedViewport : trace.viewport;
+  if (!matchesViewport(declared) || (requestedViewport !== undefined && !matchesViewport(requestedViewport)) ||
+      trace.viewportDrift || trace.coverage?.viewportDrift || (trace.frames && trace.samples)) return false;
   const { selected, terminal, reason } = selectScene(selection.candidates);
   if (reason || selection.selected !== selected || selection.terminal !== terminal || selection.reason !== null ||
       o.root !== (selected ? 'nested' : 'document')) return false;
   const candidate = selection.candidates[selected], fragment = candidate.fragments[terminal];
-  const viewport = selection.candidates[0].box;
   const last = o.observations.at(-1);
   if (!last || last.lineVisibility === 'covered') return false;
   if (last.lineVisibility === 'top' && !o.observations.some(obs => obs?.lineVisibility === 'visible')) return false;
@@ -120,8 +126,8 @@ function automaticEvidence(o, rows) {
     obs.tops?.length === 1 && obs.tops[0] === fragment.line.top - obs.y &&
     obs.content === contentEdge(fragment) - obs.y && obs.edge === flowEdge(fragment) - obs.y &&
     (obs.y !== obs.max || obs.edge > top && obs.edge <= bottom && obs.exposed === true);
-  return rows.every((row, i) => row?.viewport?.[0] === viewport.right && row.viewport[1] === viewport.bottom &&
-    matches(o.observations[i])) && Array.isArray(o.inputs) && o.inputs.every(input => matches(input?.before));
+  return rows.every((row, i) => matchesViewport(row?.viewport) && matches(o.observations[i])) &&
+    Array.isArray(o.inputs) && o.inputs.every(input => matches(input?.before));
 }
 
 export function forwardAction(observation) {
@@ -150,12 +156,12 @@ function legalInputs(trace, ownership, start) {
   });
 }
 
-function supported(trace) {
+function supported(trace, requestedViewport) {
   const rows = trace?.frames ?? trace?.samples, o = trace?.ownership;
   if (!Array.isArray(rows) || rows.length < 2 || o?.reason !== null || !['document','nested'].includes(o.root) ||
       !Array.isArray(o.observations) || o.observations.length !== rows.length) return false;
   if (o.binding === 'automatic') {
-    if (trace.targetSelection !== automaticSelection || !automaticEvidence(o, rows)) return false;
+    if (trace.targetSelection !== automaticSelection || !automaticEvidence(trace, rows, requestedViewport)) return false;
   } else if (o.binding !== 'supplied' || o.selection !== undefined || trace.targetSelection !== targetSelection) return false;
   const [start] = o.observations, end = o.observations.at(-1);
   if (!Number.isFinite(start?.max) || start.max <= 0 || start.y !== 0) return false;
@@ -181,6 +187,6 @@ export function finishOwnership(trace) {
   return ownership;
 }
 
-export function unverifiedTarget(trace) {
-  return trace?.ownership?.verdict !== 'supported' || !supported(trace);
+export function unverifiedTarget(trace, requestedViewport) {
+  return trace?.ownership?.verdict !== 'supported' || !supported(trace, requestedViewport);
 }

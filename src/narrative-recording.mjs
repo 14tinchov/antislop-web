@@ -133,7 +133,7 @@ export async function captureNarrativeVideo(context, target, out, {
   }
   const coverage = narrativeCoverage(samples, inputs, viewport, termination);
   const targetSelection = surface?.targetSelection;
-  const ownership = surface && finishOwnership({ ownership: surface.ownership, samples, inputs, targetSelection });
+  const ownership = surface && finishOwnership({ ownership: surface.ownership, samples, inputs, targetSelection, viewport, coverage });
   if (errors.length || (coverage.coordinate === 'native' && ownership?.verdict !== 'supported')) {
     coverage.complete = false;
     reason ??= ownership?.reason;

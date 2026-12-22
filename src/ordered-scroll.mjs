@@ -292,7 +292,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   const stationaryPaint=await sampleStationaryPaint(frames,out,profile);
   const viewportDrift=frames.some(f=>f.horizontalOverflow>1||f.viewport.some((v,i)=>Math.abs(v-expectedViewport[i])>1));
   const { targetSelection } = surface;
-  const ownership = finishOwnership({ ownership:surface.ownership, frames, targetSelection, inputMethod });
+  const ownership = finishOwnership({ ownership:surface.ownership, frames, targetSelection, inputMethod, expectedViewport, viewportDrift });
   const supported = ownership.verdict === 'supported';
   return { ownership, status:supported&&termination==='bottom'&&!viewportDrift?'captured':'partial', termination, ...(!supported&&{reason:termination==='stalled'?stalledInput:ownership.reason}), targetSelection, inputMethod, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };
 }

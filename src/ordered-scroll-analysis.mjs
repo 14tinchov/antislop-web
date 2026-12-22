@@ -131,7 +131,7 @@ export function summarizeOrderedScroll(trace){
   const stages=stageMeasurements(frames);
   const stationaryPaint=portableStationaryPaint(trace.stationaryPaint);
   const reachedNativeBottom=trace.termination==='bottom'&&last.max>0;
-  const complete = !traversalGap(trace, frames, viewportDrift);
+  const complete = !traversalGap(trace, { frames, viewportDrift });
   const regions=new Map();for(const f of frames)for(const r of f.regions??[]){if(r.tag!=='main'&&(r.textLength>0||r.artCount>0))regions.set(r.id,{tag:r.tag,hasHeading:r.hasHeading,hasContent:true});}
   return {status:complete?'captured':'partial',termination:trace.termination==='bottom'&&!reachedNativeBottom?'stalled':validTermination.has(trace.termination)?trace.termination:'error',root:first.root,scrollScreens:round(last.max/height),positions:frames.length,possibleGaps:gaps,unstableImages,viewportDrift,expectedViewport:trace.expectedViewport,actualViewport:last.viewport,coverage:complete&&!unstableImages?'complete-sampled':'partial',regions:[...regions.values()].slice(0,80),
     ...(stages&&{stageMeasurements:stages}),...(trace.motionVideo&&{motionVideo:summarizeMotionRecording(trace.motionVideo)}),

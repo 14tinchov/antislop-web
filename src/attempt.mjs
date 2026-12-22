@@ -131,6 +131,7 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   const opening = checkOpening && openingGap(run, options.profiles[name]);
   const gaps = opening ? [opening] : [];
   if (name === 'tablet') return gaps;
+  const requestedViewport = options.profiles?.[name] ?? null;
   if (name === 'mobile' && options.mobileOpening) {
     const gap = mobileOpeningGap(run);
     if (gap) gaps.push(gap);
@@ -138,7 +139,7 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   const gesture = name === 'mobile' ? run.touch : run.wheel;
   if (options.gestureFrames && !(gesture?.beforeScreenshot && gesture.screenshot)) gaps.push('Missing gesture frames');
   if (options.fullScroll) {
-    const gap = traversalGap(run.orderedScroll);
+    const gap = traversalGap(run.orderedScroll, { requestedViewport });
     if (gap) gaps.push(scrollGap('full scroll', gap));
   }
   if (options.motionVideo && run.orderedScroll?.motionVideo?.status !== 'captured') {
@@ -147,7 +148,8 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   if (options.motionVideo && name === 'desktop') {
     const video = run.narrativeVideo;
     if (video?.status !== 'captured') gaps.push(scrollGap('narrative video', video?.termination));
-    else if (!video.video || !video.coverage?.complete || video.termination !== 'bottom' || unverifiedTarget(video))
+    else if (!video.video || !video.coverage?.complete || video.termination !== 'bottom' ||
+        unverifiedTarget(video, requestedViewport))
       gaps.push('narrative video unverified-target');
   }
   return gaps;

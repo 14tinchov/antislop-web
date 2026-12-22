@@ -89,7 +89,7 @@ function assessProfile(name, run, settings, reveal) {
 
   const checkpoints = list(run?.checkpoints);
   const traversal = run?.orderedScroll;
-  const completeTraversal = ordered && !traversalGap(traversal) &&
+  const completeTraversal = ordered && !traversalGap(traversal, { requestedViewport: size }) &&
     matches(traversal.expectedViewport, size) && paired(traversal.frames, f => f?.y);
   const video = traversal?.motionVideo, narrative = run?.narrativeVideo;
   const wheel = gesture(run?.wheel, 'wheel'), touch = mobile && gesture(run?.touch, 'touch-swipe');
@@ -119,7 +119,7 @@ function assessProfile(name, run, settings, reveal) {
       'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
     narrativeVideo: phase(desktop && (settings.motionVideo === true || settings.narrativeVideo === true),
       narrative?.status === 'captured' && narrative.video && narrative.coverage?.complete &&
-      !unverifiedTarget(narrative) && paired(narrative.samples, s => Number.isFinite(s?.y) && s.ms),
+      !unverifiedTarget(narrative, size) && paired(narrative.samples, s => Number.isFinite(s?.y) && s.ms),
       'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
     interaction: phase(true, wheel || touch || hover || focus || menu,
       'At least one input has paired observations.', 'No input has paired observations.'),

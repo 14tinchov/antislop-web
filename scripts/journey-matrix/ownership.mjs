@@ -121,12 +121,16 @@ async function verify(fixture, mode, row, ordered) {
   if (offsets.panel) assert.equal(offsets.panel[0], 0);
 }
 
-async function recovery(orderedScroll, shortTrace, appTrace, headerTrace) {
-  const source = join(root, 'source');
-  const retry = join(root, 'retry');
-  const options = { gestureFrames: false, motionVideo: false, fullScroll: true };
+async function recoverySource(orderedScroll, narrativeVideo) {
+  const phase = narrativeVideo ? 'narrativeVideo' : 'orderedScroll';
+  const source = join(root, narrativeVideo ? 'narrative-source' : 'source');
+  const options = { gestureFrames: false, motionVideo: Boolean(narrativeVideo), fullScroll: true };
   const first = await startJourneyAttempt(url, source, options, null, 'desktop=600x400');
   const desktop = { ...opening(viewport), orderedScroll };
+  if (narrativeVideo) {
+    desktop.orderedScroll = { ...orderedScroll, motionVideo: { status: 'captured' } };
+    desktop.narrativeVideo = narrativeVideo;
+  }
   await first.checkpoint('desktop', desktop, browser.version());
   await first.checkpoint('tablet', opening(first.options.profiles.tablet), browser.version());
   const manifestPath = join(source, 'manifest.json');
@@ -134,23 +138,31 @@ async function recovery(orderedScroll, shortTrace, appTrace, headerTrace) {
   assert.ok(manifest.profiles.desktop.eligible);
   const file = 'desktop-run.json';
   const snapshot = JSON.parse(await readFile(join(source, file)));
-  async function replaceTrace(trace) {
-    snapshot.run.orderedScroll = trace;
+  async function resume(name, trace) {
+    snapshot.run[phase] = trace;
     const bytes = JSON.stringify(snapshot);
     await writeFile(join(source, file), bytes);
     manifest.profiles.desktop.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
     await writeFile(manifestPath, JSON.stringify(manifest));
+    return startJourneyAttempt(url, join(root, name), options, source);
   }
   async function reject(name, trace) {
-    const run = { ...desktop, orderedScroll: trace };
-    const coverage = assessCoverage({ settings: first.options, runs: { desktop: run } });
-    assert.equal(coverage.profiles.desktop.orderedScroll.status, 'unverified', name);
-    assert.ok(captureGaps('desktop', run, first.options).length, name);
-    await replaceTrace(trace);
-    const attempt = await startJourneyAttempt(url, join(root, name), options, source);
+    const attempt = await resume(name, trace);
     assert.equal(await attempt.restore('desktop'), null, name);
+    if (automatic) assert.ok(await attempt.restore('tablet'), name);
+    const { run } = snapshot;
+    const coverage = assessCoverage({ settings: first.options, runs: { desktop: run } });
+    assert.equal(coverage.profiles.desktop[phase].status, 'unverified', name);
+    assert.ok(captureGaps('desktop', run, first.options).length, name);
     return attempt;
   }
+  return { options, resume, reject };
+}
+
+async function recovery(orderedScroll, shortTrace, appTrace, headerTrace, narrativeTrace) {
+  const retry = join(root, 'retry');
+  const ordered = await recoverySource(orderedScroll);
+  const { options, resume, reject } = ordered;
   for (const binding of ['legacy', 'unresolved']) {
     await reject(binding, { ...orderedScroll, ownership: { ...orderedScroll.ownership, binding } });
   }
@@ -158,8 +170,7 @@ async function recovery(orderedScroll, shortTrace, appTrace, headerTrace) {
   contradicted.ownership.observations.at(-1).y = 0;
   await reject('contradicted', contradicted);
   await reject('stale', { ...orderedScroll, targetSelection: 'flow-v9' });
-  await replaceTrace(shortTrace);
-  const valid = await startJourneyAttempt(url, join(root, 'valid-short'), options, source);
+  const valid = await resume('valid-short', shortTrace);
   assert.deepEqual((await valid.restore('desktop')).orderedScroll, JSON.parse(JSON.stringify(shortTrace)));
   if (automatic) {
     const unseen = structuredClone(headerTrace);
@@ -188,22 +199,52 @@ async function recovery(orderedScroll, shortTrace, appTrace, headerTrace) {
       Object.assign(block, { left, right: 800 });
       return trace;
     }
-    await reject('outside-viewport', horizontalTrace(650, 730));
+    const outside = horizontalTrace(650, 730);
+    await reject('outside-viewport', outside);
+    outside.ownership.selection.candidates[0].box.right = 800;
+    for (const frame of outside.frames) frame.viewport[0] = 800;
+    await reject('outside-requested-viewport', outside);
     await reject('touching-viewport', horizontalTrace(600, 680));
     await reject('touching-scrollport', horizontalTrace(0, 80));
     const partialWidth = horizontalTrace(560, 640);
-    await replaceTrace(partialWidth);
-    const visible = await startJourneyAttempt(url, join(root, 'visible-strip'), options, source);
+    const visible = await resume('visible-strip', partialWidth);
     assert.deepEqual((await visible.restore('desktop')).orderedScroll, JSON.parse(JSON.stringify(partialWidth)));
+    const narrative = await recoverySource(appTrace, narrativeTrace);
+    for (const [phase, source, trace, declaration, rows] of [
+      ['orderedScroll', ordered, appTrace, 'expectedViewport', 'frames'],
+      ['narrativeVideo', narrative, narrativeTrace, 'viewport', 'samples'],
+    ]) {
+      assert.deepEqual(trace[declaration], viewport);
+      assert.equal((trace.coverage ?? trace).viewportDrift, false);
+      const positive = await source.resume(`${phase}-valid`, trace);
+      assert.deepEqual((await positive.restore('desktop'))[phase], JSON.parse(JSON.stringify(trace)));
+      const missing = structuredClone(trace);
+      delete missing[declaration];
+      await source.reject(`${phase}-missing-viewport`, missing);
+      const drift = structuredClone(trace);
+      (drift.coverage ?? drift).viewportDrift = true;
+      await source.reject(`${phase}-stale-drift`, drift);
+      const sample = structuredClone(trace);
+      sample[rows].at(-1).viewport[0] = 800;
+      await source.reject(`${phase}-sample-only`, sample);
+      for (const [axis, edge, value] of [[0, 'right', 800], [1, 'bottom', 500]]) {
+        const changed = structuredClone(trace);
+        changed.ownership.selection.candidates[0].box[edge] = value;
+        for (const row of changed[rows]) row.viewport[axis] = value;
+        await source.reject(`${phase}-wrong-${edge}`, changed);
+        changed[declaration][axis] = value;
+        await source.reject(`${phase}-wrong-profile-${edge}`, changed);
+      }
+    }
   }
   const legacy = { ...shortTrace, targetSelection: 'flow-v9' };
   delete legacy.ownership;
   const next = await reject('retry', legacy);
-  assert.ok(await next.restore('tablet'));
+  if (!automatic) assert.ok(await next.restore('tablet'));
   const fixture = borderedPanels[0];
   const corrected = await record({ ...fixture, name: 'retry-shell' }, 'desktop');
   await verify(fixture, 'desktop', corrected);
-  await next.checkpoint('desktop', { ...desktop, orderedScroll: corrected.trace }, browser.version());
+  await next.checkpoint('desktop', { ...opening(viewport), orderedScroll: corrected.trace }, browser.version());
   await browser.close();
   const offline = await startJourneyAttempt(url, join(root, 'offline'), options, retry);
   const restored = await offline.restore('desktop');
@@ -424,13 +465,16 @@ const controls = [
   ...(automatic ? automaticControls : []),
 ];
 const failures = [];
-let desktopTrace, shortTrace, appTrace, headerTrace;
+let desktopTrace, shortTrace, appTrace, headerTrace, narrativeTrace;
 try {
   for (const fixture of controls) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (fixture === borderedPanels[0]) desktopTrace = rows[0].trace;
     if (fixture === shortPage) shortTrace = rows[0].trace;
-    if (fixture === wrapper) appTrace = rows[0].trace;
+    if (fixture === wrapper) {
+      appTrace = rows[0].trace;
+      narrativeTrace = rows[2].trace;
+    }
     if (fixture === headerApps[0]) headerTrace = rows[0].trace;
     const companion = rows[0].trace.status === 'captured' ? rows[0].trace : desktopTrace;
     for (const [i, mode] of modes.entries()) {
@@ -444,7 +488,7 @@ try {
     }
   }
   if (failures.length) throw new AggregateError(failures, 'Native journey checks failed');
-  await recovery(desktopTrace, shortTrace, appTrace, headerTrace);
+  await recovery(desktopTrace, shortTrace, appTrace, headerTrace, narrativeTrace);
 } finally {
   await browser.close();
 }
