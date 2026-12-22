@@ -8,7 +8,7 @@ const profiles = {
   mobile: { input: 'touch', px: 4, opacity: .04 },
 };
 
-function validFrame(frame) {
+export function validFrame(frame) {
   if (!Number.isFinite(frame?.input) || !Number.isFinite(frame.y) || !Number.isFinite(frame.max) ||
       !Array.isArray(frame.viewport) || frame.viewport.length !== 2 || !frame.viewport.every(Number.isFinite) ||
       !Array.isArray(frame.rows) || frame.rows.some(row => !Number.isSafeInteger(row?.id) ||
@@ -70,9 +70,8 @@ export function scrollPlan(run, profile) {
     addSegment(group, `cycle${cycles}`, null, i);
     i += cycle.length - 1;
   }
-  if (!cycles) return null;
   return { input: journey.inputMethod, consent: trace.consent.status, root, viewport: [...viewport],
-    path: frames.map(f => [f.phase, f.input]), segments };
+    path: frames.map(f => [f.phase, f.input]), ...(cycles ? { segments } : { travel: frames.at(-1).y, segments: [] }) };
 }
 
 function unverified(reason, role = 'viewport', property = 'journey') {
@@ -95,6 +94,11 @@ export function compareScroll(expected, actual, profile) {
       expected.consent !== actual.consent || expected.root !== actual.root || !isDeepStrictEqual(expected.viewport, actual.viewport) ||
       !isDeepStrictEqual(expected.path, actual.path)) {
     return [unverified('Missing traversal or different scroll inputs')];
+  }
+  if (expected.travel !== undefined && actual.travel !== undefined) {
+    return [{ phase: 'scroll', role: 'viewport', property: 'travel', expected: expected.travel, actual: actual.travel,
+      tolerance: limits.px, status: Math.abs(expected.travel - actual.travel) <= limits.px ? 'passed' : 'failed' },
+      unverified('No reversal cycle to establish an effect')];
   }
   const checks = [];
   for (const [i, source] of expected.segments.entries()) {

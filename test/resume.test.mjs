@@ -89,7 +89,7 @@ test('a screenshot failure retains the opening history and original error', asyn
   assert.equal(entry.selected, null);
 });
 
-test('v0.0.1 rejects advanced captures before launching a browser, connecting or writing output', async t => {
+test('video and unproven journeys fail before browser launch, connection or output', async t => {
   const root = await mkdtemp(join(tmpdir(), 'antislop-scope-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const offline = `data:text/javascript,${encodeURIComponent(`
@@ -113,6 +113,7 @@ test('v0.0.1 rejects advanced captures before launching a browser, connecting or
     ['fullScroll', { fullScroll: true }],
     ['motionVideo', { motionVideo: true }],
     ['narrativeVideo', { narrativeVideo: true }],
+    ['nested-video', { fullScroll: true }, { desktop: { ...runs.desktop, orderedScroll: { motionVideo: video } } }],
     ['ordered', {}, { mobile: { ...runs.mobile, orderedScroll: { status: 'partial', frames: [{ y: 0 }] } } }],
     ['motionVideo-run', {}, { desktop: { ...runs.desktop, motionVideo: video } }],
     ['narrativeVideo-run', {}, { desktop: { ...runs.desktop, narrativeVideo: video } }],
@@ -126,17 +127,16 @@ test('v0.0.1 rejects advanced captures before launching a browser, connecting or
   await writeFile(join(root, 'interrupted', 'manifest.json'), JSON.stringify({
     version: 1, attemptId: 'previous', previousAttemptId: null, target, state: 'capturing', profiles: {}, derived: {},
     options: { profiles, channel: 'chromium', settleMs: 0, screenshotTimeoutMs: 8000,
-      gestureFrames: false, fullScroll: true, motionVideo: false },
+      gestureFrames: false, fullScroll: true, motionVideo: true },
   }));
 
   const out = ['--out', 'rejected'];
   const files = async () => (await readdir(root, { recursive: true })).sort();
   const before = await files();
   for (const args of [
-    ...['--full-scroll', '--motion-video'].flatMap(flag => [
-      ['extract', target, flag, ...out],
-      ['compare', target, '--reference', 'ordinary', flag, ...out],
-    ]),
+    ['extract', target, '--motion-video', ...out],
+    ['extract', target, '--full-scroll', '--motion-video', ...out],
+    ['compare', target, '--reference', 'ordinary', '--motion-video', ...out],
     ['extract', target, '--resume', 'interrupted', ...out],
     ...advanced.map(([reference]) => ['compare', target, '--reference', reference, ...out]),
     ['coverage', 'ordered'],
@@ -157,7 +157,7 @@ test('v0.0.1 rejects advanced captures before launching a browser, connecting or
     await t.test(args.join(' '), async () => {
       await assert.rejects(run(process.execPath, ['--import', offline, cli, ...args], {
         cwd: root, env: { PATH: root, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
-      }), { code: 1, stderr: /not supported in v0\.0\.1/i, stdout: '' });
+      }), { code: 1, stderr: /video|scroll|journey/i, stdout: '' });
       assert.deepEqual(await files(), before);
     });
   }

@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
-import { requireCoreCapture, requireCoreProfiles, unsupportedJourney } from './capture-scope.mjs';
+import { filterUnverifiedJourneys, rejectVideo, validateProjection } from './capture-scope.mjs';
 import { captureGaps, profilesFor, screenshotDigests, startAttempt } from './attempt.mjs';
 import { compare, fingerprint, portableBrief } from './style.mjs';
 
@@ -33,7 +33,8 @@ const usage = `Usage:
   Repeat the flag on --resume to reuse compatible frames. A resume cannot add this permission.
   Missing, obscured, sparse or truncated samples leave timing unverified (exit 2).
   Check profiles.mobile.heroMotion in coverage separately from opening availability.
-  Full scroll and motion video are not supported in v0.0.1.`;
+  --full-scroll records desktop wheel and mobile touch journeys. Repeat it on --resume.
+  Compare inherits ordered capture from its reference. Motion video is not supported.`;
 
 async function readEvidence(directory) {
   return decodeEvidence(await readFile(join(directory, 'evidence.json.gz')));
@@ -42,8 +43,7 @@ async function readEvidence(directory) {
 async function decodeEvidence(raw) {
   const evidence = JSON.parse(await promisify(gunzip)(raw));
   if (evidence?.version !== 1 || !evidence.runs) throw new Error('Unsupported evidence version.');
-  requireCoreCapture(evidence.settings, evidence.runs);
-  return evidence;
+  return filterUnverifiedJourneys(evidence);
 }
 
 async function writeArtifact(out, name, content) {
@@ -61,7 +61,7 @@ async function humanReview(directory, options) {
   const planBytes = await readFile(options.plan);
   const candidateBytes = await readFile(join(directory, 'evidence.json.gz'));
   const plan = JSON.parse(planBytes);
-  requireCoreProfiles(plan?.journeys?.profiles);
+  validateProjection(plan);
   const candidate = await decodeEvidence(candidateBytes);
   const binding = {
     planSha256: sha256(planBytes), candidateSha256: sha256(candidateBytes),
@@ -96,8 +96,9 @@ async function reuse(input, { brief, out, stack, asset: assets = [] }) {
   }
   const { validateSpec } = await import('./portable-spec.mjs');
   const { openingVideoRequest, reusePrompt } = await import('./compose.mjs');
-  const spec = validateSpec(JSON.parse(await readFile(input, 'utf8')));
-  requireCoreProfiles(spec.profiles);
+  const spec = JSON.parse(await readFile(input, 'utf8'));
+  validateProjection(spec);
+  validateSpec(spec);
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(brief));
   if (!text.trim() || text.includes('\0')) throw new Error('The business brief must contain nonempty text.');
   const openingVideo = openingVideoRequest(spec, assets);
@@ -164,6 +165,16 @@ async function analyze(capture, directory, out, model, { agents, 'media-layers':
     prompt = result.prompt;
     if (result.audit.status === 'unavailable') agentFailures.push(['opening-map', result.audit]);
   }
+  if (measured.orderedScroll) {
+    const { analyzeOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
+    const ordered = policy ? { version: 1, profiles: Object.fromEntries(Object.entries(measured.orderedScroll)
+      .map(([name, measurements]) => [name, { status: measurements.status, measurements }])) }
+      : await analyzeOrderedScroll({ capture, directory, model: report.model });
+    await writeFile(join(out, 'ordered-scroll.json'), JSON.stringify(ordered, null, 2) + '\n', { mode: 0o600 });
+    for (const [name, row] of Object.entries(ordered.profiles)) {
+      if (row.status !== (policy ? 'captured' : 'observed')) agentFailures.push([`ordered-scroll-${name}`, row]);
+    }
+  }
   if (Object.values(capture.runs).some(r => r.heroVisual?.openingPaint?.status === 'transient-dominant-paint-candidate')) {
     prompt += '\n\nA temporary layer dominates the opening frames. Do not use it as the lasting palette or layout. Compare later frames at the same scroll position. A timeout does not prove that the opening has finished.';
   }
@@ -220,7 +231,7 @@ async function main() {
       help: { type: 'boolean', short: 'h' } },
   });
   if (values.help || !positionals.length) return console.log(usage);
-  if (values['full-scroll'] || values['motion-video']) unsupportedJourney();
+  rejectVideo({ motionVideo: values['motion-video'] });
   const [command, input] = positionals;
   if (values.notes !== undefined && (command !== 'human-review' || !values.notes.trim())) throw new Error(usage);
   if (command === 'human-review') {
@@ -228,7 +239,7 @@ async function main() {
         tokens.filter(({ kind }) => kind === 'option').length !== (values.notes ? 3 : 2)) throw new Error(usage);
     return console.log(await humanReview(input, values));
   }
-  if ((values['wheel-reveal'] || values['mobile-opening']) && !['extract', 'compare'].includes(command)) throw new Error(usage);
+  if ((values['full-scroll'] || values['wheel-reveal'] || values['mobile-opening']) && !['extract', 'compare'].includes(command)) throw new Error(usage);
   if (values.holdout !== undefined && (command !== 'visual-plan' || !values.holdout.trim())) throw new Error(usage);
   const handoff = values.stack !== undefined || values.asset !== undefined;
   if (handoff && command !== 'reuse') throw new Error(usage);
@@ -254,7 +265,7 @@ async function main() {
     const { visualPlan, compareVisual } = await import('./visual-checks.mjs');
     const evidence = await readEvidence(input);
     const plan = checking && JSON.parse(await readFile(values.plan, 'utf8'));
-    if (checking) requireCoreProfiles(plan?.journeys?.profiles);
+    if (checking) validateProjection(plan);
     const result = checking
       ? compareVisual(plan, evidence)
       : visualPlan(evidence, values.holdout && await readEvidence(values.holdout));
@@ -323,7 +334,8 @@ async function main() {
   if (!captures) return planOrReview(command, input, values, captured, reference);
   const referenceWait = reference?.settings?.firstViewWaitMs;
   const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
-  const options = { profiles, settleMs: wait === undefined ? inheritedWait : Number(wait),
+  const options = { profiles, fullScroll: values['full-scroll'] === true || reference?.settings?.fullScroll === true,
+    settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
     ...(values['mobile-opening'] && { mobileOpening: true }),
     screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),

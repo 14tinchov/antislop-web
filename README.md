@@ -202,12 +202,7 @@ npm run example -- runs/first
 The help screen starts with `Usage:`. Open `runs/first/prompt.md` to read
 the prompt. Keep `runs/first` private.
 
-## Capture limits in v0.0.1
-
-In our visual review, the generated page differed from the reference in
-mobile image framing and section contrast. We could not verify that motion
-and controls matched. This version does not support full-scroll capture
-or advanced motion video.
+## Capture modes
 
 `extract` and `compare` sample scroll checkpoints on desktop, tablet, and
 mobile. They also sample opening motion and reduced motion on desktop.
@@ -250,18 +245,39 @@ With an independent `--holdout`, `visual-check` reports the trigger,
 painted panel response, and document travel separately under `wheelReveal`
 in `journeys`. These checks do not establish a path or journey completion.
 
-The CLI rejects these inputs with exit code 1 instead of dropping evidence:
+### Verify an ordered scroll
 
-- `--full-scroll` or `--motion-video` on `extract` or `compare`.
-- Older runs that used either mode, even without the flags. This includes
-  `--resume`, `--reference`, `--holdout`, and commands that read private
-  evidence such as `coverage`, `prepare`, `analyze`, `compose`, and `export-spec`.
-- Portable specifications with `scroll` tracks passed to `reuse`.
-- Visual plans passed to `visual-check` with a non-null `scroll` value in
-  any profile under `journeys.profiles`.
+In the development build, add `--full-scroll` only with permission for
+additional visits. `compare` inherits this mode from an ordered reference.
+The engine probes scrollable surfaces and opens a fresh
+page for desktop wheel and mobile touch input. Tablet keeps its usual
+checkpoints. The released v0.0.1 package does not support this option.
 
-Use a compatible extraction or make a new authorized capture, then regenerate
-the specification or plan.
+```sh
+npm run style -- extract "$URL" --full-scroll --out runs/ordered
+npm run --silent style -- coverage runs/ordered
+npm run style -- compare "$URL" --reference runs/ordered --full-scroll --out runs/second
+npm run --silent style -- visual-plan runs/ordered --holdout runs/second > runs/ordered-plan.json
+npm run style -- compare candidate.html --reference runs/ordered --full-scroll --out runs/candidate
+npm run --silent style -- visual-check runs/candidate --plan runs/ordered-plan.json
+```
+
+Read `profiles.desktop.orderedScroll` and `profiles.mobile.orderedScroll`
+separately. Check that the intended content reached its visible end without
+switching surfaces. A short page can reach the end before a reversal.
+That proves travel, not a reversible effect. Missing samples cannot establish
+motion between frames. Keep the second capture and plan private.
+
+Use `analyze runs/ordered --no-model --out runs/analysis` for local
+measurements in `ordered-scroll.json`. Without a call policy, ordered
+analysis can make additional model calls. Agree on that cost first.
+
+For an authorized retry, use `extract "$URL" --full-scroll --resume runs/ordered`
+with a new `--out` directory. Check each profile's `provenance` in
+`manifest.json`. A matching file hash alone cannot validate the scroll.
+Regenerate incompatible plans and portable designs from verified captures.
+The CLI rejects motion video, including saved video requests. Do not remove
+fields to bypass a rejection.
 
 ## Resume a private extraction
 
@@ -537,7 +553,7 @@ npm run style -- extract "$URL" --out runs/reference --gesture-frames
 ```
 
 `extract` and `compare` run locally. Both accept `--settle-ms`,
-`--screenshot-timeout-ms`, `--gesture-frames`, and `--mobile-opening`.
+`--screenshot-timeout-ms`, `--gesture-frames`, `--full-scroll`, and `--mobile-opening`.
 Exit code 2 means incomplete capture coverage. Check the reported profiles
 before using the results.
 
@@ -620,8 +636,8 @@ Without `--holdout`, the plan and report cover static checks only.
 
 A human must compare motion and controls on both desktop and mobile.
 Watch each opening, scroll in both directions, and exercise the controls.
-The CLI samples mobile entry only with `--mobile-opening`. It does not verify
-a full scroll sequence. Report any behavior you could not observe as unverified.
+The CLI samples mobile entry only with `--mobile-opening`. Report any
+behavior you could not observe as unverified.
 
 ### Record observations before you see the automated results
 

@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { detailTraits, isMediaDetail, mediaTraits, misplacedDetail, observationLabel } from './portable-spec.mjs';
 import { prepareSpecialists, specialistConfidences, specialistVersion } from './specialists.mjs';
-import { adaptationInstructions, ambientInstructions, cropInstructions, fingerprint, letteringInstructions } from './style.mjs';
+import { adaptationInstructions, ambientInstructions, cropInstructions, fingerprint, letteringInstructions, portableBrief, promptFor } from './style.mjs';
 import { revealInstructions } from './wheel-reveal.mjs';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -179,8 +179,8 @@ export function reusePrompt(spec, brief, video = openingVideoRequest(spec)) {
 
 export async function compose(directory, capture, options) {
   const { out } = options;
-  const baseline = await readFile(join(directory, 'prompt.md'));
   const measured = fingerprint(capture);
+  const baseline = measured.orderedScroll ? Buffer.from(promptFor(portableBrief(measured))) : await readFile(join(directory, 'prompt.md'));
   const { interpretations, gaps, audit } = await assessResponses(directory, capture, measured, options);
   const prompt = interpretations.length ? Buffer.concat([baseline, Buffer.from([
     '', '', '## Host interpretations',

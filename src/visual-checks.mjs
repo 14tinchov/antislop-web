@@ -1,3 +1,4 @@
+import { scrollChecksum } from './capture-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { compositionSources, firstViewComposition, openingImageCrop } from './visual.mjs';
@@ -35,6 +36,7 @@ function conditions(evidence, profile) {
   const { channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs } = settings;
   return structuredClone({
     browser: evidence.browser, channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs,
+    ...(settings.fullScroll && profile !== 'tablet' && { orderedScroll: run.orderedScroll?.status ?? 'missing' }),
     requested: settings.profiles[profile], viewport: run.viewport, scrollOffset: run.scrollOffset,
     consent: run.consent.status,
   });
@@ -82,12 +84,13 @@ function compareAmbient(expected, actual, unavailable) {
 }
 
 function journey(run, profile) {
+  const scroll = scrollPlan(run, profile);
   return {
     entry: entryPlan(run, profile),
     ...(profile === 'desktop' && { ambient: {
       normal: ambientSample(run.heroVisual), reducedMotion: ambientSample(run.reduced),
     } }),
-    scroll: scrollPlan(run, profile),
+    scroll, ...(scroll && { scrollReceipt: scrollChecksum(profile, scroll.viewport, scroll) }),
     controls: controlPlan(run, profile),
   };
 }

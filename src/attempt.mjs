@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
-import { requireCoreCapture, unsupportedJourney } from './capture-scope.mjs';
+import { compatibleCheckpoint, filterUnverifiedJourneys, rejectVideo, validateResume } from './capture-scope.mjs';
 import { mobileOpeningGap, openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput } from './scene-input.mjs';
@@ -78,8 +78,7 @@ async function verified(directory, filename, record) {
 
 function validate(manifest, target, requested) {
   const options = manifest?.options;
-  if (!requested.fullScroll) requireCoreCapture(options);
-  if (manifest?.derived?.['motion-grammar.json']) unsupportedJourney();
+  if (!requested.motionVideo) validateResume(manifest, requested);
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   const digest = value => /^[a-f0-9]{64}$/.test(value?.sha256);
   if (manifest?.version !== 1 || typeof manifest.attemptId !== 'string' || !manifest.attemptId ||
@@ -97,8 +96,6 @@ function validate(manifest, target, requested) {
     throw new Error('Invalid or incompatible manifest.json.');
   }
   for (const [name, row] of Object.entries(manifest.profiles)) {
-    if (!requested.fullScroll && Object.keys(row?.artifacts ?? {}).some(file => /-(?:ordered-|motion-frame-|(?:motion|narrative)\.webm$)/.test(file)))
-      unsupportedJourney();
     if (!names.includes(name) || !['failed', 'captured'].includes(row?.status) || typeof row.eligible !== 'boolean' ||
         !['captured', 'reused'].includes(row.provenance) || typeof row.browser !== 'string' || !row.browser ||
         !isDeepStrictEqual(row.viewport, options.profiles[name]) || !record(row.artifacts) ||
@@ -181,16 +178,16 @@ export async function screenshotDigests(directory) {
 }
 
 export async function startAttempt(target, out, requested, resume, viewport) {
-  requireCoreCapture(requested);
-  return createAttempt(target, out, { ...requested, fullScroll: false, motionVideo: false }, resume, viewport);
+  rejectVideo(requested);
+  if (requested.fullScroll) return startJourneyAttempt(target, out, { ...requested, motionVideo: false }, resume, viewport, compatibleCheckpoint);
+  return createAttempt(target, out, { ...requested, fullScroll: false, motionVideo: false }, resume, viewport, compatibleCheckpoint);
 }
 
-export async function startJourneyAttempt(target, out, requested, resume, viewport) {
-  const { options, checkpoint, restore } = await createAttempt(target, out, { ...requested, fullScroll: true }, resume, viewport);
-  return { options, checkpoint, restore };
+export async function startJourneyAttempt(target, out, requested, resume, viewport, compatible) {
+  return createAttempt(target, out, { ...requested, fullScroll: true }, resume, viewport, compatible);
 }
 
-async function createAttempt(target, out, requested, resume, viewport) {
+async function createAttempt(target, out, requested, resume, viewport, compatible) {
   const source = resume && await realpath(resume);
   const previous = source && JSON.parse(await readRegular(source, 'manifest.json'));
   if (source) {
@@ -241,7 +238,7 @@ async function createAttempt(target, out, requested, resume, viewport) {
     if (!bytes) return null;
     const snapshot = JSON.parse(bytes);
     const { run, files } = snapshot;
-    if (!requested.fullScroll || name === 'tablet') requireCoreCapture(snapshot.settings, { [name]: run });
+    if (compatible && !compatible(name, snapshot, settings)) return null;
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
         !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
     const copies = new Map([[runFile, bytes]]);
@@ -277,9 +274,13 @@ async function createAttempt(target, out, requested, resume, viewport) {
     const value = bytes ? (file.endsWith('.json') ? JSON.parse(bytes) : bytes) : await produce();
     if (bytes && file === 'evidence.json.gz') {
       const saved = JSON.parse(await promisify(gunzip)(bytes));
-      requireCoreCapture(saved.settings, saved.runs);
+      filterUnverifiedJourneys(saved);
+      if (saved.settings?.fullScroll) throw new Error('Unverified ordered scroll in saved output.');
     }
-    if (bytes && value.orderedScroll) unsupportedJourney();
+    if (bytes && file.endsWith('.json')) {
+      rejectVideo(value);
+      if (value.orderedScroll) throw new Error('Unverified ordered scroll in saved output.');
+    }
     const data = bytes || (file.endsWith('.json') ? json(value) : value);
     await writeFile(join(out, file), data, privateFile);
     manifest.derived[file] = { sha256: hash(data), provenance: bytes ? 'reused' : 'generated' };
@@ -290,7 +291,7 @@ async function createAttempt(target, out, requested, resume, viewport) {
   async function finish(evidence) {
     manifest.state = 'deriving';
     const reused = file => manifest.derived[file].provenance === 'reused';
-    const allReused = !previous?.options.wheelReveal && names.every(name => manifest.profiles[name].provenance === 'reused');
+    const allReused = !options.fullScroll && !previous?.options.wheelReveal && names.every(name => manifest.profiles[name].provenance === 'reused');
     await derive('evidence.json.gz', allReused, () => promisify(gzip)(JSON.stringify(evidence)));
     const measured = await derive('style.json', reused('evidence.json.gz'), () => fingerprint(evidence));
     const brief = await derive('brief.json', reused('style.json'), () => portableBrief(measured));
