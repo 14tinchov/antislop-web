@@ -227,6 +227,7 @@ function changedTerminal(name, change) {
 const adjacentJourneys = [
   ['adjacent-journeys', ''],
   ['bordered-adjacent-journeys', 'body > section:first-child {height:399px} body > section + section {border-bottom:1px solid}'],
+  ['inset-adjacent-journeys', 'body {margin-top:40px} body > section:first-child {height:350px} body > section + section {height:50px}'],
 ].map(([name, css]) => ({
   name, expected: 'partial',
   html: `<!doctype html><meta name="viewport" content="width=device-width"><style>
@@ -285,11 +286,11 @@ const automaticControls = [
     html: shortPage.html.replace('</body>',
       '<div style="position:fixed;inset:auto 0 0;height:40px;background:black;z-index:1"></div></body>'),
   },
-  {
-    name: 'covered-final-line', expected: 'partial',
+  ...['auto', 'none'].map(pointerEvents => ({
+    name: pointerEvents === 'auto' ? 'covered-final-line' : 'painted-final-line-cover', expected: 'partial',
     html: shortPage.html.replace('<aside><div data-root="panel">Floating panel</div></aside>',
-      '<div style="position:fixed;top:360px;left:0;right:0;height:20px;background:black"></div>'),
-  },
+      `<div style="position:fixed;top:360px;left:0;right:0;height:20px;background:black;pointer-events:${pointerEvents}"></div>`),
+  })),
   {
     name: 'entering-competitor', expected: 'partial',
     html: shortPage.html.replace('</body>', `<div style="position:fixed;top:100vh;width:50%;height:100vh;overflow:auto">

@@ -1,5 +1,5 @@
 export const targetSelection = 'bound-v1';
-export const automaticSelection = 'automatic-v2';
+export const automaticSelection = 'automatic-v3';
 
 const overlaps = (a, b) => a.left < b.right && a.right > b.left;
 const contentEdge = f => Math.max(f.line.bottom, f.block?.bottom ?? -Infinity);
@@ -13,6 +13,16 @@ function terminalIndex(candidate) {
     if (last === null || contentEdge(fragment) >= contentEdge(candidate.fragments[last])) last = i;
   }
   return last;
+}
+
+function adjacentContinuation(page, app, fragment, content) {
+  if (content <= page.box.bottom) return false;
+  if (content > page.box.bottom + page.flowTop || fragment.line.top >= page.box.bottom) return true;
+  const column = fragment.block ?? fragment.line;
+  return page.fragments.some(previous => {
+    const region = previous.block ?? previous.line;
+    return !overlaps(region, app) && overlaps(region, column) && region.bottom <= column.top;
+  });
 }
 
 function documentClaim(page, rival, index) {
@@ -32,7 +42,7 @@ function documentClaim(page, rival, index) {
     const app = rival.box;
     const above = f.line.bottom <= app.top;
     if (!overlaps(f.line, app)) {
-      if (content - page.flowTop > end || f.line.top >= end) return 'ambiguous';
+      if (adjacentContinuation(page, app, f, content)) return 'ambiguous';
       if (overlaps(block, app) && padded && block.top <= app.top && block.bottom >= end) conflict = true;
       continue;
     }

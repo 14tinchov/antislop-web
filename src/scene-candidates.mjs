@@ -123,31 +123,51 @@ export function inspectScene() {
   function watch({ selected, terminal }) {
     const root = roots[selected];
     const { node, el, block, pads } = nodes[selected][terminal];
-    function lineVisibility(line) {
+    function nonInteractivePaint() {
+      const boxes = [];
+      for (const layer of document.querySelectorAll('body *')) {
+        const style = getComputedStyle(layer);
+        if (style.pointerEvents !== 'none' || layer.contains(el) || !visible(layer)) continue;
+        if (style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' &&
+            !layer.matches('img,canvas,video,iframe,svg') &&
+            ![...layer.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.data.trim())) continue;
+        boxes.push(rect(layer));
+      }
+      return (x, y) => boxes.some(b => x >= b.left && x < b.right && y >= b.top && y < b.bottom);
+    }
+    function lineVisibility(line, obscured) {
       const port = candidates[selected].box;
       const top = Math.max(port.top, line.top, 0), bottom = Math.min(port.bottom, line.bottom, innerHeight);
       if (bottom <= top) return 'outside';
       const left = Math.max(port.left, line.left, 0), right = Math.min(port.right, line.right, innerWidth);
       let cover;
       for (const fraction of [.5, .9, .1, .99, .01]) {
-        const hit = document.elementFromPoint(left + (right - left) * fraction, (top + bottom) / 2);
+        const x = left + (right - left) * fraction, y = (top + bottom) / 2;
+        if (obscured(x, y)) {
+          cover = 'covered';
+          continue;
+        }
+        const hit = document.elementFromPoint(x, y);
         if (hit === el) return 'visible';
         const other = owner(hit);
         const panel = hit?.closest(secondary) ?? (other && other !== selected ? roots[other] : null);
         const bounds = panel && rect(panel);
-        const side = bounds && fixedToViewport(panel) && (bounds.left > port.left || bounds.right < port.right);
+        const side = bounds && fixedToViewport(panel) && bounds.bottom >= port.bottom &&
+          (bounds.left > port.left || bounds.right < port.right);
         const obstruction = side ? 'panel' : hit && rect(hit).top <= port.top ? 'top' : 'covered';
         cover = !cover || cover === obstruction ? obstruction : 'covered';
       }
       return cover;
     }
-    function exposed(target, bottom) {
+    function exposed(target, bottom, obscured) {
       const y = bottom - 1;
       if (y < 0 || y >= innerHeight) return false;
       const bounds = rect(target);
       const left = Math.max(0, bounds.left), right = Math.min(innerWidth, bounds.right);
       for (const fraction of [.5, .9, .1, .99, .01]) {
-        const hit = document.elementFromPoint(left + (right - left) * fraction, y);
+        const x = left + (right - left) * fraction;
+        if (obscured(x, y)) continue;
+        const hit = document.elementFromPoint(x, y);
         if (hit && target.contains(hit) && owner(hit) === selected && !hit.closest(secondary) && flow(hit, target)) return true;
       }
       return false;
@@ -160,13 +180,14 @@ export function inspectScene() {
       const content = Math.max(line.bottom, blockBottom);
       const padded = pads.reduce((last, p) => !last || rect(p).bottom > rect(last).bottom ? p : last, null);
       const edge = padded ? Math.max(content, rect(padded).bottom) : content;
+      const obscured = nonInteractivePaint();
       const observation = { selected, terminal, connected: true, y, max, tops: [line.top], content, edge,
-        lineVisibility: lineVisibility(line),
+        lineVisibility: lineVisibility(line, obscured),
         mixed: roots.some(other => other !== root && other.scrollTop !== 0) };
       if (y === max) {
         const target = blockBottom >= line.bottom ? block : el;
-        observation.exposed = exposed(edge > content ? padded : target, edge);
-        if (edge > content && content > 0) observation.exposed &&= exposed(target, content);
+        observation.exposed = exposed(edge > content ? padded : target, edge, obscured);
+        if (edge > content && content > 0) observation.exposed &&= exposed(target, content, obscured);
       }
       return observation;
     };
