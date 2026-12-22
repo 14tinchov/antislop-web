@@ -1,4 +1,5 @@
 import { scrollChecksum } from './capture-scope.mjs';
+import { validLayerPaths } from './layer-paths.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { portableReveal } from './wheel-reveal.mjs';
 
@@ -162,8 +163,9 @@ function validObservation(item, measured) {
     typeof field === 'string' && Object.hasOwn(observations[role], field) && observations[role][field].includes(value);
 }
 
-function projectProfile(run, journey, name) {
+function projectProfile(run, architecture, name) {
   if (run.status === 'unavailable') return { status: 'unavailable' };
+  const { scrollJourney: journey, layerPaths } = architecture ?? {};
   const measurements = [];
   function add(role, values, state = 'initial') {
     const schema = measurementSchema(role, state);
@@ -223,7 +225,10 @@ function projectProfile(run, journey, name) {
         ...(opacity && { opacity }), ...(positioning && { positioning }),
       })),
     }));
-    result.scrollReceipt = scrollChecksum(name, run.viewport, result.scroll);
+  }
+  if (layerPaths) result.layerPaths = layerPaths;
+  if (result.scroll || layerPaths) {
+    result.scrollReceipt = scrollChecksum(name, run.viewport, result.scroll, layerPaths);
   }
   return result;
 }
@@ -232,7 +237,7 @@ export function buildSpec(brief, interpretations = []) {
   if (brief?.version !== 1) throw new Error('Unsupported portable brief version. Expected version 1.');
   if (!only(brief.profiles, profiles)) throw new Error('Invalid portable brief profiles.');
   const measured = Object.fromEntries(Object.entries(brief.profiles).map(([name, run]) =>
-    [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture?.scrollJourney, name)]));
+    [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture, name)]));
   const readings = interpretations.flatMap(({ role, field, profile, phase, state, confidence, detail }) => {
     if (typeof detail !== 'string') return [];
     const value = observationLabel(detail);
@@ -294,15 +299,18 @@ function validScroll(track) {
 
 function validProfile([name, run]) {
   if (run?.status === 'unavailable') return only(run, ['status']);
-  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'ambient', 'wheelReveal', 'lettering']) && run.status === 'observed' &&
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'layerPaths', 'ambient', 'wheelReveal', 'lettering']) && run.status === 'observed' &&
     only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
     Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&
     (!('lettering' in run) || (record(run.lettering) && isDeepStrictEqual(run.lettering, portableLettering(run.lettering)))) &&
     (!('ambient' in run) || (name === 'desktop' && record(run.ambient) && isDeepStrictEqual(run.ambient, ambientRole(run.ambient)))) &&
     (!('wheelReveal' in run) || (name === 'desktop' && record(run.wheelReveal) &&
       isDeepStrictEqual(run.wheelReveal, portableReveal(run.wheelReveal)))) &&
-    (!('scroll' in run) ? !('scrollReceipt' in run) : Array.isArray(run.scroll) && run.scroll.length > 0 &&
-      run.scroll.length <= 24 && run.scroll.every(validScroll) && run.scrollReceipt === scrollChecksum(name, run.viewport.value, run.scroll)) &&
+    (!('scroll' in run) || (Array.isArray(run.scroll) && run.scroll.length > 0 &&
+      run.scroll.length <= 24 && run.scroll.every(validScroll))) &&
+    (!('layerPaths' in run) || validLayerPaths(run.layerPaths, run.viewport.value, name)) &&
+    (run.scroll || run.layerPaths ? run.scrollReceipt === scrollChecksum(name, run.viewport.value, run.scroll, run.layerPaths)
+      : !('scrollReceipt' in run)) &&
     (!('channels' in run) || (Array.isArray(run.channels) && run.channels.length > 0 &&
       run.channels.length <= 32 && run.channels.every(validChannel)));
 }

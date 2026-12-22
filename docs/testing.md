@@ -33,6 +33,20 @@ evidence directory. The opt-in capture must add one visit. The equivalent
 candidate must pass the order check. Swapping the two delays must fail it
 even though the final screenshots match.
 
+## Check independent scroll paths
+
+Run `node scripts/journey-matrix/layer-paths.mjs "$PACKAGE"` from the
+checkout. Use a clean installation of the packed archive. The fixture
+places a cropped image over a moving background. Keep the second reference
+capture private for `visual-plan --holdout`.
+
+Inspect each profile in `portable-spec.json` and the reuse prompt. Compare
+the image scale with its enclosing crop. Check the background direction
+between the endpoints, at the pause, and during reversal. The equivalent
+candidate must pass. A candidate that moves the background the wrong way
+between matching endpoints must fail. Missing return samples leave the
+path unverified.
+
 ## Check ambient motion on desktop
 
 Run `node --test test/ambient-motion.test.mjs` for the seeded controls.

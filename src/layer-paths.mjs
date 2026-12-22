@@ -1,0 +1,137 @@
+import { isDeepStrictEqual } from 'node:util';
+import { matrixMotion } from './animation-architecture.mjs';
+
+const roles = ['foreground', 'crop', 'background'];
+const dimensions = ['dx', 'dy', 'width', 'height'];
+const channels = { foreground: [...dimensions, 'scaleX', 'scaleY'], crop: dimensions, background: dimensions };
+const round = n => Math.round(n * 1e6) / 1e6;
+const box = b => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[2] > 0 && b[3] > 0;
+const exact = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
+  Object.keys(obj).length === keys.length && keys.every(key => Object.hasOwn(obj, key));
+const tolerance = (key, viewport, px) => key.startsWith('scale') ? .01 :
+  px / viewport[key === 'dx' || key === 'width' ? 0 : 1] + 1e-6;
+
+function changed(a, b, role, viewport, px) {
+  return channels[role].some(key => Math.abs(a[role][key] - b[role][key]) > tolerance(key, viewport, px));
+}
+
+function onsets(samples, extent, viewport, px) {
+  return Object.fromEntries(roles.map(role => {
+    const index = samples.findIndex(s => s.phase === 'forward' && channels[role].some(key => {
+      const limit = tolerance(key, viewport, px);
+      const delta = s[role][key] - samples[0][role][key];
+      return Math.abs(delta) > limit && (key !== 'dy' || Math.abs(delta + s.progress * extent) > limit);
+    }));
+    return [role, index < 0 ? null : index];
+  }));
+}
+
+function comparable(samples, travel) {
+  if (samples[0].phase !== 'opening' || samples[0].progress !== 0 || samples.at(-1).phase !== 'end' ||
+      Math.abs(1 - samples.at(-1).progress) * travel > 4 ||
+      Math.abs(samples.at(-1).progress - samples.at(-2).progress) * travel > 2.01) return false;
+  let cycles = 0;
+  for (let i = 1; i < samples.length - 1; i++) {
+    const { phase, progress } = samples[i];
+    const previous = samples[i - 1].progress;
+    if (phase === 'forward' && progress > previous) continue;
+    const hold = samples[i + 1], reverse = samples[i + 2], returned = samples[i + 3];
+    if (phase !== 'settled' || samples[i - 1].phase !== 'forward' || hold?.phase !== 'hold' ||
+        reverse?.phase !== 'reverse' || returned?.phase !== 'return' ||
+        Math.abs(progress - previous) * travel > 2.01 || Math.abs(hold.progress - progress) * travel > 2.01 ||
+        (hold.progress - reverse.progress) * travel <= 4 || Math.abs(returned.progress - hold.progress) * travel > 2.01) return false;
+    cycles++;
+    i += 3;
+  }
+  return cycles > 0;
+}
+
+export function validLayerPaths(paths, viewport, name) {
+  if (!exact(paths, ['input', 'extent', 'samples', 'onset']) || !['desktop', 'mobile'].includes(name) ||
+      paths.input !== (name === 'desktop' ? 'wheel' : 'touch') ||
+      !Number.isFinite(paths.extent) || paths.extent <= 0 || paths.extent > 256) return false;
+  const { samples, onset } = paths;
+  if (!Array.isArray(samples) || !samples.length || samples.length > 256 ||
+      !samples.every(s => exact(s, ['phase', 'progress', ...roles]) && Number.isFinite(s.progress) &&
+        s.progress >= 0 && s.progress <= 1 && roles.every(role => exact(s[role], channels[role]) &&
+          channels[role].every(key => Number.isFinite(s[role][key]) && Math.abs(s[role][key]) <= 256 &&
+            (key === 'dx' || key === 'dy' || s[role][key] > 0))))) return false;
+  const px = name === 'desktop' ? 2 : 4;
+  if (!comparable(samples, paths.extent * viewport[1]) || !isDeepStrictEqual(onset, onsets(samples, paths.extent, viewport, px)) ||
+      onset.foreground === null || onset.background === null) return false;
+  return roles.every(role => samples[0][role].dx === 0 && samples[0][role].dy === 0 &&
+    samples.every((s, i) => s.phase !== 'hold' ||
+      (!changed(s, samples[i - 1], role, viewport, px) && !changed(s, samples[i + 2], role, viewport, px))));
+}
+
+export function projectLayerPaths(trace, journey) {
+  const { frames, inputMethod } = trace;
+  if (journey.interruption || !frames.some(f => f.rows.some(row => row.crop))) return;
+  const unverified = { layerPaths: null };
+  if (frames.length > 256 || !['not-observed', 'dismissed-comparable'].includes(trace.consent?.status)) return unverified;
+  const { viewport, max } = frames[0];
+  const [w, h] = viewport;
+  const samples = [];
+  let binding, first, transformed = false;
+  for (const [i, frame] of frames.entries()) {
+    if ((frame.phase === 'return' && (frame.input <= 0 || frame.input !== -frames[i - 1]?.input)) ||
+        (frame.phase === 'forward' && !(frame.input > 0))) return unverified;
+    const images = frame.rows.filter(row => row.kind === 'media' && row.tag === 'img' && row.crop);
+    if (images.length !== 1 || !isDeepStrictEqual(frame.viewport, viewport)) return unverified;
+    const [image] = images, { crop } = image, { background } = crop;
+    const ids = [image.id, image.parent, crop.parent, background?.id];
+    if (!ids.every(Number.isSafeInteger) || new Set(ids).size !== ids.length ||
+        (binding && !isDeepStrictEqual(ids, binding))) return unverified;
+    const siblings = frame.rows.filter(row => row.id === background.id);
+    if (siblings.length > 1 || (siblings.length && siblings[0].parent !== crop.parent)) return unverified;
+    const backgroundBox = background.transformed ? siblings[0]?.box : background.box;
+    if (![image.box, crop.box, backgroundBox].every(box)) return unverified;
+    binding = ids;
+    transformed ||= background.transformed === true;
+    const boxes = { foreground: image.box, crop: crop.box, background: backgroundBox };
+    first ??= boxes;
+    const sample = { phase: frame.phase, progress: round(frame.y / max) };
+    for (const role of roles) {
+      const [x, y, width, height] = boxes[role], [left, top, initialWidth, initialHeight] = first[role];
+      sample[role] = { dx: round((x - left + (width - initialWidth) / 2) / w),
+        dy: round((y - top + (height - initialHeight) / 2) / h), width: round(width / w), height: round(height / h) };
+    }
+    const motion = matrixMotion(image);
+    sample.foreground.scaleX = motion.scale;
+    sample.foreground.scaleY = motion.scaleY;
+    samples.push(sample);
+  }
+  if (!comparable(samples, max)) return unverified;
+  const name = inputMethod === 'wheel' ? 'desktop' : 'mobile';
+  const extent = round(max / h);
+  const onset = onsets(samples, extent, viewport, name === 'desktop' ? 2 : 4);
+  const layerPaths = { input: inputMethod, extent, samples, onset };
+  return { layerPaths, verified: transformed && validLayerPaths(layerPaths, viewport, name) };
+}
+
+export function compareLayerPaths(expected, actual, px) {
+  const { layerPaths: reference, viewport } = expected;
+  const candidate = actual?.layerPaths;
+  const rows = [];
+  if (!reference || expected.unverifiedLayers || !candidate || reference.samples.length !== candidate.samples.length ||
+      Math.abs(reference.extent - candidate.extent) * viewport[1] > px + .01 ||
+      reference.samples.some(({ phase, progress }, i) => phase !== candidate.samples[i].phase ||
+        Math.abs(progress - candidate.samples[i].progress) * reference.extent * viewport[1] > px + .01)) {
+    return roles.map(role => ({ phase: 'scroll', role, property: 'layerPaths', status: 'unverified',
+      reason: 'Missing or ambiguous layers, or different scroll landmarks' }));
+  }
+  for (const role of roles) {
+    const add = (property, before, after, limit) => rows.push({ phase: 'scroll', role,
+      property: `layerPaths.${property}`, expected: before, actual: after, tolerance: limit,
+      status: before === after || (before !== null && after !== null && Math.abs(before - after) <= limit) ? 'passed' : 'failed' });
+    add('onset', reference.onset[role], candidate.onset[role], 0);
+    for (const [i, sample] of reference.samples.entries()) {
+      for (const key of channels[role]) {
+        add(`${i}.${sample.phase}.${key}`, sample[role][key], candidate.samples[i][role][key], tolerance(key, viewport, px));
+      }
+    }
+  }
+  return rows;
+}
+
+export const layerGuidance = 'Keep layerPaths independent for each profile. Each sample shares a phase and scroll progress. Match signed center offsets dx and dy from opening and projected width and height in viewport fractions. Extent is travel in viewport heights. Onset is the first changed forward sample index, starting at zero, or null when stationary. Preserve the foreground image’s own scaleX and scaleY separately from the crop aperture and the background. Match intermediate overlap, hold, reverse and measured return. Do not substitute a shared zoom or infer a renderer or easing curve.';

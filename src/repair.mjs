@@ -36,6 +36,7 @@ function retainJourneyChecks(plan, report) {
     const expected = plan.journeys.profiles[row.profile];
     if (row.phase === 'scroll') {
       const prefix = row.property.split('.')[0];
+      if (prefix === 'layerPaths' || prefix === 'travel') continue;
       const segment = expected.scroll.segments.find(item => item.prefix === prefix);
       if (!segment.movingRoles.includes(row.role)) segment.movingRoles.push(row.role);
       continue;

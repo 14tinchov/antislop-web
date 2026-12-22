@@ -1,6 +1,7 @@
 import { complexGraphics, portableStationaryPaint } from './stationary-paint.mjs';
 import { summarizeDifferentialMotion } from './differential-motion.mjs';
 import { scrollJourney, journeyGuidance, traversalGap } from './scroll-journey.mjs';
+import { projectLayerPaths } from './layer-paths.mjs';
 import { portableTemporalDetails, temporalDetailsForFrames, temporalDetailFrameGroups, gestureGuidance, scrollPaintGuidance } from './portable-temporal-details.mjs';
 import { portableDetailContract, selectDetailFrames, detailContractForFrames, detailGuidance } from './portable-detail-contract.mjs';
 import { portableScrollTranslation, translationGuidance } from './portable-scroll-translation.mjs';
@@ -132,6 +133,8 @@ export function summarizeOrderedScroll(trace){
   const stationaryPaint=portableStationaryPaint(trace.stationaryPaint);
   const reachedNativeBottom=trace.termination==='bottom'&&last.max>0;
   const complete = !traversalGap(trace, { frames, viewportDrift });
+  const journey = scrollJourney(trace, frames, viewportDrift);
+  const layers = projectLayerPaths(trace, journey);
   const regions=new Map();for(const f of frames)for(const r of f.regions??[]){if(r.tag!=='main'&&(r.textLength>0||r.artCount>0))regions.set(r.id,{tag:r.tag,hasHeading:r.hasHeading,hasContent:true});}
   return {status:complete?'captured':'partial',termination:trace.termination==='bottom'&&!reachedNativeBottom?'stalled':validTermination.has(trace.termination)?trace.termination:'error',root:first.root,scrollScreens:round(last.max/height),positions:frames.length,possibleGaps:gaps,unstableImages,viewportDrift,expectedViewport:trace.expectedViewport,actualViewport:last.viewport,coverage:complete&&!unstableImages?'complete-sampled':'partial',regions:[...regions.values()].slice(0,80),
     ...(stages&&{stageMeasurements:stages}),...(trace.motionVideo&&{motionVideo:summarizeMotionRecording(trace.motionVideo)}),
@@ -140,7 +143,7 @@ export function summarizeOrderedScroll(trace){
     effectCandidates:effects(frames,height),paintOverlays:overlays(frames),architecture:{
       ...summarizeAnimationArchitecture(frames,trace),portableTranslation:portableScrollTranslation(frames,trace),
       roleTrajectories:portableRoleTrajectories(frames,trace),differentialMotion:summarizeDifferentialMotion(frames),
-      scrollJourney:scrollJourney(trace,frames,viewportDrift),stationaryPaint,complexGraphics:orderedGraphics(trace,frames,stationaryPaint),
+      scrollJourney:journey,...(layers?.verified&&{layerPaths:layers.layerPaths}),stationaryPaint,complexGraphics:orderedGraphics(trace,frames,stationaryPaint),
     },details:{...summarizeDetails(frames),portableDetails:portableDetailContract(frames,trace),temporalDetails:portableTemporalDetails(frames,trace)},limitations:'Candidate groups are not independent effects; geometry and CSS do not establish causal mechanism. Peripheral colors can include artwork.'};
 }
 export function compareOrderedScroll(reference,candidate){

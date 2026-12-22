@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { scrollJourney } from './scroll-journey.mjs';
+import { compareLayerPaths, projectLayerPaths } from './layer-paths.mjs';
 
 const cycle = ['settled', 'hold', 'reverse', 'return'];
 const roles = ['text', 'media', 'layer'];
@@ -70,7 +71,9 @@ export function scrollPlan(run, profile) {
     addSegment(group, `cycle${cycles}`, null, i);
     i += cycle.length - 1;
   }
+  const layers = projectLayerPaths(trace, journey);
   return { input: journey.inputMethod, consent: trace.consent.status, root, viewport: [...viewport],
+    ...(layers && { layerPaths: layers.layerPaths, ...(!layers.verified && { unverifiedLayers: true }) }),
     path: frames.map(f => [f.phase, f.input]), travel: frames.at(-1).y, segments: cycles ? segments : [] };
 }
 
@@ -90,23 +93,27 @@ function displacement({ offsets, raw }, role, from, to) {
 
 export function compareScroll(expected, actual, profile) {
   const limits = profiles[profile];
+  const layered = expected?.layerPaths !== undefined;
+  const unmatched = reason => layered ? compareLayerPaths(expected, null, limits?.px) : [unverified(reason)];
   if (!expected || !actual || !limits || expected.input !== limits.input || actual.input !== limits.input ||
       expected.consent !== actual.consent || expected.root !== actual.root || !isDeepStrictEqual(expected.viewport, actual.viewport)) {
-    return [unverified('Missing traversal or different scroll inputs')];
+    return unmatched('Missing traversal or different scroll inputs');
   }
   const checks = [];
   if (expected.input === 'touch' || !expected.segments.length) {
     checks.push({ phase: 'scroll', role: 'viewport', property: 'travel', expected: expected.travel, actual: actual.travel,
       tolerance: limits.px, status: Math.abs(expected.travel - actual.travel) <= limits.px ? 'passed' : 'failed' });
   }
-  if (!isDeepStrictEqual(expected.path, actual.path)) return [...checks, unverified('Different scroll inputs')];
-  if (!expected.segments.length) return [...checks, unverified('No reversal cycle to establish an effect')];
+  if (!isDeepStrictEqual(expected.path, actual.path)) return [...checks, ...unmatched('Different scroll inputs')];
+  if (!expected.segments.length) return [...checks, ...unmatched('No reversal cycle to establish an effect')];
+  if (layered) checks.push(...compareLayerPaths(expected, actual, limits.px));
   for (const [i, source] of expected.segments.entries()) {
     const target = actual.segments[i];
     const { prefix } = source;
     const moving = new Set([...source.movingRoles, ...target.movingRoles]);
-    if (!source.step && !moving.size) checks.push(unverified('No measured effect in this cycle', 'viewport', prefix));
+    if (!source.step && !moving.size && !layered) checks.push(unverified('No measured effect in this cycle', 'viewport', prefix));
     for (const role of moving) {
+      if (layered && role === 'layer' && !source.raw.layer && !target.raw.layer) continue;
       if (!source.raw[role] || !target.raw[role]) {
         checks.push(unverified('Missing or ambiguous role across the segment', role, prefix));
         continue;

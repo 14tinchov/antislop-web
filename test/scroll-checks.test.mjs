@@ -3,6 +3,10 @@ import test from 'node:test';
 import { compareScroll, scrollPlan } from '../src/scroll-checks.mjs';
 import { scrollJourney } from '../src/scroll-journey.mjs';
 import { documentTravel } from '../scripts/journey-matrix/evidence.mjs';
+import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
+import { scrollChecksum, validateProjection } from '../src/capture-scope.mjs';
+import { summarizeOrderedScroll } from '../src/ordered-scroll-analysis.mjs';
+import { reusePrompt } from '../src/compose.mjs';
 
 function run(inputMethod = 'wheel', node = 1) {
   const viewport = inputMethod === 'touch' ? [390, 844] : [800, 600];
@@ -20,6 +24,127 @@ function run(inputMethod = 'wheel', node = 1) {
 }
 
 const plan = (capture, profile = 'desktop') => JSON.parse(JSON.stringify(scrollPlan(capture, profile)));
+
+function layers(input = 'wheel', node = 1) {
+  const capture = run(input, node);
+  const trace = capture.orderedScroll;
+  const { frames } = trace;
+  frames.splice(1, 0, { ...structuredClone(frames[1]), input: 120, y: 120 });
+  frames[2].input = 120;
+  for (const [i, frame] of frames.entries()) {
+    frame.id = i;
+    const x = Math.max(0, frame.y - 120) / 3, scale = 1 + x / 200;
+    const background = { id: node + 3, box: [-frame.y / 4, 0, 600, 450], transformed: true };
+    const crop = { parent: node + 2, box: [120, 120, 140, 100], background };
+    frame.rows = [
+      { ...frame.rows[0], tag: 'img', parent: node + 1, crop, transform: `matrix(${scale},0,0,${scale},${x},0)`,
+        box: [90 + x - (scale - 1) * 100, 170 - scale * 80, 200 * scale, 160 * scale] },
+      { id: node + 1, parent: node + 2, kind: 'layer', box: crop.box },
+      { id: node + 3, parent: node + 2, kind: 'layer', box: background.box },
+    ];
+  }
+  Object.assign(trace, documentTravel(frames));
+  return capture;
+}
+
+function specFor(capture, name) {
+  const measured = summarizeOrderedScroll(capture.orderedScroll);
+  return buildSpec({ version: 1, profiles: { [name]: { viewport: capture.viewport } }, orderedScroll: { [name]: measured } });
+}
+
+test('portable paths keep an anonymous image scale, static aperture and earlier signed background motion', () => {
+  for (const [input, name] of [['wheel', 'desktop'], ['touch', 'mobile']]) {
+    const capture = layers(input);
+    const expected = plan(capture, name);
+    const spec = specFor(capture, name);
+    validateProjection(spec);
+    const { layerPaths } = spec.profiles[name];
+    assert.deepEqual(layerPaths, expected.layerPaths);
+    assert.deepEqual(layerPaths.onset, { background: 1, foreground: 2, crop: null });
+    assert.equal(layerPaths.samples[2].foreground.scaleX, 1.2);
+    assert.equal(layerPaths.samples[2].crop.width, layerPaths.samples[0].crop.width);
+    assert.equal(layerPaths.samples[2].background.dx, Math.round(-60 / capture.viewport[0] * 1e6) / 1e6);
+    assert.deepEqual(layerPaths.samples.slice(3, 7).map(s => s.phase), ['settled', 'hold', 'reverse', 'return']);
+    const prompt = reusePrompt(spec, 'New work');
+    assert.match(prompt, /independent.*scaleX.*crop.*background/);
+    assert.doesNotMatch(prompt, /private-|"(node|id|parent|transform|classes|tag)"|\.png/);
+    const checks = compareScroll(expected, plan(layers(input, 31), name), name);
+    assert.ok(checks.every(row => row.status === 'passed'));
+    for (const role of ['foreground', 'crop', 'background']) {
+      assert.ok(checks.some(row => row.role === role && row.property.startsWith('layerPaths.')));
+    }
+    layerPaths.samples[1].background.dx *= -1;
+    assert.throws(() => validateProjection(spec));
+    assert.throws(() => validateSpec(spec));
+    const profile = spec.profiles[name];
+    layerPaths.samples[1].foreground.selector = 'private-name';
+    profile.scrollReceipt = scrollChecksum(name, capture.viewport, profile.scroll, layerPaths);
+    assert.throws(() => validateSpec(spec));
+  }
+});
+
+test('identical endpoints cannot mask a reversed path, swapped onset, shared zoom, hold drift or false reverse', () => {
+  const reference = layers();
+  const expected = plan(reference);
+  const faded = layers();
+  faded.orderedScroll.frames[4].rows[0].opacity = 0;
+  assert.ok(compareScroll(expected, plan(faded), 'desktop').some(row =>
+    row.role === 'media' && row.property.endsWith('hold.opacity') && row.status === 'failed'));
+  for (const [role, property, mutate] of [
+    ['background', 'forward.dx', rows => rows[1].crop.background.box[0] *= -1],
+    ['foreground', 'onset', rows => { rows[1].box[0] += 20; rows[1].crop.background.box[0] = 0; }],
+    ['crop', 'forward.width', rows => rows[2].crop.box[2] *= 1.2],
+    ['foreground', 'forward.scaleX', rows => rows[2].transform = 'none'],
+    ['foreground', 'hold.dy', rows => rows[4].box[1] += 40],
+    ['background', 'reverse.dx', rows => rows[5].crop.background.box[0] = -60],
+    ['foreground', 'return.dx', rows => rows[6].box[0] += 30],
+  ]) {
+    const candidate = layers();
+    const { frames } = candidate.orderedScroll;
+    mutate(frames.map(frame => frame.rows[0]));
+    assert.deepEqual(frames[0], reference.orderedScroll.frames[0]);
+    assert.deepEqual(frames.at(-1), reference.orderedScroll.frames.at(-1));
+    const checks = compareScroll(expected, plan(candidate), 'desktop');
+    assert.ok(checks.some(row => row.role === role && row.property.startsWith('layerPaths.') &&
+      row.property.endsWith(property) && row.status === 'failed'), `${role}.${property}`);
+  }
+  const still = layers();
+  for (const frame of still.orderedScroll.frames) {
+    const { background } = frame.rows[0].crop;
+    background.box[0] = 0;
+    background.transformed = false;
+  }
+  assert.equal(specFor(still, 'desktop').profiles.desktop.layerPaths, undefined);
+  assert.ok(compareScroll(expected, plan(still), 'desktop').some(row => row.role === 'background' && row.status === 'failed'));
+  for (const frame of still.orderedScroll.frames) {
+    const { background } = frame.rows[0].crop;
+    background.box[1] = -frame.y;
+    background.transformed = true;
+  }
+  assert.equal(specFor(still, 'desktop').profiles.desktop.layerPaths, undefined);
+});
+
+test('layer binding abstains on ambiguity, gaps, changed identity, incomparable travel and missing return', () => {
+  const expected = plan(layers());
+  for (const change of [
+    frames => frames[2].rows.push({ ...frames[2].rows[0], id: 90 }),
+    frames => delete frames[1].rows[0].crop,
+    frames => delete frames[2].rows[0].crop.background,
+    frames => frames[5].rows.pop(),
+    frames => frames[2].rows[0].crop.background.id++,
+    frames => frames[2].id++,
+    frames => frames[4].root = 'nested',
+    frames => frames[6].y -= 24,
+    frames => frames.splice(6, 1),
+  ]) {
+    const candidate = layers();
+    change(candidate.orderedScroll.frames);
+    Object.assign(candidate.orderedScroll, documentTravel(candidate.orderedScroll.frames));
+    const checks = compareScroll(expected, plan(candidate), 'desktop');
+    assert.ok(checks.some(row => row.property === 'layerPaths' && row.status === 'unverified'), String(change));
+    assert.equal(specFor(candidate, 'desktop').profiles.desktop.layerPaths, undefined, String(change));
+  }
+});
 
 test('a matched journey passes across independent node IDs and stores only anonymous measurements', () => {
   const expected = plan(run());

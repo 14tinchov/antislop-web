@@ -25,6 +25,30 @@ export function sampleChoreography(surface, { panels = [], read } = {}) {
   const classIds = el => [...el.classList].slice(0, 20).map(name => { if (!classes.has(name)) classes.set(name, classes.size + 1); return classes.get(name); });
   const id = el => { if (!state.ids.has(el)) state.ids.set(el, ++state.next); return state.ids.get(el); };
   const bounds = el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(round); };
+  function clippedImage(img) {
+    const crop = img.parentElement, scene = crop?.parentElement;
+    if (!scene || !state.root.contains(scene)) return;
+    const css = getComputedStyle(crop);
+    if (![css.overflowX, css.overflowY].every(value => value === 'hidden' || value === 'clip')) return;
+    const box = bounds(crop);
+    const aperture = { box, parent: id(scene) };
+    if (scene.childElementCount > 128) return aperture;
+    let background;
+    for (const sibling of scene.children) {
+      if (sibling === crop || sibling.localName !== 'div' || !editorial(sibling) || sibling.textContent.trim()) continue;
+      const [x, y, w, h] = bounds(sibling);
+      if (w <= innerWidth * .2 || h <= innerHeight * .12 || x + w <= box[0] || y + h <= box[1] ||
+          x >= box[0] + box[2] || y >= box[1] + box[3]) continue;
+      const style = getComputedStyle(sibling);
+      const z = (Number(style.zIndex) || 0) - (Number(css.zIndex) || 0);
+      if (style.visibility === 'hidden' || Number(style.opacity) <= .01 || z > 0 ||
+          (!z && !(sibling.compareDocumentPosition(crop) & Node.DOCUMENT_POSITION_FOLLOWING))) continue;
+      if (background) return aperture;
+      const transformed = style.transform !== 'none' || style.translate !== 'none' || style.scale !== 'none';
+      background = { id: id(sibling), transformed, ...(!transformed && { box: [x, y, w, h] }) };
+    }
+    if (background) return { ...aperture, background };
+  }
   const rows = [], detailRows = [], supplementalRows = [];
   const stageFacts = new Map();
   const supplementalLimit = 160; let supplementalCapped = false;
@@ -125,6 +149,7 @@ export function sampleChoreography(surface, { panels = [], read } = {}) {
       if (br.width > b[2] * 1.5 && br.height < innerHeight * 1.25) group = id(ancestor);
     }
     (supplemental ? supplementalRows : rows).push({ id: id(el), parent: id(el.parentElement || el), group, kind, tag: el.localName.includes('-') ? 'custom-element' : el.localName, classes: classIds(el), paintedRole, box: b,
+      ...(el.localName === 'img' && { crop: clippedImage(el) }),
       rotate: css.rotate, origin: css.transformOrigin, perspective: css.perspective,
       dash: css.strokeDasharray, dashOffset: css.strokeDashoffset, strokeOpacity: css.strokeOpacity,
       backgroundPosition: css.backgroundPosition,
