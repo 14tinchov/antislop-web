@@ -30,7 +30,8 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: npm ci
-      - if: contains(matrix.check, '/')
+      - name: Run Node tests for shard ${{ matrix.check }}
+        if: contains(matrix.check, '/')
         run: npm test -- --test-shard=${{ matrix.check }}
       - name: Install the tarball in a clean project
         if: "!contains(matrix.check, '/')"
