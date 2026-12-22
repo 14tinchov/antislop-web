@@ -8,7 +8,9 @@ import { observe } from './observe.mjs';
 import { workspace } from './packages.mjs';
 import { opening } from './reuse.mjs';
 
-if (!process.argv[2]) throw Error('Pass the installed antislop-web package directory.');
+const automatic = process.argv[3] === '--automatic';
+if (!process.argv[2] || process.argv.length > (automatic ? 4 : 3))
+  throw Error('Usage: node scripts/journey-matrix/ownership.mjs PACKAGE [--automatic]');
 const load = name => import(resolve(process.argv[2], `src/${name}.mjs`));
 const { captureOrderedScroll } = await load('ordered-scroll');
 const { captureNarrativeVideo } = await load('narrative-recording');
@@ -16,8 +18,10 @@ const { assessCoverage } = await load('coverage');
 const { captureGaps, startJourneyAttempt } = await load('attempt');
 const pkg = { captureOrderedScroll, captureNarrativeVideo };
 const root = await workspace();
+console.log('Target selection:', automatic ? 'automatic' : 'supplied');
 console.log('Private evidence:', root);
 const browser = await chromium.launch({ channel: 'chromium' });
+const url = 'https://journey.test/';
 const viewport = [600, 400];
 const modes = ['desktop', 'mobile', 'narrative'];
 
@@ -40,13 +44,13 @@ async function bindRoot(page) {
 async function record(fixture, mode) {
   const dir = join(root, `${fixture.name}-${mode}`);
   await mkdir(dir);
-  const row = await observe(browser, pkg, fixture, mode, dir, { bindRoot });
+  const row = await observe(browser, pkg, fixture, mode, dir, automatic ? undefined : { bindRoot });
   await writeFile(join(dir, 'result.json'), JSON.stringify(row));
   assert.equal(row.visits, 1);
   return row;
 }
 
-function verify(fixture, mode, row, ordered) {
+async function verify(fixture, mode, row, ordered) {
   const { trace, offsets, reached, continuous, visible } = row;
   const narrative = mode === 'narrative';
   const profile = mode === 'mobile' ? 'mobile' : 'desktop';
@@ -58,11 +62,17 @@ function verify(fixture, mode, row, ordered) {
   }
   const coverage = assessCoverage({ settings, runs: { [profile]: run } }).profiles[profile];
   const phase = narrative ? 'narrativeVideo' : 'orderedScroll';
-  const complete = fixture.expected !== 'partial';
-  assert.equal(trace.ownership.binding, fixture.unresolved ? 'unresolved' : 'supplied');
-  if (fixture.unresolved) {
+  const complete = fixture.expected !== 'partial' && !(fixture.allowPartial && trace.status === 'partial');
+  assert.equal(trace.status, complete ? 'captured' : 'partial', `${fixture.name} ${mode}: ${trace.reason ?? trace.termination}`);
+  const { binding } = trace.ownership;
+  if (automatic) {
+    assert.ok(binding === 'automatic' || (!complete && binding === 'unresolved'));
+  } else {
+    assert.equal(binding, fixture.unresolved ? 'unresolved' : 'supplied');
+  }
+  if (binding === 'unresolved') {
     assert.equal(trace.ownership.inputs.length, 0);
-    if (!fixture.bordered) {
+    if (fixture.unresolved && !fixture.bordered) {
       assert.deepEqual(offsets, { document: [0, 40], main: [0, 448] });
       assert.equal(visible, false);
     }
@@ -72,11 +82,23 @@ function verify(fixture, mode, row, ordered) {
     assert.deepEqual(offsets.document, [complete ? max : 0, max]);
     assert.deepEqual(offsets.panel, [0, 468]);
   }
-  assert.equal(trace.status, complete ? 'captured' : 'partial');
   assert.equal(coverage[phase].status, complete ? 'measured' : 'unverified');
   assert.equal(captureGaps(profile, run, settings).length === 0, complete);
   if (!complete) {
     assert.ok(trace.reason);
+    assert.equal(trace.ownership.verdict, 'unverified');
+    if (narrative) assert.equal(trace.coverage.complete, false);
+    if (fixture.changedTerminal) assert.ok(offsets.main[0] > 0);
+    if (fixture.name === 'occluded-terminal') assert.equal(visible, false);
+    const dir = join(root, `${fixture.name}-${mode}`);
+    const source = join(dir, 'partial');
+    const options = { fullScroll: true, motionVideo: narrative, gestureFrames: false };
+    const first = await startJourneyAttempt(url, source, options, null, `${profile}=600x400`);
+    await first.checkpoint(profile, run, browser.version());
+    const manifest = JSON.parse(await readFile(join(source, 'manifest.json')));
+    assert.equal(manifest.profiles[profile].eligible, false);
+    const retry = await startJourneyAttempt(url, join(dir, 'resume'), options, source);
+    assert.equal(await retry.restore(profile), null);
     return;
   }
   assert.equal(trace.termination, 'bottom');
@@ -84,6 +106,7 @@ function verify(fixture, mode, row, ordered) {
   assert.equal(reached, fixture.expected);
   assert.ok(visible && continuous);
   assert.equal((trace.frames ?? trace.samples)[0].y, 0);
+  if (fixture === shortPage) assert.deepEqual(offsets.document, [40, 40]);
   if (fixture.expected === 'main' && fixture.name !== 'nested-shell') {
     assert.deepEqual(offsets.document, [0, fixture.documentRange ?? 40]);
     const range = fixture.range ?? 448;
@@ -92,8 +115,7 @@ function verify(fixture, mode, row, ordered) {
   if (offsets.panel) assert.equal(offsets.panel[0], 0);
 }
 
-async function recovery(orderedScroll) {
-  const url = 'https://journey.test/';
+async function recovery(orderedScroll, shortTrace, appTrace) {
   const source = join(root, 'source');
   const retry = join(root, 'retry');
   const options = { gestureFrames: false, motionVideo: false, fullScroll: true };
@@ -113,23 +135,41 @@ async function recovery(orderedScroll) {
     manifest.profiles.desktop.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
     await writeFile(manifestPath, JSON.stringify(manifest));
   }
+  async function reject(name, trace) {
+    const run = { ...desktop, orderedScroll: trace };
+    const coverage = assessCoverage({ settings: first.options, runs: { desktop: run } });
+    assert.equal(coverage.profiles.desktop.orderedScroll.status, 'unverified', name);
+    assert.ok(captureGaps('desktop', run, first.options).length, name);
+    await replaceTrace(trace);
+    const attempt = await startJourneyAttempt(url, join(root, name), options, source);
+    assert.equal(await attempt.restore('desktop'), null, name);
+    return attempt;
+  }
   for (const binding of ['legacy', 'unresolved']) {
-    await replaceTrace({ ...orderedScroll, ownership: { ...orderedScroll.ownership, binding } });
-    const attempt = await startJourneyAttempt(url, join(root, binding), options, source);
-    assert.equal(await attempt.restore('desktop'), null);
+    await reject(binding, { ...orderedScroll, ownership: { ...orderedScroll.ownership, binding } });
   }
   const contradicted = structuredClone(orderedScroll);
   contradicted.ownership.observations.at(-1).y = 0;
-  await replaceTrace(contradicted);
-  const blocked = await startJourneyAttempt(url, join(root, 'contradicted'), options, source);
-  assert.equal(await blocked.restore('desktop'), null);
-  await replaceTrace({ ...orderedScroll, targetSelection: 'flow-v9' });
-  const next = await startJourneyAttempt(url, retry, options, source);
-  assert.equal(await next.restore('desktop'), null);
+  await reject('contradicted', contradicted);
+  await reject('stale', { ...orderedScroll, targetSelection: 'flow-v9' });
+  await replaceTrace(shortTrace);
+  const valid = await startJourneyAttempt(url, join(root, 'valid-short'), options, source);
+  assert.deepEqual((await valid.restore('desktop')).orderedScroll, JSON.parse(JSON.stringify(shortTrace)));
+  if (automatic) {
+    const missing = structuredClone(shortTrace);
+    delete missing.ownership.selection;
+    await reject('missing-selection', missing);
+    const wrongTarget = structuredClone(shortTrace);
+    wrongTarget.ownership.selection = appTrace.ownership.selection;
+    await reject('wrong-target', wrongTarget);
+  }
+  const legacy = { ...shortTrace, targetSelection: 'flow-v9' };
+  delete legacy.ownership;
+  const next = await reject('retry', legacy);
   assert.ok(await next.restore('tablet'));
   const fixture = borderedPanels[0];
   const corrected = await record({ ...fixture, name: 'retry-shell' }, 'desktop');
-  verify(fixture, 'desktop', corrected);
+  await verify(fixture, 'desktop', corrected);
   await next.checkpoint('desktop', { ...desktop, orderedScroll: corrected.trace }, browser.version());
   await browser.close();
   const offline = await startJourneyAttempt(url, join(root, 'offline'), options, retry);
@@ -151,11 +191,67 @@ const overlapping = {
     'width:72px;margin-left:100px;height:calc(100vh - 48px);display:flex'),
 };
 const wrappedSidebar = {
-  name: 'wrapped-sidebar', expected: 'partial', unresolved: true,
+  name: 'wrapped-sidebar', expected: automatic ? 'main' : 'partial', allowPartial: automatic, unresolved: true,
   html: markDocument(sidebars[0].html).replace('<header>', '<section><header>')
     .replace('<main data-root="main">', '</section><div data-root="main">')
     .replace('</main>', '</div>').replace('main {position:fixed', '[data-root="main"] {position:fixed'),
 };
+const shortPage = cases.find(f => f.name === 'short-page');
+function changedTerminal(name, change) {
+  return {
+    name, expected: 'partial', changedTerminal: true,
+    html: wrapper.html.replace('</body>', `<script>
+      document.querySelector('main').addEventListener('scroll', () => {
+        const end = document.querySelector('#terminal');
+        ${change}
+      }, {once:true});
+    </script></body>`),
+  };
+}
+const automaticNegatives = [
+  {
+    name: 'centered-shell-title', expected: 'partial',
+    html: wrapper.html.replace('<div><header>Application title</header><nav>Sidebar</nav></div>',
+      '<section style="text-align:center">Application title</section>'),
+  },
+  changedTerminal('replaced-terminal', 'end.replaceWith(end.cloneNode(true));'),
+  changedTerminal('changed-terminal-text', 'end.firstChild.data = "Another ending";'),
+  changedTerminal('new-terminal', `
+    end.removeAttribute('id');
+    end.insertAdjacentHTML('afterend',
+      '<section id="terminal" style="margin-top:-400px;visibility:hidden">New ending</section>');
+  `),
+  changedTerminal('changed-sidebar', `
+    document.querySelector('nav').style =
+      'position:static;width:300px;margin-left:200px;display:flex;align-items:end';
+  `),
+  {
+    name: 'occluded-terminal', expected: 'partial',
+    html: shortPage.html.replace('</body>',
+      '<div style="position:fixed;inset:auto 0 0;height:40px;background:black;z-index:1"></div></body>'),
+  },
+  {
+    name: 'covered-final-line', expected: 'partial',
+    html: shortPage.html.replace('<aside><div data-root="panel">Floating panel</div></aside>',
+      '<div style="position:fixed;top:360px;left:0;right:0;height:20px;background:black"></div>'),
+  },
+  {
+    name: 'entering-competitor', expected: 'partial',
+    html: shortPage.html.replace('</body>', `<div style="position:fixed;top:100vh;width:50%;height:100vh;overflow:auto">
+      <div style="height:200vh"></div></div>
+      <script>const rival=document.currentScript.previousElementSibling;
+        addEventListener('scroll', () => rival.style.top='0', {once:true});</script></body>`),
+  },
+  {
+    name: 'competing-apps', expected: 'partial',
+    html: `<!doctype html><meta name="viewport" content="width=device-width"><style>
+      body {margin:0;display:flex}
+      main {width:50%;height:100vh;overflow:auto}
+      section {height:400px}
+      </style><main data-root="main"><section>First</section><section id="terminal">Last</section></main>
+      <main data-root="peer"><section>First</section><section>Last</section></main>`,
+  },
+];
 const spanShell = {
   name: 'block-span-shell', expected: 'main',
   html: wrapper.html.replace('<header>', '<span style="display:block;height:48px;position:relative;z-index:1">')
@@ -243,23 +339,33 @@ const spacedPanels = borderedPanels.map(fixture => ({
   html: fixture.html.replace('border-bottom:1px solid;', 'margin-bottom:1px;border-bottom:1px solid;'),
 }));
 const controls = [
-  ...sidebars, overlapping,
-  ...borderedPanels, ...withBorder(400), ...withBorder(40), ...spacedPanels, ...borderOnly, ...wrappedPanels, splitPanel,
+  ...borderedPanels, ...sidebars, overlapping,
+  ...withBorder(400), ...withBorder(40), ...spacedPanels, ...borderOnly, ...wrappedPanels, splitPanel,
   plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
-  alignedPanel, offsetPanel, divShell, emptyShell, ...cases,
+  alignedPanel, offsetPanel, divShell, emptyShell, ...cases, wrappedSidebar,
+  ...(automatic ? automaticNegatives : []),
 ];
-let desktopTrace;
+const failures = [];
+let desktopTrace, shortTrace, appTrace;
 try {
-  for (const fixture of [...controls, wrappedSidebar]) {
+  for (const fixture of controls) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (fixture === borderedPanels[0]) desktopTrace = rows[0].trace;
+    if (fixture === shortPage) shortTrace = rows[0].trace;
+    if (fixture === wrapper) appTrace = rows[0].trace;
+    const companion = rows[0].trace.status === 'captured' ? rows[0].trace : desktopTrace;
     for (const [i, mode] of modes.entries()) {
       const { trace, offsets, visible } = rows[i];
       console.log(fixture.name, mode, trace.status, offsets, visible);
-      verify(fixture, mode, rows[i], rows[0].trace);
+      try {
+        await verify(fixture, mode, rows[i], companion);
+      } catch (error) {
+        failures.push(new Error(`${fixture.name} ${mode}`, { cause: error }));
+      }
     }
   }
-  await recovery(desktopTrace);
+  if (failures.length) throw new AggregateError(failures, 'Native journey checks failed');
+  await recovery(desktopTrace, shortTrace, appTrace);
 } finally {
   await browser.close();
 }

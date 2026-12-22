@@ -10,6 +10,8 @@ export function sceneSession(page, surface, { cdp, touch = false, virtualPoint, 
     const action = forwardAction(row);
     if (action === 'invalid' || row.max !== ownership.observations[0].max)
       ownership.reason ??= 'mixed-or-lost';
+    if (ownership.binding === 'automatic' && action === 'bottom' && !row.exposed)
+      ownership.reason ??= 'hidden-terminal';
     return ownership.reason ? 'stalled' : action;
   }
 

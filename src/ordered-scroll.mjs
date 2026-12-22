@@ -7,7 +7,7 @@ import pngjs from 'pngjs';
 import { sampleCSSHints } from './animation-css-hints.mjs';
 import { probePaintedInteraction } from './animation-painted-probe.mjs';
 import { sceneTarget, stalledInput } from './scene-input.mjs';
-import { finishOwnership, targetSelection } from './scene-ownership.mjs';
+import { finishOwnership } from './scene-ownership.mjs';
 import { sceneSession } from './scene-session.mjs';
 import { startMotionRecording } from './motion-recording.mjs';
 import { observeEntry } from './entry-availability.mjs';
@@ -291,6 +291,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   if(failure)return { status:frames.length?'partial':'unavailable',termination,inputMethod,reason:failure,expectedViewport,cssHints,consent,paintedInteractions,frames,...(motionVideo&&{motionVideo}),...(lateInteractionReplay&&{lateInteractionReplay}) };
   const stationaryPaint=await sampleStationaryPaint(frames,out,profile);
   const viewportDrift=frames.some(f=>f.horizontalOverflow>1||f.viewport.some((v,i)=>Math.abs(v-expectedViewport[i])>1));
+  const { targetSelection } = surface;
   const ownership = finishOwnership({ ownership:surface.ownership, frames, targetSelection, inputMethod });
   const supported = ownership.verdict === 'supported';
   return { ownership, status:supported&&termination==='bottom'&&!viewportDrift?'captured':'partial', termination, ...(!supported&&{reason:termination==='stalled'?stalledInput:ownership.reason}), targetSelection, inputMethod, expectedViewport, viewportDrift, cssHints, consent, paintedInteractions, frames, stationaryPaint, ...(motionVideo&&{motionVideo}), ...(lateInteractionReplay&&{lateInteractionReplay}) };

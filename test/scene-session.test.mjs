@@ -87,7 +87,9 @@ test('touch ending during paint preserves the timed frame and does not chain to 
   await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
     <style>body{margin:0;height:440px}main{position:fixed;inset:0;overflow:auto}section{height:424px}</style>
     <main><section>Opening</section><section>End</section></main>` }));
-  const unbound = await captureOrderedScroll(context, target, dir, 'mobile', { settleMs: 0, maxGestures: 2 });
+  const unbound = await captureOrderedScroll(context, target, dir, 'mobile', {
+    bindRoot: async () => null, settleMs: 0, maxGestures: 2,
+  });
   assert.equal(unbound.status, 'partial');
   assert.equal(unbound.ownership.binding, 'unresolved');
   assert.equal(unbound.ownership.inputs.length, 0);

@@ -179,10 +179,11 @@ test('native journeys around a fixed panel', async t => {
         await context.route(url.href, route => route.fulfill({ path: file }));
         await context.exposeFunction('reportOffsets', value => { offsets = value; });
       }
+      const bindRoot = journey || root === 'nested' ? undefined : baselineRoot;
       const result = narrative
-        ? await captureNarrativeVideo(context, url, dir, { bindRoot: baselineRoot, maxDurationMs: 6000, targetDurationMs: 1200 })
+        ? await captureNarrativeVideo(context, url, dir, { bindRoot, maxDurationMs: 6000, targetDurationMs: 1200 })
         : await captureOrderedScroll(context, url, dir, mobile ? 'mobile' : 'desktop',
-          { bindRoot: baselineRoot, settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
+          { bindRoot, settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
       const samples = narrative ? result.samples : result.frames;
       const last = samples.at(-1);
       assert.deepEqual(errors, []);

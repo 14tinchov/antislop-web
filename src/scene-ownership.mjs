@@ -1,4 +1,99 @@
 export const targetSelection = 'bound-v1';
+export const automaticSelection = 'automatic-v1';
+
+const overlaps = (a, b) => a.left < b.right && a.right > b.left;
+const contentEdge = f => Math.max(f.line.bottom, f.block?.bottom ?? -Infinity);
+const flowEdge = f => f.pads.reduce((edge, pad) => Math.max(edge, pad.bottom), contentEdge(f));
+const innerEdge = b => b.bottom - b.border - b.padding;
+
+function terminalIndex(candidate) {
+  let last = null;
+  for (const [i, fragment] of candidate.fragments.entries()) {
+    if (!overlaps(fragment.line, candidate.box)) continue;
+    if (last === null || contentEdge(fragment) >= contentEdge(candidate.fragments[last])) last = i;
+  }
+  return last;
+}
+
+function documentClaim(page, rival, index) {
+  const end = page.box.bottom;
+  const terminal = rival && terminalIndex(rival);
+  const rivalContinues = rival && terminal !== null &&
+    flowEdge(rival.fragments[terminal]) >= rival.box.bottom + rival.max;
+  let conflict = false;
+  for (const f of page.fragments) {
+    const block = f.block ?? f.line;
+    const content = Math.max(f.line.bottom, f.block ? innerEdge(f.block) : -Infinity);
+    const padded = f.pads.some(p => p.bottom - p.border > end && (!rival || content >= innerEdge(p)));
+    if (!rival) {
+      if (content > end || padded) return 'page';
+      continue;
+    }
+    const app = rival.box;
+    const above = f.line.bottom <= app.top;
+    if (f.layers[index] === 'front' || above && (f.line.left < app.left || f.line.right > app.right)) continue;
+    if (!overlaps(f.line, app)) {
+      if (overlaps(block, app) && padded && block.top <= app.top && block.bottom >= end) conflict = true;
+      continue;
+    }
+    const spans = block.left < app.left || block.right > app.right;
+    if (spans && (content > end || padded && block.bottom >= end))
+      return rivalContinues ? 'ambiguous' : 'page';
+    if (content < end && !padded && block.bottom < end) continue;
+    if (f.layers[index] === 'behind' || f.line.bottom > end || above && block.bottom >= end)
+      conflict = true;
+  }
+  return conflict ? 'ambiguous' : 'shell';
+}
+
+export function selectScene(candidates) {
+  const [page] = candidates;
+  const nested = candidates.flatMap((c, i) => i && !c.secondary && overlaps(c.box, page.box) &&
+    c.box.bottom > 0 && c.box.top < page.box.bottom ? [i] : []);
+  const peers = nested.filter(i => !nested.some(j => candidates[j].parent === i &&
+    candidates[j].box.top <= candidates[i].box.top && candidates[j].box.bottom >= candidates[i].box.bottom &&
+    candidates[j].box.left <= candidates[i].box.left && candidates[j].box.right >= candidates[i].box.right));
+  if (peers.length > 1) return { reason: 'competing-roots' };
+  const [rival] = peers;
+  const claim = documentClaim(page, candidates[rival], rival);
+  if (claim === 'ambiguous') return { reason: 'ambiguous-flow' };
+  const selected = claim === 'page' ? 0 : rival;
+  const candidate = candidates[selected];
+  if (!candidate?.max) return { reason: 'no-continuation' };
+  if (candidate.locked) return { reason: 'locked-page' };
+  const terminal = terminalIndex(candidate);
+  if (terminal === null || flowEdge(candidate.fragments[terminal]) <= candidate.box.bottom)
+    return { reason: 'unproven-terminal' };
+  return { selected, terminal, reason: null };
+}
+
+function validCandidates(candidates) {
+  const box = b => b && [b.left,b.right,b.top,b.bottom].every(Number.isFinite) && b.left < b.right && b.top < b.bottom;
+  const block = b => box(b) && Number.isFinite(b.padding) && b.padding >= 0 && Number.isFinite(b.border) && b.border >= 0;
+  return Array.isArray(candidates) && candidates.length > 0 && candidates.every((c, i) =>
+    box(c?.box) && Number.isFinite(c.max) && c.max >= 0 && typeof c.secondary === 'boolean' && typeof c.locked === 'boolean' &&
+    (i ? Number.isInteger(c.parent) && c.parent >= 0 && c.parent < i : c.parent === null && !c.secondary) &&
+    Array.isArray(c.fragments) && c.fragments.every(f => box(f?.line) && (f.block === null || block(f.block)) &&
+      Array.isArray(f.pads) && f.pads.every(p => block(p) && p.padding > 0) &&
+      Array.isArray(f.layers) && f.layers.length === (i ? 0 : candidates.length) &&
+      f.layers.every(layer => [null,'behind','front'].includes(layer))));
+}
+
+function automaticEvidence(o, rows) {
+  const selection = o.selection;
+  if (selection?.version !== 1 || !validCandidates(selection.candidates)) return false;
+  const { selected, terminal, reason } = selectScene(selection.candidates);
+  if (reason || selection.selected !== selected || selection.terminal !== terminal || selection.reason !== null ||
+      o.root !== (selected ? 'nested' : 'document')) return false;
+  const candidate = selection.candidates[selected], fragment = candidate.fragments[terminal];
+  const viewport = selection.candidates[0].box;
+  const matches = obs => obs?.selected === selected && obs.terminal === terminal && obs.max === candidate.max &&
+    obs.tops?.length === 1 && obs.tops[0] === fragment.line.top - obs.y &&
+    obs.content === contentEdge(fragment) - obs.y && obs.edge === flowEdge(fragment) - obs.y &&
+    (obs.y !== obs.max || obs.edge > 0 && obs.edge <= viewport.bottom && obs.exposed === true);
+  return rows.every((row, i) => row?.viewport?.[0] === viewport.right && row.viewport[1] === viewport.bottom &&
+    matches(o.observations[i])) && Array.isArray(o.inputs) && o.inputs.every(input => matches(input?.before));
+}
 
 export function forwardAction(observation) {
   if (!Number.isFinite(observation?.max) || observation.max <= 0 || !valid(observation, observation.max)) return 'invalid';
@@ -28,9 +123,11 @@ function legalInputs(trace, ownership, start) {
 
 function supported(trace) {
   const rows = trace?.frames ?? trace?.samples, o = trace?.ownership;
-  if (trace?.targetSelection !== targetSelection || !Array.isArray(rows) || rows.length < 2 || o?.reason !== null ||
-      o.binding !== 'supplied' || !['document','nested'].includes(o.root) ||
+  if (!Array.isArray(rows) || rows.length < 2 || o?.reason !== null || !['document','nested'].includes(o.root) ||
       !Array.isArray(o.observations) || o.observations.length !== rows.length) return false;
+  if (o.binding === 'automatic') {
+    if (trace.targetSelection !== automaticSelection || !automaticEvidence(o, rows)) return false;
+  } else if (o.binding !== 'supplied' || o.selection !== undefined || trace.targetSelection !== targetSelection) return false;
   const [start] = o.observations, end = o.observations.at(-1);
   if (!Number.isFinite(start?.max) || start.max <= 0 || start.y !== 0) return false;
   for (const [i, observation] of o.observations.entries()) {
