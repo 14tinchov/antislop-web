@@ -7,7 +7,8 @@ import { browserChannel, defaultProfiles } from './capture.mjs';
 import { requireCoreCapture, unsupportedJourney } from './capture-scope.mjs';
 import { mobileOpeningGap, openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
-import { stalledInput, unverifiedTarget } from './scene-input.mjs';
+import { stalledInput } from './scene-input.mjs';
+import { unverifiedTarget } from './scene-ownership.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 import { matchedTrials } from './wheel-reveal.mjs';
 
@@ -77,7 +78,7 @@ async function verified(directory, filename, record) {
 
 function validate(manifest, target, requested) {
   const options = manifest?.options;
-  requireCoreCapture(options);
+  if (!requested.fullScroll) requireCoreCapture(options);
   if (manifest?.derived?.['motion-grammar.json']) unsupportedJourney();
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   const digest = value => /^[a-f0-9]{64}$/.test(value?.sha256);
@@ -96,7 +97,7 @@ function validate(manifest, target, requested) {
     throw new Error('Invalid or incompatible manifest.json.');
   }
   for (const [name, row] of Object.entries(manifest.profiles)) {
-    if (Object.keys(row?.artifacts ?? {}).some(file => /-(?:ordered-|motion-frame-|(?:motion|narrative)\.webm$)/.test(file)))
+    if (!requested.fullScroll && Object.keys(row?.artifacts ?? {}).some(file => /-(?:ordered-|motion-frame-|(?:motion|narrative)\.webm$)/.test(file)))
       unsupportedJourney();
     if (!names.includes(name) || !['failed', 'captured'].includes(row?.status) || typeof row.eligible !== 'boolean' ||
         !['captured', 'reused'].includes(row.provenance) || typeof row.browser !== 'string' || !row.browser ||
@@ -146,7 +147,8 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   if (options.motionVideo && name === 'desktop') {
     const video = run.narrativeVideo;
     if (video?.status !== 'captured') gaps.push(scrollGap('narrative video', video?.termination));
-    else if (unverifiedTarget(video)) gaps.push('narrative video unverified-target');
+    else if (!video.video || !video.coverage?.complete || video.termination !== 'bottom' || unverifiedTarget(video))
+      gaps.push('narrative video unverified-target');
   }
   return gaps;
 }
@@ -177,10 +179,18 @@ export async function screenshotDigests(directory) {
 }
 
 export async function startAttempt(target, out, requested, resume, viewport) {
+  requireCoreCapture(requested);
+  return createAttempt(target, out, { ...requested, fullScroll: false, motionVideo: false }, resume, viewport);
+}
+
+export async function startJourneyAttempt(target, out, requested, resume, viewport) {
+  const { options, checkpoint, restore } = await createAttempt(target, out, { ...requested, fullScroll: true }, resume, viewport);
+  return { options, checkpoint, restore };
+}
+
+async function createAttempt(target, out, requested, resume, viewport) {
   const source = resume && await realpath(resume);
   const previous = source && JSON.parse(await readRegular(source, 'manifest.json'));
-  requireCoreCapture(requested);
-  requested = { ...requested, fullScroll: false, motionVideo: false };
   if (source) {
     validate(previous, target, requested);
     await checkDestination(source, resolve(out));
@@ -229,7 +239,7 @@ export async function startAttempt(target, out, requested, resume, viewport) {
     if (!bytes) return null;
     const snapshot = JSON.parse(bytes);
     const { run, files } = snapshot;
-    requireCoreCapture(snapshot.settings, { [name]: run });
+    if (!requested.fullScroll || name === 'tablet') requireCoreCapture(snapshot.settings, { [name]: run });
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
         !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
     const copies = new Map([[runFile, bytes]]);

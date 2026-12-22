@@ -7,14 +7,7 @@ export async function restoreTrace(pkg, mode, trace, dir, browser) {
   const source = join(dir, 'checkpoint');
   const attempt = await pkg.startAttempt(target, source, options, null, `${profile}=600x400`);
   const viewport = attempt.options.profiles[profile];
-  const frame = { viewport, scroll: [0, 0], ready: 'complete', cover: 0, paintedCover: 0, paintTransition: 0 };
-  const run = {
-    status: 'captured', viewport, scrollOffset: frame.scroll, samples: [{ inViewport: true }],
-    entryAvailability: { status: 'available-candidate', selected: 0, samples: [
-      { id: 0, phase: 'content-candidate', comparable: true, before: frame, after: frame, delta: 0 },
-    ] },
-    orderedScroll: trace,
-  };
+  const run = { ...opening(viewport), orderedScroll: trace };
   if (options.motionVideo) {
     run.narrativeVideo = trace;
     run.orderedScroll = {
@@ -28,4 +21,14 @@ export async function restoreTrace(pkg, mode, trace, dir, browser) {
   await attempt.checkpoint(profile, run, browser.version());
   const next = await pkg.startAttempt(target, join(dir, 'resume'), options, source);
   return Boolean(await next.restore(profile));
+}
+
+export function opening(viewport) {
+  const frame = { viewport, scroll: [0, 0], ready: 'complete', cover: 0, paintedCover: 0, paintTransition: 0 };
+  return {
+    status: 'captured', viewport, scrollOffset: frame.scroll, samples: [{ inViewport: true }],
+    entryAvailability: { status: 'available-candidate', selected: 0, samples: [
+      { id: 0, phase: 'content-candidate', comparable: true, before: frame, after: frame, delta: 0 },
+    ] },
+  };
 }

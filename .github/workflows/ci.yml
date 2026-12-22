@@ -39,6 +39,7 @@ jobs:
           npm install --prefix "$project" --ignore-scripts --no-fund --no-audit "$project/$tarball"
           package="$project/node_modules/antislop-web"
           node scripts/audit-controls.mjs "$package"
+          node scripts/journey-matrix/ownership.mjs "$package"
           node "$package/src/doctor.mjs"
           node scripts/journey-matrix/wheel-reveal.mjs "$package"
           mkdir -p "$package/test" "$package/scripts"

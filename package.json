@@ -58,6 +58,8 @@
     "src/probe.mjs",
     "src/repair.mjs",
     "src/scene-input.mjs",
+    "src/scene-ownership.mjs",
+    "src/scene-session.mjs",
     "src/scroll-checks.mjs",
     "src/scroll-journey.mjs",
     "src/skill-library.mjs",
