@@ -89,6 +89,8 @@ async function verify(fixture, mode, row, ordered) {
   }
   assert.equal(coverage[phase].status, complete ? 'measured' : 'unverified');
   assert.equal(captureGaps(profile, run, settings).length === 0, complete);
+  if (fixture.offsets) assert.deepEqual(offsets, fixture.offsets);
+  if (fixture.name === 'replaced-inner') assert.equal(continuous, false);
   if (!complete) {
     assert.ok(trace.reason);
     assert.equal(trace.ownership.verdict, 'unverified');
@@ -112,7 +114,9 @@ async function verify(fixture, mode, row, ordered) {
   assert.ok(visible && continuous);
   assert.equal((trace.frames ?? trace.samples)[0].y, 0);
   if (fixture === shortPage) assert.deepEqual(offsets.document, [40, 40]);
-  if (fixture.expected === 'main' && fixture.name !== 'nested-shell') {
+  if (fixture.offsets) {
+    assert.equal((trace.frames ?? trace.samples).at(-1).y, fixture.offsets.main[0]);
+  } else if (fixture.expected === 'main') {
     assert.deepEqual(offsets.document, [0, fixture.documentRange ?? 40]);
     const range = fixture.range ?? 448;
     assert.deepEqual(offsets.main, [range, range]);
@@ -271,6 +275,31 @@ const wrappedSidebar = {
     .replace('</main>', '</div>').replace('main {position:fixed', '[data-root="main"] {position:fixed'),
 };
 const shortPage = cases.find(f => f.name === 'short-page');
+const shell = cases.find(f => f.name === 'nested-shell');
+const stationary = { document: [0, 0], shell: [0, 200] };
+const shellControls = [
+  {
+    ...shell,
+    offsets: { ...stationary, main: [400, 400] },
+  },
+  {
+    name: 'shell-only', expected: 'main', offsets: { document: [0, 0], main: [400, 400] },
+    html: shell.html.replace('<div data-root="shell"><main data-root="main">', '<div data-root="main"><main>')
+      .replace('main {height:400px;overflow:auto}', '')
+      .replace('<div>Shell footer</div>', ''),
+  },
+  ...[
+    ['blocked-inner', `
+      for (const type of ['wheel', 'touchstart'])
+        main.addEventListener(type, event => event.preventDefault(), {passive:false});`],
+    ['replaced-inner', `
+      main.addEventListener('scroll', () => main.replaceWith(main.cloneNode(true)), {once:true});`],
+  ].map(([name, script]) => ({
+    name, expected: 'partial', offsets: { ...stationary, main: [0, 400] },
+    html: shell.html.replace('</body>', `<script>const main = document.querySelector('main');
+      ${script}</script></body>`),
+  })),
+];
 function changedTerminal(name, change) {
   return {
     name, expected: 'partial', changedTerminal: true,
@@ -461,7 +490,7 @@ const controls = [
   ...borderedPanels, ...sidebars, overlapping,
   ...withBorder(400), ...withBorder(40), ...spacedPanels, ...borderOnly, ...wrappedPanels, splitPanel,
   plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
-  alignedPanel, offsetPanel, divShell, emptyShell, ...cases, wrappedSidebar,
+  alignedPanel, offsetPanel, divShell, emptyShell, ...cases.filter(f => f !== shell), ...shellControls, wrappedSidebar,
   ...(automatic ? automaticControls : []),
 ];
 const failures = [];

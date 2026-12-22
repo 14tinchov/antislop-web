@@ -55,9 +55,9 @@ Install the candidate archive in a clean project. Set `package` to its
 node scripts/journey-matrix/ownership.mjs "$package"
 ```
 
-The check runs 42 disclosed fixtures in three modes, plus the wrapped
-sidebar from [#81](https://github.com/14tinchov/antislop-web/issues/81)
-in each mode. It tests the installed recorders, not automatic target
+The check runs the disclosed fixtures in three modes, including the wrapped
+sidebar from [#81](https://github.com/14tinchov/antislop-web/issues/81).
+It tests the installed recorders, not automatic target
 selection. Each recording visits the synthetic page once. The test supplies
 `document.scrollingElement` for pages marked `html[data-document-target]`
 or the element marked `[data-root="main"]` for a fixed app.
@@ -94,6 +94,11 @@ Both adjacent columns must stay at zero when each has its own continuation.
 A border on the document column must not change that decision. A header may
 cover the heading at the end only when the recording shows it earlier.
 The section edge must still be visible beside a fixed side panel.
+
+In both checks, `nested-shell` must reach 400/400 inside the app while the
+shell stays at 0/200 and the document at 0/0. Blocking or replacing the
+inner scroller must prevent completion and checkpoint reuse. When the shell
+is the only scroller, it must reach its own end.
 
 Run both checks. The supplied targets isolate input and recovery failures
 from selection failures. Neither check enables advanced modes in the public CLI.
