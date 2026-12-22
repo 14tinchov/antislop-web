@@ -51,6 +51,7 @@ jobs:
       - name: Check the installed tarball and verify the example prompt
         if: matrix.check == 'tarball'
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           node scripts/audit-controls.mjs "$package"
           node scripts/journey-matrix/ownership.mjs "$package"
           node "$package/src/doctor.mjs"
