@@ -5,7 +5,7 @@ export function documentTravel(rows) {
   const key = 'b'.repeat(64);
   const document = { index: 0, key, max: rows[0].max, locked: false, secondary: false, fixed: false, primary: false };
   return {
-    targetSelection: 'probe-v7',
+    targetSelection: 'probe-v8',
     ownership: {
       verdict: 'supported', reason: null, root: 'document', probes: [],
       opening: 'a'.repeat(64), key, observations,

@@ -1,4 +1,4 @@
-export const targetSelection = 'probe-v7';
+export const targetSelection = 'probe-v8';
 
 export function forwardAction(observation) {
   if (!Number.isFinite(observation?.max) || observation.max <= 0 || !valid(observation, observation.max)) return 'invalid';
@@ -32,18 +32,15 @@ export function candidatesFor(inventory) {
   const panels = new Set();
   for (const layer of layers) {
     if (doc.max <= 0) continue;
-    const page = fragments.some(f => f.bottom > height || f.covered.includes(layer.index));
-    if (page) {
+    const documentClaim = fragments.some(f => f.covered.includes(layer.index)) ||
+      padded.some(f => f.backdrop.includes(layer.index));
+    if (documentClaim) {
+      if (layer.primary) return [];
       panels.add(layer);
-      continue;
+    } else if (fragments.some(f => f.backdrop.includes(layer.index)) ||
+        (!layer.primary && (padded.length || fragments.some(f => f.bottom > height)))) {
+      return [];
     }
-    if (!padded.length) {
-      if (fragments.some(f => f.backdrop.includes(layer.index))) return [];
-      continue;
-    }
-    const documentClaim = padded.some(f => f.backdrop.includes(layer.index));
-    if (documentClaim === layer.primary) return [];
-    if (documentClaim) panels.add(layer);
   }
   const competing = layers.length !== panels.size;
   return roots.filter(root => root.max > 0 && !root.locked && !root.secondary &&

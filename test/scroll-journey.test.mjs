@@ -174,6 +174,7 @@ test('missing, interrupted or unproven cycles do not earn scroll guidance', () =
     t => t.targetSelection = 'probe-v4',
     t => t.targetSelection = 'probe-v5',
     t => t.targetSelection = 'probe-v6',
+    t => t.targetSelection = 'probe-v7',
     t => delete t.ownership.inventory,
     t => t.ownership.inventory.roots[0].locked = true,
     t => t.ownership.inputs[0].before = t.ownership.observations.at(-1),

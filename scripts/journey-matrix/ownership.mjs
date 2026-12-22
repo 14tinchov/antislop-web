@@ -82,7 +82,7 @@ async function checkBinding(mode) {
   await record({ ...wrapper, name: 'no-probes' }, mode, false);
 }
 
-async function recovery(orderedScroll, locked) {
+async function recovery(orderedScroll, locked, ambiguous) {
   const url = 'https://journey.test/';
   const source = join(root, 'source');
   const retry = join(root, 'retry');
@@ -108,6 +108,9 @@ async function recovery(orderedScroll, locked) {
   await replaceTrace(contradicted);
   const blocked = await startJourneyAttempt(url, join(root, 'locked'), options, source);
   assert.equal(await blocked.restore('desktop'), null);
+  await replaceTrace({ ...ambiguous, status: 'captured', termination: 'bottom' });
+  const uncertain = await startJourneyAttempt(url, join(root, 'ambiguous'), options, source);
+  assert.equal(await uncertain.restore('desktop'), null);
   await replaceTrace({
     targetSelection: 'flow-v9', status: 'captured', termination: 'bottom', expectedViewport: viewport,
     frames: [0, 40].map((y, id) => ({ id, phase: id ? 'end' : 'opening', root: 'document', viewport, y, max: 40 })),
@@ -228,10 +231,12 @@ const controls = [
   alignedPanel, offsetPanel, divShell, emptyShell, ...cases,
 ];
 const bordered = [];
+let ambiguous;
 try {
   for (const fixture of controls) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (borderedPanels.includes(fixture)) bordered.push(rows[0].trace);
+    if (fixture === overlapping) ambiguous = rows[0].trace;
     for (const [i, mode] of modes.entries()) {
       const { trace, offsets, visible } = rows[i];
       console.log(fixture.name, mode, trace.status, offsets, visible);
@@ -239,7 +244,7 @@ try {
     }
   }
   await Promise.all(modes.map(checkBinding));
-  await recovery(...bordered);
+  await recovery(...bordered, ambiguous);
 } finally {
   await browser.close();
 }
