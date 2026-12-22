@@ -7,7 +7,8 @@ import { browserChannel, defaultProfiles } from './capture.mjs';
 import { requireCoreCapture, unsupportedJourney } from './capture-scope.mjs';
 import { mobileOpeningGap, openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
-import { stalledInput, unverifiedTarget } from './scene-input.mjs';
+import { stalledInput } from './scene-input.mjs';
+import { unverifiedTarget } from './scene-ownership.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 import { matchedTrials } from './wheel-reveal.mjs';
 

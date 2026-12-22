@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { captureOrderedScroll } from '../src/ordered-scroll.mjs';
+import { sceneSession } from '../src/scene-session.mjs';
+
+test('without paint, pending touch settles before the next input decision', async () => {
+  const position = y => ({ y, max: 448, connected: true, mixed: false, tops: [-y] });
+  const ownership = { observations: [position(0)], reason: null, inputs: [] };
+  let live = position(0), gestures = 0;
+  const surface = {
+    ownership, point: async () => ({ x: 300, y: 240 }),
+    read: { evaluate: async read => read(() => live) },
+  };
+  const page = { async waitForTimeout() {
+    if (live.y === 446) live = position(448);
+  } };
+  const cdp = { async send(_, { type }) {
+    if (type === 'touchEnd') {
+      gestures++;
+      live = position(446);
+    }
+  } };
+  const session = sceneSession(page, surface, { touch: true, cdp, onInput() {} });
+  assert.equal(await session.dispatch(80), 'sent');
+  ownership.observations.push(live);
+  assert.equal(await session.dispatch(80), 'bottom');
+  assert.equal(gestures, 1);
+  assert.equal(ownership.observations.at(-1).y, 446);
+  assert.deepEqual(ownership.inputs, [{ before: position(0), delta: 80 }]);
+});
+
+test('touch ending during paint preserves the timed frame and does not chain to the document', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'scene-session-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 600, height: 400 }, hasTouch: true });
+  const target = new URL('https://scene.test/');
+  await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+    <style>body{margin:0;height:440px}main{position:fixed;inset:0;overflow:auto}section{height:424px}</style>
+    <main><section>Opening</section><section>End</section></main>` }));
+  for (const mixed of [false, true]) {
+    let gestures = 0;
+    const trace = await captureOrderedScroll({
+      async newPage() {
+        const page = await context.newPage();
+        const screenshot = page.screenshot.bind(page);
+        page.screenshot = async options => {
+          if (gestures === 1) await page.evaluate(mixed => {
+            document.querySelector('main').scrollTop = 448;
+            if (mixed) scrollTo(0, 40);
+          }, mixed);
+          return screenshot(options);
+        };
+        return page;
+      },
+      async newCDPSession(page) {
+        return {
+          async send(_, { type }) {
+            if (type === 'touchEnd') await page.evaluate(count => {
+              if (count === 1) document.querySelector('main').scrollTop = 446;
+              else scrollTo(0, 40);
+            }, ++gestures);
+          },
+          async detach() {},
+        };
+      },
+    }, target, dir, 'mobile', { settleMs: 0, gestureWaitMs: 0, maxGestures: 2 });
+    assert.equal(trace.frames[1]?.y, 446, trace.reason);
+    assert.equal(trace.frames[1].afterY, 448);
+    assert.equal(gestures, 1);
+    assert.equal(trace.frames.at(-1).documentY, mixed ? 40 : 0);
+    assert.equal(trace.frames.at(-1).y, 448);
+    assert.equal(trace.status, mixed ? 'partial' : 'captured');
+    assert.deepEqual(trace.ownership.inputs.map(({ before, delta }) => [before.y, delta]), [[0, 40]]);
+  }
+});

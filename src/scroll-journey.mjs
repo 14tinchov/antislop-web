@@ -1,5 +1,5 @@
 import { differentialPair, unchanged } from './differential-motion.mjs';
-import { unverifiedTarget } from './scene-input.mjs';
+import { unverifiedTarget } from './scene-ownership.mjs';
 
 const progress = frame => Number((frame.y / frame.max).toFixed(5));
 const byNode = (a, b) => new Map(differentialPair(a, b).tracks.map(track => [track.node, track]));

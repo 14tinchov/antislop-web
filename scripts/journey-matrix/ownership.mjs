@@ -81,7 +81,7 @@ async function checkBinding(mode) {
   await record({ ...wrapper, name: 'no-probes' }, mode, false);
 }
 
-async function recovery(orderedScroll) {
+async function recovery(orderedScroll, locked) {
   const url = 'https://journey.test/';
   const source = join(root, 'source');
   const retry = join(root, 'retry');
@@ -95,18 +95,26 @@ async function recovery(orderedScroll) {
   assert.ok(manifest.profiles.desktop.eligible);
   const file = 'desktop-run.json';
   const snapshot = JSON.parse(await readFile(join(source, file)));
-  snapshot.run.orderedScroll = {
+  async function replaceTrace(trace) {
+    snapshot.run.orderedScroll = trace;
+    const bytes = JSON.stringify(snapshot);
+    await writeFile(join(source, file), bytes);
+    manifest.profiles.desktop.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
+    await writeFile(manifestPath, JSON.stringify(manifest));
+  }
+  const contradicted = structuredClone(orderedScroll);
+  contradicted.ownership.inventory = locked.ownership.inventory;
+  await replaceTrace(contradicted);
+  const blocked = await startJourneyAttempt(url, join(root, 'locked'), options, source);
+  assert.equal(await blocked.restore('desktop'), null);
+  await replaceTrace({
     targetSelection: 'flow-v9', status: 'captured', termination: 'bottom', expectedViewport: viewport,
     frames: [0, 40].map((y, id) => ({ id, phase: id ? 'end' : 'opening', root: 'document', viewport, y, max: 40 })),
-  };
-  const bytes = JSON.stringify(snapshot);
-  await writeFile(join(source, file), bytes);
-  manifest.profiles.desktop.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
-  await writeFile(manifestPath, JSON.stringify(manifest));
+  });
   const next = await startJourneyAttempt(url, retry, options, source);
   assert.equal(await next.restore('desktop'), null);
   assert.ok(await next.restore('tablet'));
-  const fixture = cases.find(f => f.name === 'combined-shell-visible');
+  const fixture = borderedPanels[0];
   const corrected = await record({ ...fixture, name: 'retry-shell' }, 'desktop');
   verify(fixture, 'desktop', corrected);
   await next.checkpoint('desktop', { ...desktop, orderedScroll: corrected.trace }, browser.version());
@@ -197,11 +205,11 @@ const controls = [
   ...borderedPanels, ...wrappedPanels, splitPanel, plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
   alignedPanel, offsetPanel, divShell, emptyShell, ...cases,
 ];
-let shell;
+const bordered = [];
 try {
   for (const fixture of controls) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
-    if (fixture.name === 'combined-shell-visible') shell = rows[0].trace;
+    if (fixture.bordered) bordered.push(rows[0].trace);
     for (const [i, mode] of modes.entries()) {
       const { trace, offsets, visible } = rows[i];
       console.log(fixture.name, mode, trace.status, offsets, visible);
@@ -209,7 +217,7 @@ try {
     }
   }
   await Promise.all(modes.map(checkBinding));
-  await recovery(shell);
+  await recovery(...bordered);
 } finally {
   await browser.close();
 }

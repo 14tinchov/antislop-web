@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import pngjs from 'pngjs';
 import { sampleCSSHints } from './animation-css-hints.mjs';
 import { probePaintedInteraction } from './animation-painted-probe.mjs';
-import { exploreScene, finishOwnership, sceneTarget, stalledInput, swipeScene, targetSelection } from './scene-input.mjs';
+import { exploreScene, sceneTarget, stalledInput } from './scene-input.mjs';
+import { finishOwnership, targetSelection } from './scene-ownership.mjs';
+import { sceneSession } from './scene-session.mjs';
 import { startMotionRecording } from './motion-recording.mjs';
 import { observeEntry } from './entry-availability.mjs';
 const { PNG } = pngjs;
@@ -201,11 +203,16 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     cssHints = await page.evaluate(sampleCSSHints);
     cdp = profile === 'mobile' ? await context.newCDPSession(page) : null;
     surface = await sceneTarget(page, Math.round(width / 2), height / 2, binding);
+    const session = sceneSession(page, surface, { cdp, touch: !!cdp, onInput(delta) {
+      inputMethod = cdp ? 'touch' : 'wheel';
+      recording?.event('input',{delta,method:inputMethod});
+    } });
     const panels = await page.evaluateHandle(consentPanels);
     const sample = async (phase, input, screenshot = false) => {
       if (page.url() !== initialUrl) throw Error('URL changed during ordered scroll');
       const { observation, ...data } = await surface.root.evaluate(sampleChoreography, { panels, read: surface.read });
       surface.ownership.observations.push(observation);
+      session.observe(observation);
       const frame = { id:frames.length, phase, input, ...data, horizontalOverflow:Math.max(0,data.scrollWidth-width) };
       if (screenshot) {
         const name = `${profile}-ordered-scroll-${String(frame.id).padStart(3,'0')}.png`;
@@ -214,18 +221,15 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
         const png = PNG.sync.read(bytes);
         frame.surfacePalette = surfacePalette(png);
         frame.centralPaint = centralPaint(png);
-        const after = await surface.root.evaluate(sampleChoreography, { panels });
+        const after = await surface.root.evaluate(sampleChoreography, { panels, read: surface.read });
+        session.observe(after.observation);
         frame.afterY = after.y; frame.afterClock = after.clock;
       }
       frames.push(frame); recording?.event('ordered-sample',{frame:frame.id,phase,y:frame.y,max:frame.max}); return frame;
     };
     const gesture = async (delta, retry = false) => {
-      const point = await surface.point(cdp ? delta : 0, retry);
-      if (!point) return false;
-      inputMethod = cdp ? 'touch' : 'wheel';
-      if (!cdp) await page.mouse.move(point.x, point.y);
-      recording?.event('input',{delta,method:inputMethod});
-      if (cdp) await swipeScene(page,cdp,delta,point); else await page.mouse.wheel(0,delta);
+      const action = await session.dispatch(delta, retry);
+      if (action !== 'sent') { termination = action; return false; }
       await page.waitForTimeout(gestureWaitMs);
       return true;
     };
@@ -245,12 +249,13 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     for (let i=0;i<maxGestures;i++) {
       const previous = current;
       const delta = Math.round(height * (i < 5 ? .10 : cdp ? .20 : .30));
-      if (!await gesture(delta, stalls > 0 && current.y < current.max - 4)) { termination='stalled'; break; }
+      if (!await gesture(delta, stalls > 0 && current.y < current.max - 4)) break;
       current = await sample('forward',delta,i<5||i%3===0);
       if (current.root !== previous.root) { termination='root-changed'; break; }
-      if (current.max > 0 && current.y === current.max) { termination='bottom'; break; }
+      const { action } = await session.preflight();
+      if (action !== 'advance') { termination = action; break; }
       stalls = Math.abs(current.y-previous.y)<2 ? stalls+1 : 0;
-      if (stalls>=2) { termination=current.max>0&&Math.abs(current.y-current.max)<4?'bottom':'stalled'; break; }
+      if (stalls>=2) { termination='stalled'; break; }
       if (!paintedInteractions.length) {
         const candidate=current.rows.find(r=>(r.tag==='canvas'||r.paintedRole)&&r.box[2]>=width*.35&&r.box[3]>=height*.25&&r.box[1]>=-height*.2&&r.box[1]+r.box[3]<=height*1.2);
         if(candidate){
@@ -268,9 +273,9 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
         recording?.event('hold-start',{durationMs:500});
         await page.waitForTimeout(500); current=await sample('hold',0,true);
         const back=-Math.round(targeted ? Math.max(height*.08,delta*.5) : height*.12);
-        if (!await gesture(back)) { termination='stalled'; break; }
+        if (!await gesture(back)) break;
         await sample('reverse',back,true);
-        if (!await gesture(-back)) { termination='stalled'; break; }
+        if (!await gesture(-back)) break;
         current=await sample('return',-back);
       }
     }

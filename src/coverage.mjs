@@ -1,7 +1,7 @@
 import { navigationFact } from './editorial-state.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { traversalGap } from './scroll-journey.mjs';
-import { unverifiedTarget } from './scene-input.mjs';
+import { unverifiedTarget } from './scene-ownership.mjs';
 import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
 
 const measurements = {
