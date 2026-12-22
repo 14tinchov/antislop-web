@@ -127,6 +127,16 @@ async function recovery(orderedScroll, locked) {
 }
 
 const wrapper = cases.find(f => f.name === 'transparent-wrapper');
+const sidebars = cases.filter(f => f.name.startsWith('combined-shell-')).map(f => ({
+  ...f, name: `adjacent-${f.name}`,
+  html: f.html.replace('<nav>Sidebar</nav>',
+    '<div style="width:72px;height:calc(100vh - 48px);display:flex;align-items:end">Sidebar</div>'),
+}));
+const overlapping = {
+  name: 'overlapping-sidebar', expected: 'partial',
+  html: sidebars[0].html.replace('width:72px;height:calc(100vh - 48px);display:flex',
+    'width:72px;margin-left:100px;height:calc(100vh - 48px);display:flex'),
+};
 const spanShell = {
   name: 'block-span-shell', expected: 'main',
   html: wrapper.html.replace('<header>', '<span style="display:block;height:48px;position:relative;z-index:1">')
@@ -212,6 +222,7 @@ const spacedPanels = borderedPanels.map(fixture => ({
   html: fixture.html.replace('border-bottom:1px solid;', 'margin-bottom:1px;border-bottom:1px solid;'),
 }));
 const controls = [
+  ...sidebars, overlapping,
   ...borderedPanels, ...withBorder(400), ...withBorder(40), ...spacedPanels, ...borderOnly, ...wrappedPanels, splitPanel,
   plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
   alignedPanel, offsetPanel, divShell, emptyShell, ...cases,
