@@ -32,7 +32,7 @@ test('the CLI explains usage and invalid arguments in English', async () => {
   ]), { code: 1, stderr: /--settle-ms must be an integer.*0.*30000/ });
 });
 
-test('v0.0.1 rejects reuse of a portable profile with legacy scroll intervals', async t => {
+test('reuse rejects a portable profile with legacy scroll intervals', async t => {
   const root = await mkdtemp(join(tmpdir(), 'antislop-reuse-scroll-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const desktop = {
@@ -46,7 +46,7 @@ test('v0.0.1 rejects reuse of a portable profile with legacy scroll intervals', 
   await writeFile(join(root, 'business.txt'), 'Sell watches.');
   await assert.rejects(promisify(execFile)(process.execPath, [
     cli, 'reuse', 'legacy.json', '--brief', 'business.txt', '--out', 'rejected',
-  ], { cwd: root }), { code: 1, stderr: /not supported in v0\.0\.1/i, stdout: '' });
+  ], { cwd: root }), { code: 1, stderr: /scroll|journey/i, stdout: '' });
   assert.ok(!(await readdir(root)).includes('rejected'));
 });
 

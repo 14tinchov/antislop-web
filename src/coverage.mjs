@@ -109,7 +109,7 @@ function assessProfile(name, run, settings, reveal) {
       'Early and late readings share a checkpoint.', 'No timed checkpoint pair.'),
     heroMotion: mobile && settings.mobileOpening === true
       ? state(true, 'Timed mobile opening frames recorded.', viewportGap || mobileOpeningGap(run))
-      : phase(desktop || (mobile && ordered), run?.heroVisual?.status === 'sampled' &&
+      : phase(desktop, run?.heroVisual?.status === 'sampled' &&
         paired(run.heroVisual.frames, f => f?.phase === 'entry' && f.screenshot && f.before?.ms),
         'Timed hero frames recorded.', 'No complete timed hero frame pair.'),
     reducedMotion: phase(name === (settings.reducedMotionProfile ?? 'desktop'), motionPair(run?.reduced?.initial, run?.reduced?.settled),

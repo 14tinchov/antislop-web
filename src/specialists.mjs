@@ -1,3 +1,4 @@
+import { journeyGuidance } from './scroll-journey.mjs';
 import { lstat, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -362,6 +363,7 @@ function roleFacts(role, facts, measured, attached) {
       scrollY: profile.scenes.map(scene => scene.y) }];
     const scenes = profile.scenes.filter(scene => attached.some(item => item.id === scene.id));
     if (role === 'motion') return [name, { ...base, wheel, touch, hover, reducedMotion, videos, videoScenes, openingAnimation,
+      ...(measured.orderedScroll?.[name] && { orderedScroll: measured.orderedScroll[name] }),
       complexGraphics: profile.complexGraphics, scenes: scenes.map(
       ({ id, y, tMs, changes, earlyAnimation, lateAnimation }) => ({ id, y, tMs, changes, earlyAnimation, lateAnimation })) }];
     if (role === 'art') {
@@ -397,6 +399,7 @@ export function specialistPrompt(brief, report) {
     return [[name, { viewport: style.viewport, screens: profile.pageHeightInScreens, tone, colors, typography, openingTypography,
       ...(style.lettering && { lettering: style.lettering }),
       ...(style.layout && { layout: style.layout }),
+      ...(brief.orderedScroll?.[name] && { orderedScroll: brief.orderedScroll[name] }),
       complexGraphics: profile.complexGraphics,
       ...(profile.singleScreen && {singleScreen:true}),
       consent: profile.consent, compositing: profile.compositing, paintedContrast: profile.paintedContrast, navigation: profile.navigation,
@@ -421,6 +424,7 @@ export function specialistPrompt(brief, report) {
     ] : []),
     ...navigationInstructions(measurements),
     ...openingInstructions(measurements),
+    ...journeyGuidance(Object.values(brief.orderedScroll ?? {})),
     'Reconstruct observed states and triggers first. Protect focus, keyboard, touch and prefers-reduced-motion. Detected libraries are optional. Choose a technique that reproduces the effect. Do not invent unknown states.',
     ...(interpretation.openingReveal?.visualReveal || interpretation.openingScroll?.typographicExit ? [
       'Opening animation is independent of the scroll curve. Implement intermediate reveal states and the trajectory of each described text group. A global fade cannot replace observed sideways motion.',

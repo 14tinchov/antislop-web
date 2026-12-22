@@ -1,6 +1,8 @@
 import { differentialPair, unchanged } from './differential-motion.mjs';
 import { unverifiedTarget } from './scene-ownership.mjs';
 
+export const journeyTiming = Object.freeze({ gestureMs: 450, holdMs: 500, settleMs: 120, stableSamples: 3 });
+
 const progress = frame => Number((frame.y / frame.max).toFixed(5));
 const byNode = (a, b) => new Map(differentialPair(a, b).tracks.map(track => [track.node, track]));
 const reverses = (a, b, threshold) => Math.abs(a) > threshold && Math.abs(b) > threshold && a * b < 0;

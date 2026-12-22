@@ -41,6 +41,9 @@ test('both prompts distinguish a 50px vertical residual from native 200px displa
     kinds: ['vertical-parallax'], progress: [0, .5], dx: 0, screenDy: -150, scrollDy: 200, residual: 50,
   }]);
   assert.ok(!('node' in track));
+  const changed = structuredClone(design);
+  changed.profiles.desktop.scroll[0].intervals[0].dx = 90;
+  assert.throws(() => validateSpec(changed));
   const individual = capture(.75);
   for (const {rows,y} of individual.frames) {
     rows[0].transform = 'none';

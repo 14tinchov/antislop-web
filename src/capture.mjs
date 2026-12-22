@@ -6,7 +6,8 @@ import { compositionSources, firstViewComposition, renderedTone } from './visual
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
 import { captureHeroVisual, captureReducedAmbient } from './hero-visual.mjs';
-import { requireCoreCapture } from './capture-scope.mjs';
+import { orderedGap, rejectVideo } from './capture-scope.mjs';
+import { captureOrderedScroll } from './ordered-scroll.mjs';
 import { consentPanels, observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
 import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
@@ -322,9 +323,9 @@ async function observeOpening(context, target, settleMs) {
 }
 
 export async function capture(target, out, options = {}, attempt) {
-  requireCoreCapture(options);
+  rejectVideo(options);
   const { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false,
-    profiles = defaultProfiles, openingAttempts, wheelReveal = false } = options;
+    profiles = defaultProfiles, openingAttempts, wheelReveal = false, fullScroll = false } = options;
   const mobileOpening = options.mobileOpening === true;
   const channel = browserChannel;
   let browser;
@@ -532,6 +533,8 @@ export async function capture(target, out, options = {}, attempt) {
         }
         const heroVisual = name === 'desktop' || (name === 'mobile' && mobileOpening)
           ? await captureHeroVisual(context, target, out, name) : undefined;
+        const orderedScroll = fullScroll && (name === 'desktop' || name === 'mobile')
+          ? await captureOrderedScroll(context, target, out, name, { settleMs, screenshotTimeoutMs }) : undefined;
         let reduced = null;
         if (name === 'desktop') {
           try {
@@ -566,8 +569,12 @@ export async function capture(target, out, options = {}, attempt) {
         runs[name] = { status: 'captured', captureId, finalUrl, fontsReady, entryAvailability, ...evidence, typography, consent, paintedContrast, navigation,
           ...(reveal && { wheelReveal: reveal }),
           arrival: { ...arrival, screenshot: intro }, checkpoints, hover, reduced, visual, wheel, touch, interactions, runtimeSignals,
-          ...(heroVisual && { heroVisual }),
+          ...(heroVisual && { heroVisual }), ...(orderedScroll && { orderedScroll }),
           assets: [...assets.values()], failures: [...failures], pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
+        if (orderedScroll?.status === 'captured') {
+          const gap = orderedGap(name, runs[name], viewport);
+          if (gap) Object.assign(orderedScroll, { status: 'partial', reason: gap });
+        }
       } catch (e) {
         runs[name] = { status: 'failed', reason: e.message, entryAvailability, checkpoints, failures: [...failures],
           pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
@@ -578,7 +585,7 @@ export async function capture(target, out, options = {}, attempt) {
     }
     return { version: 1, browser: browser?.version() ?? attempt.browser, capturedAt: new Date().toISOString(), target: target.href,
        settings: { channel, profiles, deviceScaleFactor: 1, firstViewWaitMs: settleMs, ...(gestureFrames && { gestureFrames }),
-        ...(wheelReveal && { wheelReveal }), ...(mobileOpening && { mobileOpening }),
+        ...(fullScroll && { fullScroll }), ...(wheelReveal && { wheelReveal }), ...(mobileOpening && { mobileOpening }),
         checkScrollDelayMs: [160, 440], reducedMotionProfile: 'desktop' }, runs };
   } finally {
     await browser?.close();

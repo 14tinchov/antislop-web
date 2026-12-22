@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { cases } from './cases.mjs';
 import { observe } from './observe.mjs';
 import { install, revisions, workspace } from './packages.mjs';
-import { restoreTrace } from './reuse.mjs';
+import { opening, restoreTrace } from './reuse.mjs';
 
 const modes = ['desktop', 'mobile', 'narrative'];
 
@@ -69,6 +69,35 @@ function checkHistory(rows) {
   }
 }
 
+async function checkCompatibility(root, browser, candidate) {
+  const { captureGaps } = await import(resolve(candidate, 'src/attempt.mjs'));
+  const { captureOrderedScroll } = await import(resolve(candidate, 'src/ordered-scroll.mjs'));
+  const v9 = '2787957cdf4c548f4f79ce082c20d87e376d2655';
+  const legacy = await install(root, v9);
+  const viewport = [600, 400];
+  for (const [revision, name] of [[v9, 'combined-shell-visible'], [revisions[0], 'offset-panel'],
+    [revisions[1], 'transparent-wrapper']]) {
+    const fixture = cases.find(row => row.name === name);
+    for (const mode of ['desktop', 'mobile']) {
+      const label = `${name}-${mode}`;
+      const path = join(root, revision, label);
+      if (revision === v9) await replay(browser, legacy, revision, fixture, mode, path);
+      const old = JSON.parse(await readFile(join(path, 'result.json')));
+      assert.equal(old.visible, false);
+      assert.equal(old.status, 'captured');
+      const dir = join(root, label);
+      await mkdir(dir);
+      const current = await observe(browser, { captureOrderedScroll }, fixture, mode, dir);
+      assert.equal(current.reached, fixture.expected);
+      const gaps = orderedScroll => captureGaps(mode, { ...opening(viewport), orderedScroll },
+        { fullScroll: true, profiles: { [mode]: viewport } });
+      assert.deepEqual(gaps(old.trace), ['full scroll unverified-target']);
+      assert.deepEqual(gaps(current.trace), []);
+      console.log(label, old.trace.targetSelection, 'rejected;', current.trace.targetSelection, 'verified');
+    }
+  }
+}
+
 const root = await workspace();
 console.error('Private replay directory:', root);
 const browser = await chromium.launch({ channel: 'chromium' });
@@ -85,6 +114,7 @@ try {
       console.log(revision.slice(0, 7), fixture.name, batch.map(row => row.verdict));
     }
   }
+  if (process.argv[2]) await checkCompatibility(root, browser, process.argv[2]);
 } finally {
   await browser.close();
 }

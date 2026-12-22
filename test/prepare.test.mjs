@@ -667,6 +667,6 @@ test('skill libraries accept custom instructions but require the version 2 role 
   const out = join(directory, 'analysis');
   await assert.rejects(promisify(execFile)(process.execPath,
     [cli, 'analyze', directory, '--skill-library', directory, '--out', out], { env: { PATH: directory } }),
-    { code: 1, stderr: /not supported in v0\.0\.1/ });
+    { code: 1, stderr: /video/i });
   assert.ok(!(await readdir(directory)).includes('analysis'));
 });

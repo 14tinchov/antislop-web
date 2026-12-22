@@ -1,3 +1,4 @@
+import { scrollChecksum } from './capture-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { portableReveal } from './wheel-reveal.mjs';
 
@@ -222,6 +223,7 @@ function projectProfile(run, journey, name) {
         ...(opacity && { opacity }), ...(positioning && { positioning }),
       })),
     }));
+    result.scrollReceipt = scrollChecksum(name, run.viewport, result.scroll);
   }
   return result;
 }
@@ -292,14 +294,15 @@ function validScroll(track) {
 
 function validProfile([name, run]) {
   if (run?.status === 'unavailable') return only(run, ['status']);
-  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'ambient', 'wheelReveal', 'lettering']) && run.status === 'observed' &&
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'ambient', 'wheelReveal', 'lettering']) && run.status === 'observed' &&
     only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
     Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&
     (!('lettering' in run) || (record(run.lettering) && isDeepStrictEqual(run.lettering, portableLettering(run.lettering)))) &&
     (!('ambient' in run) || (name === 'desktop' && record(run.ambient) && isDeepStrictEqual(run.ambient, ambientRole(run.ambient)))) &&
     (!('wheelReveal' in run) || (name === 'desktop' && record(run.wheelReveal) &&
       isDeepStrictEqual(run.wheelReveal, portableReveal(run.wheelReveal)))) &&
-    (!('scroll' in run) || (Array.isArray(run.scroll) && run.scroll.length > 0 && run.scroll.length <= 24 && run.scroll.every(validScroll))) &&
+    (!('scroll' in run) ? !('scrollReceipt' in run) : Array.isArray(run.scroll) && run.scroll.length > 0 &&
+      run.scroll.length <= 24 && run.scroll.every(validScroll) && run.scrollReceipt === scrollChecksum(name, run.viewport.value, run.scroll)) &&
     (!('channels' in run) || (Array.isArray(run.channels) && run.channels.length > 0 &&
       run.channels.length <= 32 && run.channels.every(validChannel)));
 }

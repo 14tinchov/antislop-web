@@ -20,6 +20,11 @@ It uses synthetic pages at 600 × 400. Each row gets a fresh browser context.
 The runner prints the private directory for `matrix.json` and each row's evidence.
 Keep those files local.
 
+Pass the installed candidate directory to `node scripts/journey-matrix/run.mjs "$package"`
+to include the `flow-v9` control from #80. The check replays false completions
+from `flow-v9`, `flow-v10` and `flow-v11` through the candidate's gap check.
+It also checks the final visible section on a fresh recording of each page.
+
 ## Read the results
 
 The same expectation applies to desktop wheel, mobile touch, and desktop
@@ -72,8 +77,20 @@ The recovery check changes a recorded desktop trace and recomputes its
 checkpoint hash. It rejects legacy and unresolved bindings, contradictory
 offsets, and a stale `flow-v9` version. It retains the tablet checkpoint,
 retries desktop, and closes Chromium before restoring both profiles offline.
-This exercises the internal checkpoint API. The public CLI still rejects
-advanced captures and resumes.
+This exercises the internal checkpoint API. Check the installed CLI separately.
+
+## Check ordered capture through the installed CLI
+
+```sh
+node scripts/journey-matrix/ordered-cli.mjs "$package"
+```
+
+The loopback server serves a short document and a moving heading. Compare
+the default HTML visit count with the core build. Both ordered profiles must
+reach the final section. The independent capture must verify the candidate
+but cannot verify itself. The script checks the portable handoff and changes
+the desktop return input with a matching file hash. Only desktop should run
+again. The final resume runs with the server closed.
 
 ## Check automatic selection
 
@@ -101,7 +118,7 @@ inner scroller must prevent completion and checkpoint reuse. When the shell
 is the only scroller, it must reach its own end.
 
 Run both checks. The supplied targets isolate input and recovery failures
-from selection failures. Neither check enables advanced modes in the public CLI.
+from selection failures. Narrative video is an internal control only.
 
 ## Compare selection strategies
 

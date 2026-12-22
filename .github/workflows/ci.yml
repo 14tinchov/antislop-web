@@ -16,8 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ['1/2', '2/2', tarball, automatic]
+        check: ['1/2', '2/2', tarball, automatic, ordered, wheel]
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -28,11 +30,10 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: npm ci
-      - run: npx --no-install playwright install --with-deps chromium
       - if: contains(matrix.check, '/')
         run: npm test -- --test-shard=${{ matrix.check }}
       - name: Install the tarball in a clean project
-        if: matrix.check == 'tarball' || matrix.check == 'automatic'
+        if: "!contains(matrix.check, '/')"
         run: |
           project=$(mktemp -d)
           tarball=$(npm pack --silent --pack-destination "$project")
@@ -41,13 +42,19 @@ jobs:
       - name: Check automatic native target selection
         if: matrix.check == 'automatic'
         run: node scripts/journey-matrix/ownership.mjs "$package" --automatic
+      - name: Verify ordered capture and replay through the installed CLI
+        if: matrix.check == 'ordered'
+        run: node scripts/journey-matrix/ordered-cli.mjs "$package"
+      - name: Verify wheel reveals through the installed CLI
+        if: matrix.check == 'wheel'
+        run: node scripts/journey-matrix/wheel-reveal.mjs "$package"
       - name: Check the installed tarball and verify the example prompt
         if: matrix.check == 'tarball'
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           node scripts/audit-controls.mjs "$package"
           node scripts/journey-matrix/ownership.mjs "$package"
           node "$package/src/doctor.mjs"
-          node scripts/journey-matrix/wheel-reveal.mjs "$package"
           mkdir -p "$package/test" "$package/scripts"
           cp scripts/audit-language.mjs "$package/scripts/"
           cp test/example.test.mjs "$package/test/"
