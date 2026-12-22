@@ -6,7 +6,7 @@ import { compositionSources, firstViewComposition, renderedTone } from './visual
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
 import { captureHeroVisual, captureReducedAmbient } from './hero-visual.mjs';
-import { rejectVideo } from './capture-scope.mjs';
+import { orderedGap, rejectVideo } from './capture-scope.mjs';
 import { captureOrderedScroll } from './ordered-scroll.mjs';
 import { consentPanels, observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
@@ -571,6 +571,10 @@ export async function capture(target, out, options = {}, attempt) {
           arrival: { ...arrival, screenshot: intro }, checkpoints, hover, reduced, visual, wheel, touch, interactions, runtimeSignals,
           ...(heroVisual && { heroVisual }), ...(orderedScroll && { orderedScroll }),
           assets: [...assets.values()], failures: [...failures], pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
+        if (orderedScroll?.status === 'captured') {
+          const gap = orderedGap(name, runs[name], viewport);
+          if (gap) Object.assign(orderedScroll, { status: 'partial', reason: gap });
+        }
       } catch (e) {
         runs[name] = { status: 'failed', reason: e.message, entryAvailability, checkpoints, failures: [...failures],
           pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };

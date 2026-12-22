@@ -57,7 +57,7 @@ async function inspect(name) {
   }
 }
 
-async function damageCheckpoint() {
+async function checkReplay() {
   const manifest = await json('reference/manifest.json');
   const file = 'desktop-run.json';
   const snapshot = await json(`reference/${file}`);
@@ -65,13 +65,23 @@ async function damageCheckpoint() {
   const reverse = trace.frames.findIndex(frame => frame.phase === 'reverse');
   assert.ok(reverse > 0);
   const command = trace.frames.slice(0, reverse + 1).filter(frame => frame.input).length;
-  const saved = JSON.parse(gunzipSync(await readFile(join(cwd, 'reference/evidence.json.gz'))));
-  const { ownership } = saved.runs.desktop.orderedScroll;
-  ownership.inputs[command - 1].before = ownership.observations[0];
-  await mkdir(join(cwd, 'false-reverse'));
-  await write('false-reverse/evidence.json.gz', gzipSync(JSON.stringify(saved)));
-  await assert.rejects(run('export-spec', 'false-reverse', '--out', 'invalid-design'),
-    { code: 1, stderr: /Unverified ordered scroll for desktop/ });
+  const saved = gunzipSync(await readFile(join(cwd, 'reference/evidence.json.gz')));
+  for (const [name, change] of [
+    ['false-reverse', t => t.ownership.inputs[command - 1].before = t.ownership.observations[0]],
+    ['false-forward', t => t.ownership.inputs[command + 1].before = t.ownership.observations[0]],
+    ['early-reverse', t => t.frames[reverse].clock = t.frames[0].clock],
+    ['duplicate-end', t => {
+      Object.assign(t.frames.at(-2), { phase: 'end', input: 0 });
+      t.ownership.inputs.pop();
+    }],
+  ]) {
+    const evidence = JSON.parse(saved);
+    change(evidence.runs.desktop.orderedScroll);
+    await mkdir(join(cwd, name));
+    await write(`${name}/evidence.json.gz`, gzipSync(JSON.stringify(evidence)));
+    await assert.rejects(run('export-spec', name, '--out', 'invalid-design'),
+      { code: 1, stderr: /Unverified ordered scroll for desktop/ });
+  }
   trace.frames[reverse + 1].input = 0;
   trace.ownership.inputs.splice(command, 1);
   const bytes = JSON.stringify(snapshot);
@@ -109,6 +119,15 @@ try {
   const check = async name => JSON.parse(await run('visual-check', name, '--plan', 'plan.json')).journeys;
   const equivalent = await check('candidate');
   const reused = await check('holdout');
+  const legacy = await json('plan.json');
+  const mobilePlan = legacy.journeys.profiles.mobile;
+  delete mobilePlan.scroll.travel;
+  mobilePlan.scrollReceipt = createHash('sha256').update(JSON.stringify([
+    'automatic-v4', 'mobile', mobilePlan.scroll.viewport, mobilePlan.scroll,
+  ])).digest('hex');
+  await write('legacy.json', JSON.stringify(legacy));
+  await assert.rejects(run('visual-check', 'candidate', '--plan', 'legacy.json'),
+    { code: 1, stderr: /Regenerate the visual plan/ });
   for (const profile of profiles) {
     const scroll = row => row.profile === profile && row.phase === 'scroll';
     const checks = equivalent.filter(scroll);
@@ -130,7 +149,7 @@ try {
   await write('brief.txt', 'Introduce a museum.');
   await run('reuse', 'design/portable-spec.json', '--brief', 'brief.txt', '--out', 'build');
   assert.doesNotMatch(await read('build/prompt.md'), /Private headline|Private endpoint|127\.0\.0\.1|\.png|captureId/);
-  await damageCheckpoint();
+  await checkReplay();
   await extract('retry', url, '--full-scroll', '--resume', 'reference');
   await provenance('retry', 'captured');
 } finally {

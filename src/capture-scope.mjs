@@ -39,27 +39,49 @@ export function compatibleCheckpoint(name, snapshot, settings) {
   return true;
 }
 
-function orderedGap(name, run, viewport) {
+const nextPhases = {
+  opening: ['forward'],
+  forward: ['forward', 'settled', 'return', 'end'],
+  settled: ['hold'],
+  hold: ['reverse'],
+  reverse: ['return'],
+  return: ['forward', 'settled', 'end'],
+  end: [],
+};
+
+function replayGap({ frames, ownership, paintedInteractions }) {
+  let command = 0;
+  let clock = -1;
+  for (const [i, frame] of frames.entries()) {
+    const previous = frames[i - 1];
+    if (previous && !nextPhases[previous.phase].includes(frame.phase)) return 'invalid-phase';
+    if (!Number.isFinite(frame.clock) || frame.clock < 0 || frame.clock <= clock) return 'invalid-clock';
+    clock = frame.clock;
+    if (frame.image || frame.afterClock !== undefined || frame.afterY !== undefined) {
+      if (!Number.isFinite(frame.afterClock) || frame.afterClock < clock || !Number.isFinite(frame.afterY) ||
+          frame.afterY < 0 || frame.afterY > frame.max) return 'invalid-sample';
+      clock = frame.afterClock;
+    }
+    if (frame.phase === 'return') {
+      if (previous.phase === 'reverse') {
+        if (frame.input !== -previous.input) return 'unverified-return';
+      } else if (frame.input !== 0 || !Array.isArray(paintedInteractions) ||
+          !paintedInteractions.some(probe => probe?.atFrame === previous.id)) return 'unverified-return';
+    }
+    if (!frame.input) continue;
+    const { before } = ownership.inputs[command++];
+    if (before.y !== (previous.afterY ?? previous.y) || (frame.input < 0 && !before.y)) return 'discontinuity';
+  }
+}
+
+export function orderedGap(name, run, viewport) {
   const trace = run?.orderedScroll;
   if (!trace || trace.status !== 'captured') return 'incomplete';
   if (trace.ownership?.binding !== 'automatic' || trace.inputMethod !== inputs[name] ||
       !viewport || !isDeepStrictEqual(run.viewport, viewport)) return 'unverified-target';
   if (!Array.isArray(trace.frames) || trace.frames.length > 256 || !trace.frames.every(validFrame)) return 'incomplete';
   if (trace.frames.some(frame => !Number.isFinite(frame.documentY))) return 'unverified-target';
-  const gap = traversalGap(trace, { requestedViewport: viewport });
-  if (gap) return gap;
-  let command = 0;
-  for (const [i, frame] of trace.frames.entries()) {
-    const previous = trace.frames[i - 1];
-    const action = frame.input ? trace.ownership.inputs[command++] : null;
-    if (frame.phase === 'reverse') {
-      if (previous?.phase !== 'hold' || previous.y === 0 || action.before.y !== previous.y ||
-          trace.frames[i + 1]?.phase !== 'return') return 'unverified-reversal';
-    }
-    if (frame.phase === 'return' && previous?.phase === 'reverse') {
-      if (frame.input !== -previous.input || action.before.y !== previous.y) return 'unverified-return';
-    } else if (frame.phase === 'return' && frame.input !== 0) return 'unverified-return';
-  }
+  return traversalGap(trace, { requestedViewport: viewport }) ?? replayGap(trace);
 }
 
 export function filterUnverifiedJourneys(evidence) {
@@ -92,6 +114,9 @@ export function validateProjection(artifact) {
   rejectVideo(artifact);
   for (const [name, profile] of Object.entries(artifact?.journeys?.profiles ?? artifact?.profiles ?? {})) {
     if (!profile?.scroll && !profile?.scrollReceipt) continue;
+    if (artifact.journeys && !Number.isFinite(profile.scroll?.travel)) {
+      throw new Error(`Missing ordered scroll distance for ${name}. Regenerate the visual plan.`);
+    }
     const viewport = profile.scroll?.viewport ?? profile.viewport?.value;
     if (!inputs[name] || !profile.scroll || !viewport || profile.scrollReceipt !== scrollChecksum(name, viewport, profile.scroll)) unverified(name);
   }
