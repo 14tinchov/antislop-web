@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { documentTravel } from '../scripts/journey-matrix/evidence.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -194,7 +195,7 @@ test('correct a late CSS entrance while protecting the original title width', as
       ],
     }));
     run.orderedScroll = { status: 'captured', termination: 'bottom', inputMethod: 'wheel',
-      consent: { status: 'not-observed' }, frames };
+      consent: { status: 'not-observed' }, frames, ...documentTravel(frames) };
     return copy;
   }
   const scroll = await run('scroll', 200, {

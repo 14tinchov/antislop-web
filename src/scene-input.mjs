@@ -1,89 +1,82 @@
 export const stalledInput = 'Native input could not advance the scroll surface. Check for an overlay or a handler blocking scrolling.';
-export const targetSelection = 'flow-v9';
 
-export function unverifiedTarget(trace) {
-  const first = trace.frames?.[0] ?? trace.samples?.[0];
-  if (trace.targetSelection === undefined) return first?.root === 'nested';
-  return trace.targetSelection !== targetSelection;
+function watchSurface(selected) {
+  const doc = document.scrollingElement ?? document.documentElement;
+  const viewport = getComputedStyle(document.documentElement).overflow === 'visible' ? document.body : doc;
+  const roots = [doc];
+  for (const el of document.querySelectorAll('body,body *')) {
+    if (el !== doc && el !== viewport && el.scrollHeight > el.clientHeight + 1 && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY))
+      roots.push(el);
+  }
+  const owner = el => {
+    for (; el; el = el.parentElement) if (roots.includes(el)) return el;
+    return doc;
+  };
+  const secondary = 'aside,dialog,[role=dialog],[role=alertdialog],[aria-modal=true]';
+  function textBlock(el, root) {
+    for (; el && el !== root && el !== document.body; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (style.float === 'none' && style.display !== 'inline' && style.display !== 'contents') return el;
+    }
+  }
+  if (!roots.includes(selected)) return () => ({ connected: false });
+  const content = new Set();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const el = node.parentElement;
+    if (!node.data.trim() || el.closest(`${secondary},header,nav,script,style`)) continue;
+    if (owner(node) !== selected) continue;
+    const block = textBlock(el, selected);
+    const section = el.closest('section,article');
+    const region = section && section !== selected && owner(section) === selected ? section : block;
+    content.add(region && region.scrollHeight <= region.clientHeight ? region : node);
+  }
+  const box = node => {
+    if (node.nodeType !== Node.TEXT_NODE) return node.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect();
+  };
+  const nodes = [...content].filter(node => box(node).height > 0);
+  function exposed(node, root) {
+    const rect = box(node);
+    if (root === doc && rect.bottom <= 0) return true;
+    const directText = node.nodeType === Node.TEXT_NODE;
+    const el = directText ? node.parentElement : node;
+    const y = rect.bottom - 1;
+    if (y < 0 || y >= innerHeight || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const line = box(el);
+    const left = Math.max(0, line.left), right = Math.min(innerWidth, line.right);
+    for (const fraction of [.5,.9,.1,.99,.01]) {
+      const hit = document.elementFromPoint(left + (right - left) * fraction, y);
+      if (!hit || owner(hit) !== root || hit.closest(secondary)) continue;
+      if (el.contains(hit) || (directText && hit.contains(el))) return true;
+    }
+    return false;
+  }
+  return () => {
+    const max = selected.scrollHeight - selected.clientHeight;
+    const last = nodes.at(-1);
+    return { y: selected.scrollTop, max,
+      ...(last && selected.scrollTop === max && { exposed: exposed(last, selected) }),
+      connected: roots.every(el => el.isConnected) && nodes.every(node => node.isConnected && owner(node) === selected),
+      mixed: roots.some(el => el !== selected && el.scrollTop !== 0), tops: nodes.map(node => box(node).top) };
+  };
 }
 
-export async function sceneTarget(page, x, y) {
-  const root = await page.evaluateHandle(({ x, y }) => {
-    const doc = document.scrollingElement ?? document.documentElement;
-    const viewportBody = getComputedStyle(document.documentElement).overflow === 'visible';
-    let fixedRoot, layer;
-    for (const hit of document.elementsFromPoint(x, y)) {
-      if (hit.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')) continue;
-      let nested, fixed;
-      for (let el = hit; el && el !== doc; el = el.parentElement) {
-        if (viewportBody && el === document.body) break;
-        const style = getComputedStyle(el);
-        if (!nested && /^(auto|scroll)$/.test(style.overflowY) && el.scrollHeight > el.clientHeight + innerHeight * .25)
-          nested = el;
-        if (style.position === 'fixed') { fixed = el; break; }
-      }
-      if (fixed) {
-        if (nested) { fixedRoot = nested; layer = fixed; }
-        continue;
-      }
-      if (nested) return nested;
-      if (!fixedRoot) return doc;
-    }
-    if (!fixedRoot) return doc;
-    const surface = fixedRoot.getBoundingClientRect();
-    const overlaps = box => box.right > surface.left && box.left < surface.right;
-    function contentBounds(node) {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      return range.getBoundingClientRect();
-    }
-    function underneath(el, box) {
-      const x = (Math.max(box.left, surface.left) + Math.min(box.right, surface.right)) / 2;
-      const y = (Math.max(box.top, surface.top) + Math.min(box.bottom, surface.bottom)) / 2;
-      const stack = document.elementsFromPoint(x, y);
-      const panel = stack.indexOf(fixedRoot);
-      return panel >= 0 && stack.indexOf(el) > panel;
-    }
-    function behindPanel(el, box) {
-      if (!overlaps(box) || box.top >= surface.bottom || box.bottom <= surface.top) return false;
-      if (box.left >= surface.left && box.right <= surface.right && box.bottom < innerHeight) return false;
-      return underneath(el, box);
-    }
-    function inlineBehind(child) {
-      if (getComputedStyle(child).display !== 'inline') return false;
-      const box = child.getBoundingClientRect();
-      return !overlaps(box) || underneath(child, box);
-    }
-    function continuesBehind(el, paddingEdge = 0, bottom = 0) {
-      if (el.nodeType === Node.TEXT_NODE && el.data.trim()) {
-        const box = contentBounds(el);
-        return overlaps(box) && (box.bottom > innerHeight ||
-          paddingEdge > innerHeight && behindPanel(el.parentElement, box));
-      }
-      if (el.nodeType !== Node.ELEMENT_NODE || el === layer) return false;
-      const style = getComputedStyle(el);
-      if (el.contains(layer)) {
-        if (parseFloat(style.paddingBottom) > 0) paddingEdge = Math.max(paddingEdge, el.getBoundingClientRect().bottom);
-      } else {
-        if (style.position === 'fixed' || style.display === 'none') return false;
-        if (style.position === 'absolute') paddingEdge = 0;
-        const box = el.getBoundingClientRect();
-        if (paddingEdge > innerHeight && behindPanel(el, box)) {
-          if (box.bottom >= innerHeight && [...el.children].every(inlineBehind)) return true;
-          if (!el.childElementCount && overlaps(contentBounds(el))) return true;
-        }
-        const overflow = style.overflowY === 'visible' ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
-        bottom = Math.max(bottom, box.bottom + overflow);
-        if (!el.childElementCount || style.overflowY !== 'visible')
-          return overlaps(box) && bottom > innerHeight;
-      }
-      return [...el.childNodes].some(child => continuesBehind(child, paddingEdge, bottom));
-    }
-    return continuesBehind(document.body) ? doc : fixedRoot;
-  }, { x, y });
-
+export async function sceneTarget(page, x, y, bindRoot) {
+  const supplied = await bindRoot?.(page, x, y);
+  const resolved = supplied && await supplied.evaluate(el => el instanceof Element && el.isConnected && el.ownerDocument === document);
+  const root = resolved ? supplied : await page.evaluateHandle(() => document.scrollingElement ?? document.documentElement);
+  const read = await root.evaluateHandle(watchSurface);
+  const ownership = {
+    binding: resolved ? 'supplied' : 'unresolved',
+    root: await root.evaluate(el => el === document.scrollingElement ? 'document' : 'nested'),
+    reason: resolved ? null : 'unresolved', observations: [], inputs: [],
+  };
   let index = 0;
   async function point(distance = 0, retry = false) {
+    if (ownership.reason) return null;
     const candidate = await root.evaluate((root, { x, y, distance, start }) => {
       const points = [[x, y]];
       for (const row of [.75, .25, .5]) for (const column of [.9, .1, .5])
@@ -113,7 +106,7 @@ export async function sceneTarget(page, x, y) {
     if (candidate) index = candidate.index;
     return candidate;
   }
-  return { root, point };
+  return { root, point, read, ownership };
 }
 
 export async function wheelScene(page, delta, settleMs) {

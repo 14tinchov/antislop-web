@@ -48,25 +48,27 @@ export function installObserver() {
   });
 }
 
-export async function observe(browser, pkg, fixture, mode, dir) {
+export async function observe(browser, pkg, fixture, mode, dir, options = {}) {
   const mobile = mode === 'mobile';
   const narrative = mode === 'narrative';
-  const context = await browser.newContext({
-    viewport, isMobile: mobile, hasTouch: mobile, ...(narrative && { recordVideo: { dir, size: viewport } }),
-  });
+  const profile = { viewport, isMobile: mobile, hasTouch: mobile };
+  const context = await browser.newContext({ ...profile, ...(narrative && { recordVideo: { dir, size: viewport } }) });
+  const url = new URL('https://journey.test/');
   try {
-    const url = new URL('https://journey.test/');
-    await context.route('**/*', route => route.request().url() === url.href
-      ? route.fulfill({ contentType: 'text/html', body: fixture.html })
-      : route.abort());
+    let visits = 0;
+    await context.route('**/*', route => {
+      if (route.request().url() !== url.href) return route.abort();
+      visits++;
+      return route.fulfill({ contentType: 'text/html', body: fixture.html });
+    });
     let observation;
     await context.exposeFunction('reportJourney', value => { observation = value; });
     await context.addInitScript(installObserver);
     const trace = narrative
-      ? await pkg.captureNarrativeVideo(context, url, dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
-      : await pkg.captureOrderedScroll(context, url, dir, mode, { settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
+      ? await pkg.captureNarrativeVideo(context, url, dir, { ...options, maxDurationMs: 6000, targetDurationMs: 1200 })
+      : await pkg.captureOrderedScroll(context, url, dir, mode, { ...options, settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
     if (!observation) throw new Error(`No browser observation for ${fixture.name} ${mode}`);
-    return { trace, ...observation };
+    return { trace, ...observation, visits };
   } finally {
     await context.close();
   }

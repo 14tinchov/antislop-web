@@ -46,6 +46,35 @@ development controls. Replaying history consumes no design revision. Count
 each new frozen design decision against the shared five-round limit, including
 the blind review.
 
+## Check native capture and recovery with supplied targets
+
+Install the candidate archive in a clean project. Set `package` to its
+`node_modules/antislop-web` directory. Run this command from the checkout:
+
+```sh
+node scripts/journey-matrix/ownership.mjs "$package"
+```
+
+The check runs 42 disclosed fixtures in three modes, plus the wrapped
+sidebar from [#81](https://github.com/14tinchov/antislop-web/issues/81)
+in each mode. It tests the installed recorders, not automatic target
+selection. Each recording visits the synthetic page once. The test supplies
+`document.scrollingElement` for pages marked `html[data-document-target]`
+or the element marked `[data-root="main"]` for a fixed app.
+
+The border-only fixtures have no target. The overlapping and wrapped
+sidebars declare both targets. The recorder must send no input and report
+partial in either case. Locked documents also stay partial despite a
+supplied target. The independent observer checks offsets, element identity,
+and terminal visibility. Each `result.json` includes those observations.
+
+The recovery check changes a recorded desktop trace and recomputes its
+checkpoint hash. It rejects legacy and unresolved bindings, contradictory
+offsets, and a stale `flow-v9` version. It retains the tablet checkpoint,
+retries desktop, and closes Chromium before restoring both profiles offline.
+This exercises the internal checkpoint API. The public CLI still rejects
+advanced captures and resumes.
+
 ## Compare selection strategies
 
 For [CAP-11](https://github.com/14tinchov/antislop-web/issues/85), install

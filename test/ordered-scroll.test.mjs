@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { baselineRoot } from '../scripts/journey-matrix/baseline-root.mjs';
 import pngjs from 'pngjs';
 import { captureOrderedScroll,surfacePalette,sampleChoreography } from '../src/ordered-scroll.mjs';
 import { captureNarrativeVideo } from '../src/narrative-recording.mjs';
@@ -30,7 +31,7 @@ test('ordered trace separates natural scroll from text paint, relative motion an
 });
 test('real Chromium ordered capture tracks nested root and reaches bottom with real gestures',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'ordered-scroll-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));const file=join(dir,'fixture.html');await writeFile(file,'<style>html,body{margin:0;overflow:hidden}main{height:100vh;overflow:auto}section{height:450px;padding:12px;background:#eed9c0}section+section{background:#48213a;color:#fff}h2{font-size:54px}</style><main><section><h2>Own fixture</h2></section><section><h2>Second region</h2></section></main>');
- const browser=await chromium.launch({channel:'chromium'});try{const ctx=await browser.newContext({viewport:{width:600,height:400}});const result=await captureOrderedScroll(ctx,pathToFileURL(file),dir,'desktop',{settleMs:0,maxGestures:18,gestureWaitMs:50});assert.equal(result.frames[0].root,'nested');assert.equal(result.termination,'bottom');assert.ok(result.frames.at(-1).y>0);assert.equal(result.frames.at(-1).documentY,0);assert.ok(result.frames[0].surfacePalette.length);assert.ok(result.frames[0].regions.some(r=>r.hasHeading));await ctx.close();}finally{await browser.close();}
+ const browser=await chromium.launch({channel:'chromium'});try{const ctx=await browser.newContext({viewport:{width:600,height:400}});const result=await captureOrderedScroll(ctx,pathToFileURL(file),dir,'desktop',{bindRoot:baselineRoot,settleMs:0,maxGestures:18,gestureWaitMs:50});assert.equal(result.frames[0].root,'nested');assert.equal(result.termination,'bottom');assert.ok(result.frames.at(-1).y>0);assert.equal(result.frames.at(-1).documentY,0);assert.ok(result.frames[0].surfacePalette.length);assert.ok(result.frames[0].regions.some(r=>r.hasHeading));await ctx.close();}finally{await browser.close();}
 });
 test('native journeys around a fixed panel', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'native-journey-'));
@@ -177,9 +178,9 @@ test('native journeys around a fixed panel', async t => {
         await context.exposeFunction('reportOffsets', value => { offsets = value; });
       }
       const result = narrative
-        ? await captureNarrativeVideo(context, url, dir, { maxDurationMs: 6000, targetDurationMs: 1200 })
+        ? await captureNarrativeVideo(context, url, dir, { bindRoot: baselineRoot, maxDurationMs: 6000, targetDurationMs: 1200 })
         : await captureOrderedScroll(context, url, dir, mobile ? 'mobile' : 'desktop',
-          { settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
+          { bindRoot: baselineRoot, settleMs: 0, maxGestures: 16, gestureWaitMs: 200 });
       const samples = narrative ? result.samples : result.frames;
       const last = samples.at(-1);
       assert.deepEqual(errors, []);
