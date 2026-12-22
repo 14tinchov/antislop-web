@@ -55,6 +55,7 @@ test('native journeys around a fixed panel', async t => {
     ['viewport overflow', content, 'body {overflow-x:hidden;overscroll-behavior:contain}'],
     ['viewport height', content, 'body {height:100vh;overflow:auto}'],
     ['native chaining', content, 'section:first-child {overflow:auto} h1 {height:401px}'],
+    ['direct wheel beside a nested scroller', content, 'section:first-child {overflow:auto;width:45%} h1 {height:401px}'],
     ['fixed main', content, 'body {margin:8px;height:100vh} main {position:fixed;inset:0;overflow:auto}', 'nested'],
     ['nested', content + panel, scroller, 'nested'],
     ['scrollable panel', content + panel, 'aside div::after {content:"";display:block;height:200vh}'],
@@ -156,7 +157,7 @@ test('native journeys around a fixed panel', async t => {
           if (window.reportOffsets) {
             const position = el => [el.scrollTop, el.scrollHeight - el.clientHeight];
             const report = () => reportOffsets({
-              document: position(document.scrollingElement), panel: position(panel.firstElementChild)
+              document: position(document.scrollingElement), panel: position(panel?.firstElementChild ?? document.querySelector('section'))
             });
             addEventListener('load', report);
             addEventListener('scroll', report, true);
@@ -173,7 +174,7 @@ test('native journeys around a fixed panel', async t => {
       context.on('weberror', error => errors.push(error.error().message));
       const url = journey ? new URL('https://journey.test/') : pathToFileURL(file);
       let offsets;
-      if (journey) {
+      if (journey || name === 'native chaining' || name === 'direct wheel beside a nested scroller') {
         await context.route(url.href, route => route.fulfill({ path: file }));
         await context.exposeFunction('reportOffsets', value => { offsets = value; });
       }
@@ -191,6 +192,14 @@ test('native journeys around a fixed panel', async t => {
       }
       assert.equal(last.max, max);
       assert.ok(samples.every(s => s.root === root));
+      if (name === 'native chaining') {
+        assert.deepEqual(offsets.panel, [1, 1]);
+        assert.equal(result.status, 'partial');
+        assert.equal(summarizeOrderedScroll(result).coverage, 'partial');
+        return;
+      }
+      if (name === 'direct wheel beside a nested scroller')
+        assert.deepEqual(offsets, { document: [400, 400], panel: [0, 1] });
       if (name === 'nested' || name === 'wrapped panel') assert.ok(samples.every(s => s.documentY === 0));
       if (journey?.locked || ['blocked', 'dialog', 'locked panel', 'padded page'].includes(name)) {
         assert.equal(result.status, 'partial');

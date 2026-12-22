@@ -8,6 +8,27 @@ import { captureOrderedScroll } from '../src/ordered-scroll.mjs';
 import { sceneSession } from '../src/scene-session.mjs';
 import { captureNarrativeVideo } from '../src/narrative-recording.mjs';
 import { observe } from '../scripts/journey-matrix/observe.mjs';
+import { captureGaps } from '../src/attempt.mjs';
+
+test('one pixel of movement in another root prevents recovery', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mixed-travel-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const html = `<!doctype html><style>
+    body {margin:0} section {height:402px;background:#ddd}
+    aside {position:fixed;top:0;width:100px;height:100px;overflow:auto} div {height:101px}
+  </style><section id="terminal">Tiny travel</section><aside data-root="panel"><div>Panel</div></aside>
+  <script>addEventListener('scroll', () => document.querySelector('aside').scrollTop = 1)</script>`;
+  const { trace, offsets, reached } = await observe(browser, { captureOrderedScroll }, { html }, 'desktop', dir, {
+    bindRoot: page => page.evaluateHandle(() => document.scrollingElement),
+  });
+  assert.deepEqual(offsets, { document: [2, 2], panel: [1, 1] });
+  assert.equal(reached, null);
+  assert.equal(trace.status, 'partial');
+  const run = { status: 'captured', orderedScroll: trace };
+  assert.ok(captureGaps('desktop', run, { fullScroll: true }, { checkOpening: false }).length);
+});
 
 test('short native recordings require a visible terminal even at one or two pixels', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'short-native-'));

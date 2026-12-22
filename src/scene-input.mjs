@@ -5,7 +5,7 @@ function watchSurface(selected) {
   const viewport = getComputedStyle(document.documentElement).overflow === 'visible' ? document.body : doc;
   const roots = [doc];
   for (const el of document.querySelectorAll('body,body *')) {
-    if (el !== doc && el !== viewport && el.scrollHeight > el.clientHeight + 1 && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY))
+    if (el !== doc && el !== viewport && el.scrollHeight > el.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY))
       roots.push(el);
   }
   const owner = el => {
