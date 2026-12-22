@@ -1,5 +1,5 @@
 export const targetSelection = 'bound-v1';
-export const automaticSelection = 'automatic-v3';
+export const automaticSelection = 'automatic-v4';
 
 const overlaps = (a, b) => a.left < b.right && a.right > b.left;
 const contentEdge = f => Math.max(f.line.bottom, f.block?.bottom ?? -Infinity);
@@ -17,11 +17,13 @@ function terminalIndex(candidate) {
 
 function adjacentContinuation(page, app, fragment, content) {
   if (content <= page.box.bottom) return false;
-  if (content > page.box.bottom + page.flowTop || fragment.line.top >= page.box.bottom) return true;
+  if (!overlaps(page.flow, app) || content > page.box.bottom + Math.max(0, page.flow.top) ||
+      fragment.line.top >= page.box.bottom) return true;
   const column = fragment.block ?? fragment.line;
+  if (overlaps(column, app)) return false;
   return page.fragments.some(previous => {
     const region = previous.block ?? previous.line;
-    return !overlaps(region, app) && overlaps(region, column) && region.bottom <= column.top;
+    return previous !== fragment && !overlaps(region, app) && overlaps(region, column);
   });
 }
 
@@ -82,7 +84,8 @@ function validCandidates(candidates) {
   const box = b => b && [b.left,b.right,b.top,b.bottom].every(Number.isFinite) && b.left < b.right && b.top < b.bottom;
   const block = b => box(b) && Number.isFinite(b.padding) && b.padding >= 0 && Number.isFinite(b.border) && b.border >= 0;
   return Array.isArray(candidates) && candidates.length > 0 && candidates.every((c, i) =>
-    box(c?.box) && Number.isFinite(c.flowTop) && Number.isFinite(c.max) && c.max >= 0 && typeof c.secondary === 'boolean' && typeof c.locked === 'boolean' &&
+    box(c?.box) && (i > 0 || [c.flow?.left,c.flow?.right,c.flow?.top].every(Number.isFinite) && c.flow.left < c.flow.right) &&
+    Number.isFinite(c.max) && c.max >= 0 && typeof c.secondary === 'boolean' && typeof c.locked === 'boolean' &&
     (i ? Number.isInteger(c.parent) && c.parent >= 0 && c.parent < i : c.parent === null && !c.secondary) &&
     Array.isArray(c.fragments) && c.fragments.every(f => box(f?.line) && (f.block === null || block(f.block)) &&
       Array.isArray(f.pads) && f.pads.every(p => block(p) && p.padding > 0) &&

@@ -31,7 +31,7 @@ export function inspectScene() {
   const fixed = roots.map(fixedToViewport);
   const candidates = roots.map((el, i) => ({
     box: i ? rect(el) : viewport, max: el.scrollHeight - el.clientHeight,
-    flowTop: i ? rect(el).top : Math.max(0, rect(document.body).top),
+    ...(!i && { flow: rect(document.body) }),
     parent: i ? owner(el.parentElement) : null,
     secondary: i > 0 && secondaryRoot(el),
     locked: i === 0 && ['hidden', 'clip'].includes(viewportStyle.overflowY),
@@ -123,14 +123,21 @@ export function inspectScene() {
   function watch({ selected, terminal }) {
     const root = roots[selected];
     const { node, el, block, pads } = nodes[selected][terminal];
+    function transparentContainer(layer, style) {
+      if (!layer.childElementCount || layer.matches('svg,canvas,video,iframe,object')) return false;
+      if (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none' ||
+          style.boxShadow !== 'none' || style.outlineStyle !== 'none' || style.backdropFilter !== 'none' ||
+          style.filter !== 'none' || style.borderImageSource !== 'none') return false;
+      if (['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(style[`border${side}Width`]))) return false;
+      if (['::before', '::after'].some(pseudo => getComputedStyle(layer, pseudo).content !== 'none')) return false;
+      return ![...layer.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.data.trim());
+    }
     function nonInteractivePaint() {
       const boxes = [];
       for (const layer of document.querySelectorAll('body *')) {
         const style = getComputedStyle(layer);
         if (style.pointerEvents !== 'none' || layer.contains(el) || !visible(layer)) continue;
-        if (style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' &&
-            !layer.matches('img,canvas,video,iframe,svg') &&
-            ![...layer.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.data.trim())) continue;
+        if (transparentContainer(layer, style)) continue;
         boxes.push(rect(layer));
       }
       return (x, y) => boxes.some(b => x >= b.left && x < b.right && y >= b.top && y < b.bottom);
