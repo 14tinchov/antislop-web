@@ -31,6 +31,7 @@ export function inspectScene() {
   const fixed = roots.map(fixedToViewport);
   const candidates = roots.map((el, i) => ({
     box: i ? rect(el) : viewport, max: el.scrollHeight - el.clientHeight,
+    flowTop: i ? rect(el).top : Math.max(0, rect(document.body).top),
     parent: i ? owner(el.parentElement) : null,
     secondary: i > 0 && secondaryRoot(el),
     locked: i === 0 && ['hidden', 'clip'].includes(viewportStyle.overflowY),
@@ -122,18 +123,23 @@ export function inspectScene() {
   function watch({ selected, terminal }) {
     const root = roots[selected];
     const { node, el, block, pads } = nodes[selected][terminal];
-    function lineExposed(line) {
+    function lineVisibility(line) {
       const port = candidates[selected].box;
       const top = Math.max(port.top, line.top, 0), bottom = Math.min(port.bottom, line.bottom, innerHeight);
-      if (bottom <= top) return true;
+      if (bottom <= top) return 'outside';
       const left = Math.max(port.left, line.left, 0), right = Math.min(port.right, line.right, innerWidth);
-      let outsidePanel = false;
+      let cover;
       for (const fraction of [.5, .9, .1, .99, .01]) {
         const hit = document.elementFromPoint(left + (right - left) * fraction, (top + bottom) / 2);
-        if (hit === el) return true;
-        if (!hit || owner(hit) === selected || !candidates[owner(hit)].secondary) outsidePanel = true;
+        if (hit === el) return 'visible';
+        const other = owner(hit);
+        const panel = hit?.closest(secondary) ?? (other && other !== selected ? roots[other] : null);
+        const bounds = panel && rect(panel);
+        const side = bounds && fixedToViewport(panel) && (bounds.left > port.left || bounds.right < port.right);
+        const obstruction = side ? 'panel' : hit && rect(hit).top <= port.top ? 'top' : 'covered';
+        cover = !cover || cover === obstruction ? obstruction : 'covered';
       }
-      return !outsidePanel;
+      return cover;
     }
     function exposed(target, bottom) {
       const y = bottom - 1;
@@ -155,10 +161,11 @@ export function inspectScene() {
       const padded = pads.reduce((last, p) => !last || rect(p).bottom > rect(last).bottom ? p : last, null);
       const edge = padded ? Math.max(content, rect(padded).bottom) : content;
       const observation = { selected, terminal, connected: true, y, max, tops: [line.top], content, edge,
+        lineVisibility: lineVisibility(line),
         mixed: roots.some(other => other !== root && other.scrollTop !== 0) };
       if (y === max) {
         const target = blockBottom >= line.bottom ? block : el;
-        observation.exposed = exposed(edge > content ? padded : target, edge) && lineExposed(line);
+        observation.exposed = exposed(edge > content ? padded : target, edge);
         if (edge > content && content > 0) observation.exposed &&= exposed(target, content);
       }
       return observation;

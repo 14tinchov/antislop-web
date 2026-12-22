@@ -77,6 +77,11 @@ async function verify(fixture, mode, row, ordered) {
       assert.equal(visible, false);
     }
   }
+  if (adjacentJourneys.includes(fixture)) {
+    assert.equal(trace.ownership.inputs.length, 0);
+    assert.deepEqual(offsets, { document: [0, 40], main: [0, 40] });
+    assert.equal(visible, false);
+  }
   if (fixture.bordered) {
     const max = fixture.documentRange;
     assert.deepEqual(offsets.document, [complete ? max : 0, max]);
@@ -112,10 +117,11 @@ async function verify(fixture, mode, row, ordered) {
     const range = fixture.range ?? 448;
     assert.deepEqual(offsets.main, [range, range]);
   }
+  if (fixture === nested) assert.deepEqual(offsets.panel, [0, 0]);
   if (offsets.panel) assert.equal(offsets.panel[0], 0);
 }
 
-async function recovery(orderedScroll, shortTrace, appTrace) {
+async function recovery(orderedScroll, shortTrace, appTrace, headerTrace) {
   const source = join(root, 'source');
   const retry = join(root, 'retry');
   const options = { gestureFrames: false, motionVideo: false, fullScroll: true };
@@ -156,6 +162,12 @@ async function recovery(orderedScroll, shortTrace, appTrace) {
   const valid = await startJourneyAttempt(url, join(root, 'valid-short'), options, source);
   assert.deepEqual((await valid.restore('desktop')).orderedScroll, JSON.parse(JSON.stringify(shortTrace)));
   if (automatic) {
+    const unseen = structuredClone(headerTrace);
+    for (const sample of unseen.ownership.observations) {
+      if (sample.lineVisibility === 'visible') sample.lineVisibility = 'covered';
+    }
+    await reject('unseen-heading', unseen);
+    await reject('obsolete-automatic', { ...shortTrace, targetSelection: 'automatic-v1' });
     const missing = structuredClone(shortTrace);
     delete missing.ownership.selection;
     await reject('missing-selection', missing);
@@ -212,16 +224,46 @@ function changedTerminal(name, change) {
     </script></body>`),
   };
 }
-const automaticNegatives = [
-  {
-    name: 'adjacent-journeys', expected: 'partial',
-    html: `<!doctype html><meta name="viewport" content="width=device-width"><style>
-      body {margin:0;width:50%}
-      section {height:400px} section + section {height:40px}
-      main {position:fixed;inset:0 0 0 50%;overflow:auto}
-      </style><section>Page</section><section>More</section>
-      <main data-root="main"><section>App</section><section id="terminal">End</section></main>`,
-  },
+const adjacentJourneys = [
+  ['adjacent-journeys', ''],
+  ['bordered-adjacent-journeys', 'body > section:first-child {height:399px} body > section + section {border-bottom:1px solid}'],
+].map(([name, css]) => ({
+  name, expected: 'partial',
+  html: `<!doctype html><meta name="viewport" content="width=device-width"><style>
+    body {margin:0;width:50%}
+    section {height:400px} section + section {height:40px}
+    ${css}
+    main {position:fixed;inset:0 0 0 50%;overflow:auto}
+    </style><section>Page</section><section>More</section>
+    <main data-root="main"><section>App</section><section id="terminal">End</section></main>`,
+}));
+const orderedPage = `<!doctype html><meta name="viewport" content="width=device-width"><style>
+  body,h1,h2 {margin:0}
+  section {height:400px;background:#eee}`;
+const orderedMain = `<main data-root="main"><section><h1>First section</h1></section>
+  <section id="terminal"><h2>Final section</h2></section></main>`;
+const nested = {
+  name: 'nested', expected: 'main', range: 400, documentRange: 0,
+  html: `${orderedPage}
+    aside {position:fixed;inset:0 35% 0 0}
+    aside div {height:100%;overflow:auto;overscroll-behavior:contain}
+    main {height:100vh;overflow:auto}
+    </style>${orderedMain}<aside><div data-root="panel">Floating panel</div></aside>`,
+};
+const headerApps = [
+  ['header-over-app', '<header>Title</header>'],
+  ['wrapped-header-over-app', '<div><header>Title</header></div>'],
+].map(([name, header]) => ({
+  name, expected: 'main', range: 448, documentRange: 24,
+  html: `${orderedPage}
+    body {height:100vh;overflow:hidden;padding-bottom:24px}
+    header {height:48px;position:relative;z-index:1}
+    nav {position:fixed;inset:48px auto 0 0;width:80px}
+    main {position:fixed;inset:0 0 0 80px;overflow:auto;padding-top:48px}
+    </style>${header}<nav>Menu</nav>${orderedMain}`,
+}));
+const automaticControls = [
+  ...adjacentJourneys, nested, ...headerApps,
   {
     name: 'centered-shell-title', expected: 'partial',
     html: wrapper.html.replace('<div><header>Application title</header><nav>Sidebar</nav></div>',
@@ -356,16 +398,17 @@ const controls = [
   ...withBorder(400), ...withBorder(40), ...spacedPanels, ...borderOnly, ...wrappedPanels, splitPanel,
   plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
   alignedPanel, offsetPanel, divShell, emptyShell, ...cases, wrappedSidebar,
-  ...(automatic ? automaticNegatives : []),
+  ...(automatic ? automaticControls : []),
 ];
 const failures = [];
-let desktopTrace, shortTrace, appTrace;
+let desktopTrace, shortTrace, appTrace, headerTrace;
 try {
   for (const fixture of controls) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
     if (fixture === borderedPanels[0]) desktopTrace = rows[0].trace;
     if (fixture === shortPage) shortTrace = rows[0].trace;
     if (fixture === wrapper) appTrace = rows[0].trace;
+    if (fixture === headerApps[0]) headerTrace = rows[0].trace;
     const companion = rows[0].trace.status === 'captured' ? rows[0].trace : desktopTrace;
     for (const [i, mode] of modes.entries()) {
       const { trace, offsets, visible } = rows[i];
@@ -378,7 +421,7 @@ try {
     }
   }
   if (failures.length) throw new AggregateError(failures, 'Native journey checks failed');
-  await recovery(desktopTrace, shortTrace, appTrace);
+  await recovery(desktopTrace, shortTrace, appTrace, headerTrace);
 } finally {
   await browser.close();
 }

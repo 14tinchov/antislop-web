@@ -43,8 +43,8 @@ that always returns partial.
 
 Keep the independent review cases separate. These disclosed examples are
 development controls. Replaying history consumes no design revision. Count
-each frozen design revision against the [maintainer's budget](https://github.com/14tinchov/antislop-web/issues/131#issuecomment-7937647880).
-Rounds 11 through 13 cover development. Reserve round 14 for independent blind qualification.
+each frozen design revision against the [maintainer's budget](https://github.com/14tinchov/antislop-web/issues/131#issuecomment-7947853164).
+Rounds 14 through 16 cover development. Reserve round 17 for independent blind qualification.
 
 ## Check native capture and recovery with supplied targets
 
@@ -89,6 +89,11 @@ expose the last section. On the wrapped sidebar, that same document offset
 with the app at 0/448 is a false completion. Accept only a visible last
 section at 448/448 with the document at zero, or a partial result that cannot
 be reused. A recorder that always returns partial fails the short page.
+
+Both adjacent columns must stay at zero when each has its own continuation.
+A border on the document column must not change that decision. A header may
+cover the heading at the end only when the recording shows it earlier.
+The section edge must still be visible beside a fixed side panel.
 
 Run both checks. The supplied targets isolate input and recovery failures
 from selection failures. Neither check enables advanced modes in the public CLI.

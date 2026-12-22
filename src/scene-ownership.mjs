@@ -1,5 +1,5 @@
 export const targetSelection = 'bound-v1';
-export const automaticSelection = 'automatic-v1';
+export const automaticSelection = 'automatic-v2';
 
 const overlaps = (a, b) => a.left < b.right && a.right > b.left;
 const contentEdge = f => Math.max(f.line.bottom, f.block?.bottom ?? -Infinity);
@@ -32,7 +32,7 @@ function documentClaim(page, rival, index) {
     const app = rival.box;
     const above = f.line.bottom <= app.top;
     if (!overlaps(f.line, app)) {
-      if (content > end && (f.line.top >= end || content >= end + page.max)) return 'ambiguous';
+      if (content - page.flowTop > end || f.line.top >= end) return 'ambiguous';
       if (overlaps(block, app) && padded && block.top <= app.top && block.bottom >= end) conflict = true;
       continue;
     }
@@ -72,7 +72,7 @@ function validCandidates(candidates) {
   const box = b => b && [b.left,b.right,b.top,b.bottom].every(Number.isFinite) && b.left < b.right && b.top < b.bottom;
   const block = b => box(b) && Number.isFinite(b.padding) && b.padding >= 0 && Number.isFinite(b.border) && b.border >= 0;
   return Array.isArray(candidates) && candidates.length > 0 && candidates.every((c, i) =>
-    box(c?.box) && Number.isFinite(c.max) && c.max >= 0 && typeof c.secondary === 'boolean' && typeof c.locked === 'boolean' &&
+    box(c?.box) && Number.isFinite(c.flowTop) && Number.isFinite(c.max) && c.max >= 0 && typeof c.secondary === 'boolean' && typeof c.locked === 'boolean' &&
     (i ? Number.isInteger(c.parent) && c.parent >= 0 && c.parent < i : c.parent === null && !c.secondary) &&
     Array.isArray(c.fragments) && c.fragments.every(f => box(f?.line) && (f.block === null || block(f.block)) &&
       Array.isArray(f.pads) && f.pads.every(p => block(p) && p.padding > 0) &&
@@ -88,11 +88,17 @@ function automaticEvidence(o, rows) {
       o.root !== (selected ? 'nested' : 'document')) return false;
   const candidate = selection.candidates[selected], fragment = candidate.fragments[terminal];
   const viewport = selection.candidates[0].box;
+  const last = o.observations.at(-1);
+  if (!last || last.lineVisibility === 'covered') return false;
+  if (last.lineVisibility === 'top' && !o.observations.some(obs => obs?.lineVisibility === 'visible')) return false;
+  if (!o.observations.some(obs => obs?.lineVisibility === 'visible' || obs?.lineVisibility === 'panel')) return false;
+  const top = Math.max(viewport.top, candidate.box.top), bottom = Math.min(viewport.bottom, candidate.box.bottom);
   const matches = obs => obs?.selected === selected && obs.terminal === terminal && obs.max === candidate.max &&
+    ['visible', 'outside', 'panel', 'top', 'covered'].includes(obs.lineVisibility) &&
+    (obs.lineVisibility === 'outside') === (fragment.line.bottom - obs.y <= top || fragment.line.top - obs.y >= bottom) &&
     obs.tops?.length === 1 && obs.tops[0] === fragment.line.top - obs.y &&
     obs.content === contentEdge(fragment) - obs.y && obs.edge === flowEdge(fragment) - obs.y &&
-    (obs.y !== obs.max || obs.edge > Math.max(viewport.top, candidate.box.top) &&
-      obs.edge <= Math.min(viewport.bottom, candidate.box.bottom) && obs.exposed === true);
+    (obs.y !== obs.max || obs.edge > top && obs.edge <= bottom && obs.exposed === true);
   return rows.every((row, i) => row?.viewport?.[0] === viewport.right && row.viewport[1] === viewport.bottom &&
     matches(o.observations[i])) && Array.isArray(o.inputs) && o.inputs.every(input => matches(input?.before));
 }
