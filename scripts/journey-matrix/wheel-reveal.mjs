@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { workspace } from './packages.mjs';
+import { runPairs } from './run-pairs.mjs';
 
 if (!process.argv[2]) throw Error('Pass the installed antislop-web package directory.');
 const cli = resolve(process.argv[2], 'src/cli.mjs');
@@ -86,12 +87,15 @@ try {
   assert.doesNotMatch(prompt, /private-opening|private-next|localhost|127\.0\.0\.1|\.png|captureId|changedFraction|timeOrigin/);
   const destination = reference.trials[1].after.paint;
   assert.notEqual(reference.trials[0].after.paint, destination);
-  for (const [name, trigger, response] of [
-    ['wheel', 'passed', 'passed'], ['timer', 'failed', 'passed'],
-    ['transient', 'failed', 'passed'], ['late', 'unverified', 'unverified'],
-    ['header', 'unverified', 'unverified'],
-    ['covered', 'unverified', 'unverified'],
-  ]) {
+  const variants = [
+    { name: 'wheel', trigger: 'passed', response: 'passed' },
+    { name: 'timer', trigger: 'failed', response: 'passed' },
+    { name: 'transient', trigger: 'failed', response: 'passed' },
+    { name: 'late', trigger: 'unverified', response: 'unverified' },
+    { name: 'header', trigger: 'unverified', response: 'unverified' },
+    { name: 'covered', trigger: 'unverified', response: 'unverified' },
+  ];
+  await runPairs(variants, async ({ name, trigger, response }) => {
     await write(`${name}.html`, scene(name));
     await compare(`${name}.html`, name);
     const { result, trials } = await inspect(name);
@@ -111,7 +115,7 @@ try {
       await run('export-spec', name, '--out', `spec-${name}`);
       assert.doesNotMatch(await read(`spec-${name}/portable-spec.json`), /wheelReveal/);
     }
-  }
+  });
 } finally {
   server.close();
 }
