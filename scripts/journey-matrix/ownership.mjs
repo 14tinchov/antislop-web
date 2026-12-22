@@ -44,6 +44,10 @@ function verify(fixture, mode, row, ordered) {
   const coverage = assessCoverage({ settings, runs: { [profile]: run } }).profiles[profile];
   const phase = narrative ? 'narrativeVideo' : 'orderedScroll';
   const complete = fixture.expected !== 'partial';
+  if (fixture.bordered) {
+    assert.deepEqual(offsets.document, [complete ? 401 : 0, 401]);
+    assert.deepEqual(offsets.panel, [0, 468]);
+  }
   assert.equal(trace.status, complete ? 'captured' : 'partial');
   assert.equal(coverage[phase].status, complete ? 'measured' : 'unverified');
   assert.equal(captureGaps(profile, run, settings).length === 0, complete);
@@ -185,8 +189,12 @@ const splitPanel = {
   html: wrappedPanels[0].html.replace('id="terminal"', '').replace('body {overflow:visible}', 'body {overflow:visible;padding-bottom:200px}')
     .replace('height:400px;padding-bottom:400px', 'height:400px;padding-bottom:200px'),
 };
+const borderedPanels = wrappedPanels.map(fixture => ({
+  ...fixture, name: `bordered-${fixture.name}`, bordered: true,
+  html: fixture.html.replace('id="terminal" style="', 'id="terminal" style="border-bottom:1px solid;'),
+}));
 const controls = [
-  ...wrappedPanels, splitPanel, plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
+  ...borderedPanels, ...wrappedPanels, splitPanel, plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
   alignedPanel, offsetPanel, divShell, emptyShell, ...cases,
 ];
 let shell;
