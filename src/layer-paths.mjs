@@ -138,7 +138,14 @@ export function compareLayerPaths(expected, actual, px) {
         add(`${i + 2}.return.stable`, true, !changed(hold, candidate.samples[i + 2], role, viewport, px), 0);
       }
       for (const key of channels[role]) {
-        add(`${i}.${sample.phase}.${key}`, sample[role][key], candidate.samples[i][role][key], tolerance(key, viewport, px));
+        const property = `${i}.${sample.phase}.${key}`;
+        const before = sample[role][key], after = candidate.samples[i][role][key];
+        const limit = tolerance(key, viewport, px);
+        add(property, before, after, limit);
+        if (i > 0) {
+          add(`${property}.delta`, before - reference.samples[i - 1][role][key],
+            after - candidate.samples[i - 1][role][key], limit);
+        }
       }
     }
   }

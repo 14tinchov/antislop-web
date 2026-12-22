@@ -127,6 +127,27 @@ test('identical endpoints cannot mask a reversed path, swapped onset, shared zoo
   assert.equal(specFor(still, 'desktop').profiles.desktop.layerPaths, undefined);
 });
 
+test('nearby positions cannot hide a missing or opposite reversal', () => {
+  for (const [input, profile, reverse, candidateReverse, margin] of [
+    ['touch', 'mobile', 52, 56, 4],
+    ['wheel', 'desktop', 57, 59, 2],
+  ]) {
+    const path = (hold, back) => {
+      const capture = layers(input);
+      for (const [i, x] of [hold, hold, hold, back, hold].entries()) {
+        capture.orderedScroll.frames[i + 2].rows[0].crop.background.box[0] = x;
+      }
+      return plan(capture, profile);
+    };
+    const checks = compareScroll(path(60, reverse), path(60 - margin, candidateReverse), profile);
+    for (const step of ['reverse', 'return']) {
+      const status = suffix => checks.find(row => row.role === 'background' && row.property.endsWith(`.${step}.${suffix}`))?.status;
+      assert.equal(status('dx'), 'passed');
+      assert.equal(status('dx.delta'), 'failed');
+    }
+  }
+});
+
 test('layer binding abstains on ambiguity, gaps, changed identity, incomparable travel and missing return', () => {
   const expected = plan(layers());
   for (const change of [
