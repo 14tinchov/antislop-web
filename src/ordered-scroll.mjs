@@ -31,7 +31,7 @@ export function sampleChoreography(surface, { panels = [], read } = {}) {
     const css = getComputedStyle(crop);
     if (![css.overflowX, css.overflowY].every(value => value === 'hidden' || value === 'clip')) return;
     const box = bounds(crop);
-    const aperture = { box, parent: id(scene) };
+    const aperture = { box, parent: id(scene), opacity: Number(css.opacity) };
     if (scene.childElementCount > 128) return aperture;
     let background;
     for (const sibling of scene.children) {
@@ -44,8 +44,7 @@ export function sampleChoreography(surface, { panels = [], read } = {}) {
       if (style.visibility === 'hidden' || Number(style.opacity) <= .01 || z > 0 ||
           (!z && !(sibling.compareDocumentPosition(crop) & Node.DOCUMENT_POSITION_FOLLOWING))) continue;
       if (background) return aperture;
-      const transformed = style.transform !== 'none' || style.translate !== 'none' || style.scale !== 'none';
-      background = { id: id(sibling), transformed, ...(!transformed && { box: [x, y, w, h] }) };
+      background = { id: id(sibling), box: [x, y, w, h], opacity: Number(style.opacity) };
     }
     if (background) return { ...aperture, background };
   }

@@ -2,14 +2,23 @@ import { isDeepStrictEqual } from 'node:util';
 import { matrixMotion } from './animation-architecture.mjs';
 
 const roles = ['foreground', 'crop', 'background'];
-const dimensions = ['dx', 'dy', 'width', 'height'];
+const dimensions = ['dx', 'dy', 'width', 'height', 'opacity'];
 const channels = { foreground: [...dimensions, 'scaleX', 'scaleY'], crop: dimensions, background: dimensions };
 const round = n => Math.round(n * 1e6) / 1e6;
 const box = b => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[2] > 0 && b[3] > 0;
 const exact = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
   Object.keys(obj).length === keys.length && keys.every(key => Object.hasOwn(obj, key));
-const tolerance = (key, viewport, px) => key.startsWith('scale') ? .01 :
-  px / viewport[key === 'dx' || key === 'width' ? 0 : 1] + 1e-6;
+function tolerance(key, viewport, px) {
+  if (key === 'opacity') return px / 100;
+  if (key.startsWith('scale')) return .01;
+  return px / viewport[key === 'dx' || key === 'width' ? 0 : 1] + 1e-6;
+}
+
+function validChannel(key, value) {
+  if (!Number.isFinite(value) || Math.abs(value) > 256) return false;
+  if (key === 'opacity') return value >= 0 && value <= 1;
+  return key === 'dx' || key === 'dy' || value > 0;
+}
 
 function changed(a, b, role, viewport, px) {
   return channels[role].some(key => Math.abs(a[role][key] - b[role][key]) > tolerance(key, viewport, px));
@@ -20,7 +29,7 @@ function onsets(samples, extent, viewport, px) {
     const index = samples.findIndex(s => s.phase === 'forward' && channels[role].some(key => {
       const limit = tolerance(key, viewport, px);
       const delta = s[role][key] - samples[0][role][key];
-      return Math.abs(delta) > limit && (key !== 'dy' || Math.abs(delta + s.progress * extent) > limit);
+      return key !== 'opacity' && Math.abs(delta) > limit && (key !== 'dy' || Math.abs(delta + s.progress * extent) > limit);
     }));
     return [role, index < 0 ? null : index];
   }));
@@ -54,8 +63,7 @@ export function validLayerPaths(paths, viewport, name) {
   if (!Array.isArray(samples) || !samples.length || samples.length > 256 ||
       !samples.every(s => exact(s, ['phase', 'progress', ...roles]) && Number.isFinite(s.progress) &&
         s.progress >= 0 && s.progress <= 1 && roles.every(role => exact(s[role], channels[role]) &&
-          channels[role].every(key => Number.isFinite(s[role][key]) && Math.abs(s[role][key]) <= 256 &&
-            (key === 'dx' || key === 'dy' || s[role][key] > 0))))) return false;
+          channels[role].every(key => validChannel(key, s[role][key]))))) return false;
   const px = name === 'desktop' ? 2 : 4;
   if (!comparable(samples, paths.extent * viewport[1]) || !isDeepStrictEqual(onset, onsets(samples, paths.extent, viewport, px)) ||
       onset.foreground === null || onset.background === null) return false;
@@ -72,7 +80,7 @@ export function projectLayerPaths(trace, journey) {
   const { viewport, max } = frames[0];
   const [w, h] = viewport;
   const samples = [];
-  let binding, first, transformed = false;
+  let binding, first;
   for (const [i, frame] of frames.entries()) {
     if ((frame.phase === 'return' && (frame.input <= 0 || frame.input !== -frames[i - 1]?.input)) ||
         (frame.phase === 'forward' && !(frame.input > 0))) return unverified;
@@ -84,16 +92,14 @@ export function projectLayerPaths(trace, journey) {
         (binding && !isDeepStrictEqual(ids, binding))) return unverified;
     const siblings = frame.rows.filter(row => row.id === background.id);
     if (siblings.length > 1 || (siblings.length && siblings[0].parent !== crop.parent)) return unverified;
-    const backgroundBox = background.transformed ? siblings[0]?.box : background.box;
-    if (![image.box, crop.box, backgroundBox].every(box)) return unverified;
+    const elements = { foreground: image, crop, background };
+    if (roles.some(role => !box(elements[role].box) || !Number.isFinite(elements[role].opacity))) return unverified;
     binding = ids;
-    transformed ||= background.transformed === true;
-    const boxes = { foreground: image.box, crop: crop.box, background: backgroundBox };
-    first ??= boxes;
+    first ??= elements;
     const sample = { phase: frame.phase, progress: round(frame.y / max) };
     for (const role of roles) {
-      const [x, y, width, height] = boxes[role], [left, top, initialWidth, initialHeight] = first[role];
-      sample[role] = { dx: round((x - left + (width - initialWidth) / 2) / w),
+      const [x, y, width, height] = elements[role].box, [left, top, initialWidth, initialHeight] = first[role].box;
+      sample[role] = { opacity: elements[role].opacity, dx: round((x - left + (width - initialWidth) / 2) / w),
         dy: round((y - top + (height - initialHeight) / 2) / h), width: round(width / w), height: round(height / h) };
     }
     const motion = matrixMotion(image);
@@ -106,7 +112,7 @@ export function projectLayerPaths(trace, journey) {
   const extent = round(max / h);
   const onset = onsets(samples, extent, viewport, name === 'desktop' ? 2 : 4);
   const layerPaths = { input: inputMethod, extent, samples, onset };
-  return { layerPaths, verified: transformed && validLayerPaths(layerPaths, viewport, name) };
+  return { layerPaths, verified: validLayerPaths(layerPaths, viewport, name) };
 }
 
 export function compareLayerPaths(expected, actual, px) {
@@ -123,9 +129,14 @@ export function compareLayerPaths(expected, actual, px) {
   for (const role of roles) {
     const add = (property, before, after, limit) => rows.push({ phase: 'scroll', role,
       property: `layerPaths.${property}`, expected: before, actual: after, tolerance: limit,
-      status: before === after || (before !== null && after !== null && Math.abs(before - after) <= limit) ? 'passed' : 'failed' });
+      status: before === after || (Number.isFinite(before) && Number.isFinite(after) && Math.abs(before - after) <= limit) ? 'passed' : 'failed' });
     add('onset', reference.onset[role], candidate.onset[role], 0);
     for (const [i, sample] of reference.samples.entries()) {
+      if (sample.phase === 'hold') {
+        const hold = candidate.samples[i];
+        add(`${i}.hold.stable`, true, !changed(hold, candidate.samples[i - 1], role, viewport, px), 0);
+        add(`${i + 2}.return.stable`, true, !changed(hold, candidate.samples[i + 2], role, viewport, px), 0);
+      }
       for (const key of channels[role]) {
         add(`${i}.${sample.phase}.${key}`, sample[role][key], candidate.samples[i][role][key], tolerance(key, viewport, px));
       }

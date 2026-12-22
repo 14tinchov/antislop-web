@@ -42,7 +42,9 @@ test('Chromium samples a static aperture separately from an internal zoom and a 
     ['hold', 200], ['reverse', 80], ['return', 200], ['forward', 400], ['end', 400]]) {
     await page.evaluate(y => {
       scrollTo(0, y);
-      document.querySelector('div').style.transform = `translateX(${-y / 4}px)`;
+      const background = document.querySelector('div');
+      background.style.width = '100%';
+      background.style.left = `${-y / 4}px`;
       document.querySelector('img').style.scale = 1 + Math.max(0, y - 80) / 400;
     }, y);
     const data = await page.evaluate(sampleChoreography);

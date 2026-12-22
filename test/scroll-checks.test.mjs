@@ -34,8 +34,8 @@ function layers(input = 'wheel', node = 1) {
   for (const [i, frame] of frames.entries()) {
     frame.id = i;
     const x = Math.max(0, frame.y - 120) / 3, scale = 1 + x / 200;
-    const background = { id: node + 3, box: [-frame.y / 4, 0, 600, 450], transformed: true };
-    const crop = { parent: node + 2, box: [120, 120, 140, 100], background };
+    const background = { id: node + 3, box: [-frame.y / 4, 0, 600, 450], opacity: 1 };
+    const crop = { parent: node + 2, box: [120, 120, 140, 100], background, opacity: 1 };
     frame.rows = [
       { ...frame.rows[0], tag: 'img', parent: node + 1, crop, transform: `matrix(${scale},0,0,${scale},${x},0)`,
         box: [90 + x - (scale - 1) * 100, 170 - scale * 80, 200 * scale, 160 * scale] },
@@ -97,6 +97,11 @@ test('identical endpoints cannot mask a reversed path, swapped onset, shared zoo
     ['foreground', 'forward.scaleX', rows => rows[2].transform = 'none'],
     ['foreground', 'hold.dy', rows => rows[4].box[1] += 40],
     ['background', 'reverse.dx', rows => rows[5].crop.background.box[0] = -60],
+    ['background', 'reverse.opacity', rows => rows[5].crop.background.opacity = .1],
+    ['background', 'return.stable', rows => {
+      rows[4].crop.background.box[0] += 2;
+      rows[6].crop.background.box[0] -= 2;
+    }],
     ['foreground', 'return.dx', rows => rows[6].box[0] += 30],
   ]) {
     const candidate = layers();
@@ -112,14 +117,12 @@ test('identical endpoints cannot mask a reversed path, swapped onset, shared zoo
   for (const frame of still.orderedScroll.frames) {
     const { background } = frame.rows[0].crop;
     background.box[0] = 0;
-    background.transformed = false;
   }
   assert.equal(specFor(still, 'desktop').profiles.desktop.layerPaths, undefined);
   assert.ok(compareScroll(expected, plan(still), 'desktop').some(row => row.role === 'background' && row.status === 'failed'));
   for (const frame of still.orderedScroll.frames) {
     const { background } = frame.rows[0].crop;
     background.box[1] = -frame.y;
-    background.transformed = true;
   }
   assert.equal(specFor(still, 'desktop').profiles.desktop.layerPaths, undefined);
 });
@@ -130,7 +133,7 @@ test('layer binding abstains on ambiguity, gaps, changed identity, incomparable 
     frames => frames[2].rows.push({ ...frames[2].rows[0], id: 90 }),
     frames => delete frames[1].rows[0].crop,
     frames => delete frames[2].rows[0].crop.background,
-    frames => frames[5].rows.pop(),
+    frames => delete frames[5].rows[0].crop.background.box,
     frames => frames[2].rows[0].crop.background.id++,
     frames => frames[2].id++,
     frames => frames[4].root = 'nested',
