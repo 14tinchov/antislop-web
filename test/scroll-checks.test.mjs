@@ -155,6 +155,31 @@ test('a shared mobile zoom cannot approximate two distinct projected scales', ()
   assert.ok(checks.some(row => row.property.includes('forward') && row.status === 'failed'), 'shared zoom passed');
 });
 
+test('shared motion cannot erase a relative reversal within individual mobile tolerances', () => {
+  function scene(independent) {
+    const capture = layers('touch');
+    for (const [i, frame] of capture.orderedScroll.frames.entries()) {
+      const [image] = frame.rows;
+      const direction = independent && i >= 2 && i <= 6 ? (i === 5 ? -1 : 1) : 0;
+      const size = 180 + frame.y / 10;
+      const center = 140 + frame.y / 5;
+      const bounds = sign => {
+        const width = size + sign * direction * .72;
+        return [center + sign * direction * 1.9 - width / 2, 80, width, 160];
+      };
+      image.box = bounds(1);
+      image.crop.background.box = bounds(-1);
+    }
+    return plan(capture, 'mobile');
+  }
+  const checks = compareScroll(scene(true), scene(false), 'mobile');
+  for (const key of ['dx', 'width']) {
+    const prefix = `.reverse.relativeTo.foreground.${key}`;
+    assert.equal(checks.find(row => row.property.endsWith(prefix))?.status, 'passed');
+    assert.equal(checks.find(row => row.property.endsWith(`${prefix}.delta`))?.status, 'failed');
+  }
+});
+
 test('nearby positions cannot hide a missing or opposite reversal', () => {
   for (const [input, profile, reverse, candidateReverse, margin] of [
     ['touch', 'mobile', 52, 56, 4],

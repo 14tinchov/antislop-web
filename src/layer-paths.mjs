@@ -149,11 +149,22 @@ export function compareLayerPaths(expected, actual, px) {
       status: before === after || (Number.isFinite(before) && Number.isFinite(after) && Math.abs(before - after) <= limit) ? 'passed' : 'failed' });
     add('onset', reference.onset[role], candidate.onset[role], 0);
     for (const [i, sample] of reference.samples.entries()) {
+      function compareChannel(key, limit, read) {
+        const property = `${i}.${sample.phase}.${key}`;
+        const before = read(reference, i), after = read(candidate, i);
+        add(property, before, after, limit);
+        if (i > 0) {
+          add(`${property}.delta`, before - read(reference, i - 1), after - read(candidate, i - 1), limit);
+        }
+        if (sample.phase === 'return') {
+          add(`${property}.fromHold`, before - read(reference, i - 2), after - read(candidate, i - 2), limit);
+        }
+      }
       for (const anchor of anchors[role]) {
         for (const key of ['dx', 'dy', 'width', 'height']) {
           const scale = key === 'width' || key === 'height';
-          add(`${i}.${sample.phase}.relativeTo.${anchor}.${key}`, relative(reference, i, role, anchor, key),
-            relative(candidate, i, role, anchor, key), scale ? .01 : tolerance(key, viewport, px));
+          compareChannel(`relativeTo.${anchor}.${key}`, scale ? .01 : tolerance(key, viewport, px),
+            (paths, index) => relative(paths, index, role, anchor, key));
         }
       }
       if (sample.phase === 'hold') {
@@ -162,14 +173,7 @@ export function compareLayerPaths(expected, actual, px) {
         add(`${i + 2}.return.stable`, true, !changed(hold, candidate.samples[i + 2], role, viewport, px), 0);
       }
       for (const key of channels[role]) {
-        const property = `${i}.${sample.phase}.${key}`;
-        const before = sample[role][key], after = candidate.samples[i][role][key];
-        const limit = tolerance(key, viewport, px);
-        add(property, before, after, limit);
-        if (i > 0) {
-          add(`${property}.delta`, before - reference.samples[i - 1][role][key],
-            after - candidate.samples[i - 1][role][key], limit);
-        }
+        compareChannel(key, tolerance(key, viewport, px), (paths, index) => paths.samples[index][role][key]);
       }
     }
   }
