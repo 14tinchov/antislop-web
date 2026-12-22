@@ -8,7 +8,7 @@ import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 import { captureGaps } from '../src/attempt.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { documentTravel } from '../scripts/journey-matrix/evidence.mjs';
-import { scrollPlan } from '../src/scroll-checks.mjs';
+import { compareScroll, scrollPlan } from '../src/scroll-checks.mjs';
 
 function capture(rate = 1) {
   const samples = [['opening',0], ['forward',200], ['settled',200], ['hold',200], ['reverse',0], ['return',200], ['forward',400], ['end',400]];
@@ -58,8 +58,23 @@ test('Chromium samples a static aperture separately from an internal zoom and a 
   assert.equal(paths.samples[4].foreground.scaleX, 1.3);
   assert.equal(paths.samples[4].crop.width, .25);
   assert.deepEqual(summarizeOrderedScroll(trace).architecture.layerPaths, paths);
+  const expected = scrollPlan({ orderedScroll: trace }, 'desktop');
   await page.evaluate(() => {
     const background = document.querySelector('div');
+    background.style.left = '100px';
+    background.style.width = '200px';
+    background.style.scale = '.75';
+    document.querySelector('img').style.scale = '.75';
+  });
+  const reverse = frames[5].rows;
+  frames[5].rows = (await page.evaluate(sampleChoreography)).rows;
+  const candidate = scrollPlan({ orderedScroll: trace }, 'desktop');
+  assert.ok(compareScroll(expected, candidate, 'desktop').some(row =>
+    row.role === 'background' && row.property.endsWith('reverse.width') && row.status === 'failed'));
+  frames[5].rows = reverse;
+  await page.evaluate(() => {
+    const background = document.querySelector('div');
+    background.style.scale = '1';
     background.after(background.cloneNode());
   });
   frames.at(-1).rows = (await page.evaluate(sampleChoreography)).rows;

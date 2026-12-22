@@ -22,6 +22,7 @@ export function sampleChoreography(surface, { panels = [], read } = {}) {
   state.root = surface?.isConnected ? surface : root;
   const classes = state.classes ??= new Map();
   const apertureCandidates = state.apertureCandidates ??= new WeakSet();
+  const backgrounds = state.backgrounds ??= new WeakMap();
   const classIds = el => [...el.classList].slice(0, 20).map(name => { if (!classes.has(name)) classes.set(name, classes.size + 1); return classes.get(name); });
   const id = el => { if (!state.ids.has(el)) state.ids.set(el, ++state.next); return state.ids.get(el); };
   const bounds = el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(round); };
@@ -37,16 +38,20 @@ export function sampleChoreography(surface, { panels = [], read } = {}) {
     for (const sibling of scene.children) {
       if (sibling === crop || sibling.localName !== 'div' || !editorial(sibling) || sibling.textContent.trim()) continue;
       const [x, y, w, h] = bounds(sibling);
-      if (w <= innerWidth * .2 || h <= innerHeight * .12 || x + w <= box[0] || y + h <= box[1] ||
-          x >= box[0] + box[2] || y >= box[1] + box[3]) continue;
+      const bound = backgrounds.get(crop) === sibling;
+      if (w <= 0 || h <= 0) continue;
+      if (!bound && (w <= innerWidth * .2 || h <= innerHeight * .12 || x + w <= box[0] || y + h <= box[1] ||
+          x >= box[0] + box[2] || y >= box[1] + box[3])) continue;
       const style = getComputedStyle(sibling);
       const z = (Number(style.zIndex) || 0) - (Number(css.zIndex) || 0);
-      if (style.visibility === 'hidden' || Number(style.opacity) <= .01 || z > 0 ||
+      if (style.visibility === 'hidden' || (!bound && Number(style.opacity) <= .01) || z > 0 ||
           (!z && !(sibling.compareDocumentPosition(crop) & Node.DOCUMENT_POSITION_FOLLOWING))) continue;
       if (background) return aperture;
-      background = { id: id(sibling), box: [x, y, w, h], opacity: Number(style.opacity) };
+      background = sibling;
     }
-    if (background) return { ...aperture, background };
+    if (!background) return;
+    backgrounds.set(crop, background);
+    return { ...aperture, background: { id: id(background), box: bounds(background), opacity: Number(getComputedStyle(background).opacity) } };
   }
   const rows = [], detailRows = [], supplementalRows = [];
   const stageFacts = new Map();
