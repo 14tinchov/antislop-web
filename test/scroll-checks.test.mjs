@@ -97,6 +97,19 @@ test('wheel and touch comparisons apply their own pixel tolerance', () => {
   }
 });
 
+test('different swipe distances leave the effect unverified even when the endpoint matches', () => {
+  const candidate = run('touch');
+  const trace = candidate.orderedScroll;
+  const frame = trace.frames[1];
+  frame.y += 24;
+  frame.rows[0].box[0] += 12;
+  Object.assign(trace, documentTravel(trace.frames));
+  const checks = compareScroll(plan(run('touch'), 'mobile'), plan(candidate, 'mobile'), 'mobile');
+  assert.equal(checks.find(row => row.property === 'travel').status, 'passed');
+  assert.equal(checks.find(row => row.property === 'frame1.forward').status, 'unverified');
+  assert.deepEqual(checks.filter(row => row.status === 'failed'), []);
+});
+
 test('the transition into a hold and the final settle cannot hide an excursion', () => {
   const candidate = run();
   for (const frame of candidate.orderedScroll.frames.slice(2, -1)) frame.rows[0].box[0] += 100;

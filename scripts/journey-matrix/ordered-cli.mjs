@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { workspace } from './packages.mjs';
 
 if (!process.argv[2]) throw Error('Pass the installed antislop-web package directory.');
@@ -62,7 +62,18 @@ async function damageCheckpoint() {
   const file = 'desktop-run.json';
   const snapshot = await json(`reference/${file}`);
   const trace = snapshot.run.orderedScroll;
-  trace.frames.at(-1).y = 0;
+  const reverse = trace.frames.findIndex(frame => frame.phase === 'reverse');
+  assert.ok(reverse > 0);
+  const command = trace.frames.slice(0, reverse + 1).filter(frame => frame.input).length;
+  const saved = JSON.parse(gunzipSync(await readFile(join(cwd, 'reference/evidence.json.gz'))));
+  const { ownership } = saved.runs.desktop.orderedScroll;
+  ownership.inputs[command - 1].before = ownership.observations[0];
+  await mkdir(join(cwd, 'false-reverse'));
+  await write('false-reverse/evidence.json.gz', gzipSync(JSON.stringify(saved)));
+  await assert.rejects(run('export-spec', 'false-reverse', '--out', 'invalid-design'),
+    { code: 1, stderr: /Unverified ordered scroll for desktop/ });
+  trace.frames[reverse + 1].input = 0;
+  trace.ownership.inputs.splice(command, 1);
   const bytes = JSON.stringify(snapshot);
   await write(`reference/${file}`, bytes);
   assert.equal(manifest.profiles.desktop.eligible, true);
@@ -100,7 +111,10 @@ try {
   const reused = await check('holdout');
   for (const profile of profiles) {
     const scroll = row => row.profile === profile && row.phase === 'scroll';
-    assert.ok(equivalent.filter(scroll).some(row => row.status === 'passed'), profile);
+    const checks = equivalent.filter(scroll);
+    assert.deepEqual(checks.filter(row => row.status === 'failed'), []);
+    assert.ok(checks.some(row => row.status === 'passed' &&
+      (profile === 'desktop' ? row.property.endsWith('motion.dx') : row.property === 'travel')), profile);
     assert.ok(!reused.filter(scroll).some(row => row.status === 'passed'), profile);
   }
   await run('analyze', 'reference', '--no-model', '--out', 'analysis');

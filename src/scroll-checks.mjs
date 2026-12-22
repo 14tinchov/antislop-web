@@ -71,7 +71,7 @@ export function scrollPlan(run, profile) {
     i += cycle.length - 1;
   }
   return { input: journey.inputMethod, consent: trace.consent.status, root, viewport: [...viewport],
-    path: frames.map(f => [f.phase, f.input]), ...(cycles ? { segments } : { travel: frames.at(-1).y, segments: [] }) };
+    path: frames.map(f => [f.phase, f.input]), travel: frames.at(-1).y, segments: cycles ? segments : [] };
 }
 
 function unverified(reason, role = 'viewport', property = 'journey') {
@@ -91,16 +91,16 @@ function displacement({ offsets, raw }, role, from, to) {
 export function compareScroll(expected, actual, profile) {
   const limits = profiles[profile];
   if (!expected || !actual || !limits || expected.input !== limits.input || actual.input !== limits.input ||
-      expected.consent !== actual.consent || expected.root !== actual.root || !isDeepStrictEqual(expected.viewport, actual.viewport) ||
-      !isDeepStrictEqual(expected.path, actual.path)) {
+      expected.consent !== actual.consent || expected.root !== actual.root || !isDeepStrictEqual(expected.viewport, actual.viewport)) {
     return [unverified('Missing traversal or different scroll inputs')];
   }
-  if (expected.travel !== undefined && actual.travel !== undefined) {
-    return [{ phase: 'scroll', role: 'viewport', property: 'travel', expected: expected.travel, actual: actual.travel,
-      tolerance: limits.px, status: Math.abs(expected.travel - actual.travel) <= limits.px ? 'passed' : 'failed' },
-      unverified('No reversal cycle to establish an effect')];
-  }
   const checks = [];
+  if (expected.input === 'touch' || !expected.segments.length) {
+    checks.push({ phase: 'scroll', role: 'viewport', property: 'travel', expected: expected.travel, actual: actual.travel,
+      tolerance: limits.px, status: Math.abs(expected.travel - actual.travel) <= limits.px ? 'passed' : 'failed' });
+  }
+  if (!isDeepStrictEqual(expected.path, actual.path)) return [...checks, unverified('Different scroll inputs')];
+  if (!expected.segments.length) return [...checks, unverified('No reversal cycle to establish an effect')];
   for (const [i, source] of expected.segments.entries()) {
     const target = actual.segments[i];
     const { prefix } = source;
@@ -120,6 +120,11 @@ export function compareScroll(expected, actual, profile) {
       for (const [step, from, to] of steps) {
         const before = displacement(source, role, from, to);
         const after = displacement(target, role, from, to);
+        if (expected.input === 'touch' && (Math.abs(before.scrollDy - after.scrollDy) > limits.px ||
+            [from, to].some(i => Math.abs(source.offsets[i] - target.offsets[i]) > limits.px))) {
+          checks.push(unverified('Different touch travel', role, `${prefix}.${step}`));
+          continue;
+        }
         for (const [key, value] of Object.entries(before)) {
           const property = `${prefix}.${step}.${key}`;
           if (value === null || after[key] === null) {

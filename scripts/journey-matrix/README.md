@@ -89,7 +89,7 @@ The loopback server serves a short document and a moving heading. Compare
 the default HTML visit count with the core build. Both ordered profiles must
 reach the final section. The independent capture must verify the candidate
 but cannot verify itself. The script checks the portable handoff and changes
-the last desktop offset with a matching file hash. Only desktop should run
+the desktop return input with a matching file hash. Only desktop should run
 again. The final resume runs with the server closed.
 
 ## Check automatic selection

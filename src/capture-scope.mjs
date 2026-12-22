@@ -46,7 +46,20 @@ function orderedGap(name, run, viewport) {
       !viewport || !isDeepStrictEqual(run.viewport, viewport)) return 'unverified-target';
   if (!Array.isArray(trace.frames) || trace.frames.length > 256 || !trace.frames.every(validFrame)) return 'incomplete';
   if (trace.frames.some(frame => !Number.isFinite(frame.documentY))) return 'unverified-target';
-  return traversalGap(trace, { requestedViewport: viewport });
+  const gap = traversalGap(trace, { requestedViewport: viewport });
+  if (gap) return gap;
+  let command = 0;
+  for (const [i, frame] of trace.frames.entries()) {
+    const previous = trace.frames[i - 1];
+    const action = frame.input ? trace.ownership.inputs[command++] : null;
+    if (frame.phase === 'reverse') {
+      if (previous?.phase !== 'hold' || previous.y === 0 || action.before.y !== previous.y ||
+          trace.frames[i + 1]?.phase !== 'return') return 'unverified-reversal';
+    }
+    if (frame.phase === 'return' && previous?.phase === 'reverse') {
+      if (frame.input !== -previous.input || action.before.y !== previous.y) return 'unverified-return';
+    } else if (frame.phase === 'return' && frame.input !== 0) return 'unverified-return';
+  }
 }
 
 export function filterUnverifiedJourneys(evidence) {
