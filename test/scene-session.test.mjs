@@ -6,6 +6,29 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { captureOrderedScroll } from '../src/ordered-scroll.mjs';
 import { sceneSession } from '../src/scene-session.mjs';
+import { captureNarrativeVideo } from '../src/narrative-recording.mjs';
+import { observe } from '../scripts/journey-matrix/observe.mjs';
+
+test('short native recordings require a visible terminal even at one or two pixels', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'short-native-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  for (const range of [1, 2]) for (const covered of [false, true]) {
+    const html = `<!doctype html><style>
+      body {margin:0} section {height:${400 + range}px;background:#ddd}
+      aside {position:fixed;bottom:0;width:100%;height:10px;background:#aaa}
+    </style><section id="terminal">Short page</section>${covered ? '<aside></aside>' : ''}`;
+    const { trace, visible, offsets } = await observe(browser, { captureNarrativeVideo }, { html }, 'narrative', dir, {
+      bindRoot: page => page.evaluateHandle(() => document.scrollingElement),
+    });
+    assert.deepEqual(offsets.document, [range, range]);
+    assert.equal(visible, !covered);
+    assert.equal(trace.coverage.coordinate, 'native');
+    assert.equal(trace.coverage.complete, !covered);
+    assert.equal(trace.status, covered ? 'partial' : 'captured');
+  }
+});
 
 test('without paint, pending touch settles before the next input decision', async () => {
   const position = y => ({ y, max: 448, connected: true, mixed: false, tops: [-y] });

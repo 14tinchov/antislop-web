@@ -7,6 +7,8 @@ import { sceneTarget, stalledInput } from './scene-input.mjs';
 import { finishOwnership, targetSelection } from './scene-ownership.mjs';
 import { sceneSession } from './scene-session.mjs';
 
+const stationaryRoot = sample => sample.max === 0 && sample.y === 0;
+
 export function narrativeCoverage(samples, inputs, viewport, termination) {
   const first = samples[0], last = samples.at(-1);
   const deltas = samples.slice(1).map((sample, i) => sample.y - samples[i].y);
@@ -19,7 +21,7 @@ export function narrativeCoverage(samples, inputs, viewport, termination) {
     maxForwardGap <= viewport[1] && inputs.every(input => input.delta > 0);
   const eligible = new Set(samples.flatMap(s => (s.regions ?? []).map(r => r.id)));
   const visited = new Set(samples.flatMap(s => (s.regions ?? []).filter(r => r.visible).map(r => r.id)));
-  const virtual = samples.length > 1 && samples.every(s => s.max <= 2 && Math.abs(s.y) <= 2);
+  const virtual = samples.length > 1 && samples.every(stationaryRoot);
   const virtualComplete = virtual && termination === 'footer-observed' && eligible.size > 1 &&
     visited.size === eligible.size && !viewportDrift && !rootChanged && inputs.length > 0 && inputs.every(i => i.delta > 0);
   return { complete: nativeComplete || virtualComplete, coordinate: virtual ? 'visual-regions' : 'native',
@@ -70,7 +72,7 @@ export async function captureNarrativeVideo(context, target, out, {
     surface = await sceneTarget(page, x, y, bindRoot);
     const cdp = await context.newCDPSession(page);
     let previous = await sample(), stalls = 0, footerHits = 0, checked = samples.length;
-    const virtual = previous.max === 0 && surface.ownership.binding === 'supplied';
+    const virtual = stationaryRoot(previous) && surface.ownership.binding === 'supplied';
     let requested = previous.y;
     session = sceneSession(page, surface, { cdp, virtualPoint: virtual ? { x, y } : undefined,
       onInput: delta => inputs.push({ ms: Math.round(performance.now() - start), delta }) });
