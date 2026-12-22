@@ -9,6 +9,7 @@ import { probePaintedInteraction } from './animation-painted-probe.mjs';
 import { sceneTarget, stalledInput } from './scene-input.mjs';
 import { finishOwnership } from './scene-ownership.mjs';
 import { sceneSession } from './scene-session.mjs';
+import { journeyTiming } from './scroll-journey.mjs';
 import { startMotionRecording } from './motion-recording.mjs';
 import { observeEntry } from './entry-availability.mjs';
 const { PNG } = pngjs;
@@ -176,7 +177,7 @@ function apparentPaintGroups(frame) {
   return [...new Set(result)];
 }
 
-export async function captureOrderedScroll(context, target, out, profile, { settleMs = 2900, screenshotTimeoutMs = 8000, maxGestures = 64, gestureWaitMs = 450, recordMotion = false, bindRoot } = {}) {
+export async function captureOrderedScroll(context, target, out, profile, { settleMs = 2900, screenshotTimeoutMs = 8000, maxGestures = 64, gestureWaitMs = journeyTiming.gestureMs, recordMotion = false, bindRoot } = {}) {
   const page = await context.newPage();
   const recording = recordMotion ? await startMotionRecording(context,page,out,profile) : null;
   const frames = [];
@@ -238,8 +239,8 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       for (let n=0;n<16;n++) {
         const y=await page.evaluate(()=>window.__antislopOrderedScroll?.root?.scrollTop ?? (document.scrollingElement ?? document.documentElement).scrollTop);
         stable=last!==null && Math.abs(y-last)<1?stable+1:0;last=y;
-        if(stable>=3)return true;
-        await page.waitForTimeout(120);
+        if(stable>=journeyTiming.stableSamples)return true;
+        await page.waitForTimeout(journeyTiming.settleMs);
       }
       return false;
     };
@@ -269,8 +270,8 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       if (targeted) paintProbes.add(newPaint);
       if ((targeted || i%5===4) && current.y>height*.3 && current.y<current.max-height*.2) {
         const stable=await settle(); const settled=await sample('settled',0,true); settled.stability=stable;
-        recording?.event('hold-start',{durationMs:500});
-        await page.waitForTimeout(500); current=await sample('hold',0,true);
+        recording?.event('hold-start',{durationMs:journeyTiming.holdMs});
+        await page.waitForTimeout(journeyTiming.holdMs); current=await sample('hold',0,true);
         const back=-Math.round(targeted ? Math.max(height*.08,delta*.5) : height*.12);
         if (!await gesture(back)) break;
         await sample('reverse',back,true);

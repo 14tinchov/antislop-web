@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { automaticSelection } from './scene-ownership.mjs';
 import { validFrame } from './scroll-checks.mjs';
-import { scrollJourney, traversalGap } from './scroll-journey.mjs';
+import { journeyTiming, scrollJourney, traversalGap } from './scroll-journey.mjs';
 
 const inputs = { desktop: 'wheel', mobile: 'touch' };
 const videoFields = new Set(['motionVideo', 'narrativeVideo', 'recordMotion', 'recordVideo']);
@@ -49,6 +49,15 @@ const nextPhases = {
   end: [],
 };
 
+const clockToleranceMs = 2;
+
+function minimumDelay(frame) {
+  if (frame.input) return journeyTiming.gestureMs;
+  if (frame.phase === 'hold') return journeyTiming.holdMs;
+  if (frame.phase === 'settled') return journeyTiming.settleMs * journeyTiming.stableSamples;
+  return 0;
+}
+
 function replayGap({ frames, ownership, paintedInteractions }) {
   let command = 0;
   let clock = -1;
@@ -56,7 +65,10 @@ function replayGap({ frames, ownership, paintedInteractions }) {
     const previous = frames[i - 1];
     if (previous && !nextPhases[previous.phase].includes(frame.phase)) return 'invalid-phase';
     if (!Number.isFinite(frame.clock) || frame.clock < 0 || frame.clock <= clock) return 'invalid-clock';
+    if (frame.clock - clock + clockToleranceMs < minimumDelay(frame)) return 'invalid-duration';
     clock = frame.clock;
+    if (frame.phase === 'end' && frame.afterY !== frame.max) return 'unverified-terminal';
+    if (!frame.image && frame.phase !== 'forward' && !(frame.phase === 'return' && frame.input)) return 'missing-sample';
     if (frame.image || frame.afterClock !== undefined || frame.afterY !== undefined) {
       if (!Number.isFinite(frame.afterClock) || frame.afterClock < clock || !Number.isFinite(frame.afterY) ||
           frame.afterY < 0 || frame.afterY > frame.max) return 'invalid-sample';

@@ -70,6 +70,9 @@ async function checkReplay() {
     ['false-reverse', t => t.ownership.inputs[command - 1].before = t.ownership.observations[0]],
     ['false-forward', t => t.ownership.inputs[command + 1].before = t.ownership.observations[0]],
     ['early-reverse', t => t.frames[reverse].clock = t.frames[0].clock],
+    ['short-hold', t => t.frames[reverse - 1].clock = t.frames[reverse - 2].afterClock + 1],
+    ['short-return', t => t.frames[reverse + 1].clock = t.frames[reverse].afterClock + 1],
+    ['lost-terminal', t => t.frames.at(-1).afterY = 0],
     ['duplicate-end', t => {
       Object.assign(t.frames.at(-2), { phase: 'end', input: 0 });
       t.ownership.inputs.pop();
