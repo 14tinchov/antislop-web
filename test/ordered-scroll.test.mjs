@@ -172,9 +172,10 @@ test('native journeys around a fixed panel', async t => {
         </script>`);
       const errors = [];
       context.on('weberror', error => errors.push(error.error().message));
-      const url = journey ? new URL('https://journey.test/') : pathToFileURL(file);
+      const observeOffsets = journey || name === 'native chaining' || name === 'direct wheel beside a nested scroller';
+      const url = observeOffsets ? new URL('https://journey.test/') : pathToFileURL(file);
       let offsets;
-      if (journey || name === 'native chaining' || name === 'direct wheel beside a nested scroller') {
+      if (observeOffsets) {
         await context.route(url.href, route => route.fulfill({ path: file }));
         await context.exposeFunction('reportOffsets', value => { offsets = value; });
       }
