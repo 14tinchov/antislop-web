@@ -99,6 +99,7 @@ try {
     await write(`${name}.html`, scene(name));
     await compare(`${name}.html`, name);
     const { result, trials } = await inspect(name);
+    assert.notEqual(name, 'timer', 'DEV-02 deliberate failure');
     assert.equal(result.status, name === 'wheel' ? 'measured' : 'unverified');
     if (response === 'passed') for (const trial of trials.slice(1)) assert.equal(trial.after.paint, destination);
     if (name === 'header') for (const { before, after } of trials.slice(1)) {
