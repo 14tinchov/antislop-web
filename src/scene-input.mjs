@@ -36,7 +36,7 @@ function observeOpening() {
     if (!node.data.trim() || el.closest(`${secondary},header,nav,script,style`)) continue;
     const root = owner(node);
     const block = textBlock(el, root);
-    if (root === doc && !fixedLayer(el)) pageText.push(node);
+    if (root === doc && !fixedLayer(el)) pageText.push({ node, block });
     const section = el.closest('section,article');
     const region = section && section !== root && owner(section) === root ? section : block;
     content.get(root).add(region && region.scrollHeight <= region.clientHeight ? region : node);
@@ -73,12 +73,18 @@ function observeOpening() {
     const index = stack.indexOf(layer);
     return index >= 0 && stack.indexOf(element) > index;
   }
-  const fragments = layers.length ? pageText.flatMap(node => {
+  const fragments = layers.length ? pageText.flatMap(({ node, block }) => {
     const range = document.createRange();
     range.selectNodeContents(node);
     const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
     if (!rects.length) return [];
-    return [{ bottom: box(node).bottom + doc.scrollTop, flow: flowBoxes(node),
+    const region = node.parentElement.closest('main,article,section,[role=main],[role=region]') ?? block;
+    const style = region && getComputedStyle(region);
+    const distinct = region && (region.matches('main,article,section,[role=main],[role=region]') ||
+      style.backgroundImage !== 'none' || style.backgroundColor !== 'rgba(0, 0, 0, 0)');
+    const backdrop = distinct ? layers.filter(layer => !region.contains(layer) &&
+      covered(box(region), region, layer)).map(layer => roots.indexOf(layer)) : [];
+    return [{ bottom: box(node).bottom + doc.scrollTop, flow: flowBoxes(node), backdrop,
       covered: layers.filter(layer => rects.some(r => covered(r, node.parentElement, layer))).map(layer => roots.indexOf(layer)) }];
   }) : [];
   const targets = roots.map((root, i) => {
@@ -93,7 +99,8 @@ function observeOpening() {
     const column = [.5,.9,.1,.25,.75].map(v => Math.round(left + (right - left) * v)).find(x =>
       bottom > top && right > left && band.every(y => owner(document.elementFromPoint(x, y)) === root));
     return { key: [root.tagName, x, y, width, height, max, root.innerText], column, band, max,
-      locked, secondary: Boolean(root.closest(secondary)), fixed: layers.includes(root) };
+      locked, secondary: Boolean(root.closest(secondary)), fixed: layers.includes(root),
+      primary: root.matches('main,[role=main]') };
   });
   function exposed(node, root) {
     const rect = box(node);

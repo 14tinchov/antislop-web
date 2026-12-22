@@ -45,7 +45,8 @@ function verify(fixture, mode, row, ordered) {
   const phase = narrative ? 'narrativeVideo' : 'orderedScroll';
   const complete = fixture.expected !== 'partial';
   if (fixture.bordered) {
-    assert.deepEqual(offsets.document, [complete ? 401 : 0, 401]);
+    const max = fixture.documentRange;
+    assert.deepEqual(offsets.document, [complete ? max : 0, max]);
     assert.deepEqual(offsets.panel, [0, 468]);
   }
   assert.equal(trace.status, complete ? 'captured' : 'partial');
@@ -197,19 +198,29 @@ const splitPanel = {
   html: wrappedPanels[0].html.replace('id="terminal"', '').replace('body {overflow:visible}', 'body {overflow:visible;padding-bottom:200px}')
     .replace('height:400px;padding-bottom:400px', 'height:400px;padding-bottom:200px'),
 };
-const borderedPanels = wrappedPanels.map(fixture => ({
-  ...fixture, name: `bordered-${fixture.name}`, bordered: true,
-  html: fixture.html.replace('id="terminal" style="', 'id="terminal" style="border-bottom:1px solid;'),
+function withBorder(padding) {
+  return wrappedPanels.map(fixture => ({
+    ...fixture, name: `bordered-${padding}-${fixture.name}`, bordered: true, documentRange: padding + 1,
+    html: fixture.html.replace('id="terminal" style="', 'id="terminal" style="border-bottom:1px solid;')
+      .replace('padding-bottom:400px', `padding-bottom:${padding}px`),
+  }));
+}
+const borderedPanels = withBorder(398);
+const borderOnly = withBorder(0).map(fixture => ({ ...fixture, expected: 'partial' }));
+const spacedPanels = borderedPanels.map(fixture => ({
+  ...fixture, name: `spaced-${fixture.name}`, documentRange: 400,
+  html: fixture.html.replace('border-bottom:1px solid;', 'margin-bottom:1px;border-bottom:1px solid;'),
 }));
 const controls = [
-  ...borderedPanels, ...wrappedPanels, splitPanel, plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
+  ...borderedPanels, ...withBorder(400), ...withBorder(40), ...spacedPanels, ...borderOnly, ...wrappedPanels, splitPanel,
+  plainTitle, spanShell, inlineShell, footerShell, tallShell, ...panels,
   alignedPanel, offsetPanel, divShell, emptyShell, ...cases,
 ];
 const bordered = [];
 try {
   for (const fixture of controls) {
     const rows = await Promise.all(modes.map(mode => record(fixture, mode)));
-    if (fixture.bordered) bordered.push(rows[0].trace);
+    if (borderedPanels.includes(fixture)) bordered.push(rows[0].trace);
     for (const [i, mode] of modes.entries()) {
       const { trace, offsets, visible } = rows[i];
       console.log(fixture.name, mode, trace.status, offsets, visible);

@@ -3,9 +3,9 @@ export function documentTravel(rows) {
     y, max, connected: true, mixed: false, tops: [300 - y], exposed: y === max,
   }));
   const key = 'b'.repeat(64);
-  const document = { index: 0, key, max: rows[0].max, locked: false, secondary: false, fixed: false };
+  const document = { index: 0, key, max: rows[0].max, locked: false, secondary: false, fixed: false, primary: false };
   return {
-    targetSelection: 'probe-v6',
+    targetSelection: 'probe-v7',
     ownership: {
       verdict: 'supported', reason: null, root: 'document', probes: [],
       opening: 'a'.repeat(64), key, observations,

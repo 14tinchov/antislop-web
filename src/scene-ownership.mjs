@@ -1,23 +1,20 @@
-export const targetSelection = 'probe-v6';
+export const targetSelection = 'probe-v7';
 
 export function forwardAction(observation) {
   if (!Number.isFinite(observation?.max) || observation.max <= 0 || !valid(observation, observation.max)) return 'invalid';
   return observation.y === observation.max ? 'bottom' : 'advance';
 }
 
-function terminalSpace(fragment, height, max) {
-  let edge = height + max;
-  for (const { contentEnd, paddingEnd, borderEnd } of fragment.flow) {
-    if (Math.round(borderEnd) !== Math.round(edge)) continue;
-    edge = contentEnd;
-    if (paddingEnd > contentEnd && edge <= max && fragment.bottom <= edge) return true;
-  }
-  return false;
+function continuesThroughPadding(fragment, height, max) {
+  return fragment.flow.some(({ contentEnd, paddingEnd, borderEnd }) =>
+    fragment.bottom <= contentEnd && contentEnd < paddingEnd &&
+    paddingEnd > height && Math.round(borderEnd) <= height + max);
 }
 
 function validFragment(fragment, count) {
   return Number.isFinite(fragment?.bottom) &&
-    Array.isArray(fragment.covered) && fragment.covered.every(i => Number.isInteger(i) && i > 0 && i < count) &&
+    [fragment.covered, fragment.backdrop].every(indices => Array.isArray(indices) &&
+      indices.every(i => Number.isInteger(i) && i > 0 && i < count)) &&
     Array.isArray(fragment.flow) && fragment.flow.every(box =>
       Number.isFinite(box?.contentEnd) && Number.isFinite(box.paddingEnd) && Number.isFinite(box.borderEnd) &&
       box.contentEnd <= box.paddingEnd && box.paddingEnd <= box.borderEnd);
@@ -27,15 +24,30 @@ export function candidatesFor(inventory) {
   const { roots, fragments, height } = inventory ?? {};
   if (!Number.isFinite(height) || height <= 0 || !Array.isArray(roots) || !roots.length ||
       !roots.every((r, index) => r?.index === index && Number.isFinite(r.max) && r.max >= 0 && typeof r.locked === 'boolean' &&
-        typeof r.secondary === 'boolean' && typeof r.fixed === 'boolean' && typeof r.key === 'string') ||
+        typeof r.secondary === 'boolean' && typeof r.fixed === 'boolean' && typeof r.primary === 'boolean' && typeof r.key === 'string') ||
       !Array.isArray(fragments) || !fragments.every(f => validFragment(f, roots.length))) return [];
   const [doc] = roots;
   const layers = roots.filter(r => r.fixed && !r.secondary);
-  const page = doc.max > 0 && fragments.some(f => f.bottom > height || terminalSpace(f, height, doc.max));
-  const panels = layers.filter(layer => page || (doc.max > 0 && fragments.some(f => f.covered.includes(layer.index))));
-  const competing = layers.length !== panels.length;
+  const padded = fragments.filter(f => continuesThroughPadding(f, height, doc.max));
+  const panels = new Set();
+  for (const layer of layers) {
+    if (doc.max <= 0) continue;
+    const page = fragments.some(f => f.bottom > height || f.covered.includes(layer.index));
+    if (page) {
+      panels.add(layer);
+      continue;
+    }
+    if (!padded.length) {
+      if (fragments.some(f => f.backdrop.includes(layer.index))) return [];
+      continue;
+    }
+    const documentClaim = padded.some(f => f.backdrop.includes(layer.index));
+    if (documentClaim === layer.primary) return [];
+    if (documentClaim) panels.add(layer);
+  }
+  const competing = layers.length !== panels.size;
   return roots.filter(root => root.max > 0 && !root.locked && !root.secondary &&
-    (root === doc ? !competing : !panels.includes(root)));
+    (root === doc ? !competing : !panels.has(root)));
 }
 
 export function valid(row, max) {
