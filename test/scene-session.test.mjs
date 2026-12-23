@@ -11,6 +11,47 @@ import { observe } from '../scripts/journey-matrix/observe.mjs';
 import { cases } from '../scripts/journey-matrix/cases.mjs';
 import { captureGaps } from '../src/attempt.mjs';
 import { videoGap } from '../src/capture-scope.mjs';
+import { startMotionRecording } from '../src/motion-recording.mjs';
+
+test('concurrent motion thumbnails preserve the live viewport and document travel', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'motion-viewport-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const viewport = { width: 720, height: 480 };
+  const page = await browser.newPage({ viewport, recordVideo: { dir, size: viewport } });
+  await page.setContent(`<!doctype html><style>body{margin:0}section{height:100vh}</style>
+    <main>${'<section>Chapter</section>'.repeat(4)}</main>`);
+  await page.evaluate(() => {
+    scrollTo(0, 960);
+    window.sizes = new Set();
+    const observe = () => sizes.add([innerWidth, innerHeight, document.scrollingElement.scrollHeight - innerHeight].join(','));
+    observe();
+    addEventListener('resize', observe);
+    setInterval(observe, 4);
+  });
+  const surface = {
+    root: await page.evaluateHandle(() => document.scrollingElement),
+    read: await page.evaluateHandle(() => () => ({ connected: true, mixed: false })),
+  };
+  const recording = await startMotionRecording(page.context(), page, dir, 'desktop');
+  const screenshots = [];
+  await recording.bind(surface, { observe() { screenshots.push(page.screenshot()); } });
+  await page.waitForFunction(() => window.sizes.size > 1, null, { timeout: 2500 })
+    .catch(error => { if (error.name !== 'TimeoutError') throw error; });
+  const duration = await recording.stop('bottom');
+  await Promise.all(screenshots);
+  const sizes = await page.evaluate(() => [...window.sizes]);
+  await page.close();
+  const result = await recording.finish(duration);
+  assert.deepEqual(sizes, ['720,480,1440']);
+  assert.equal(result.status, 'captured');
+  for (const frame of result.frames) {
+    const bytes = await readFile(join(dir, frame.image));
+    assert.equal(bytes.readUInt32BE(16), 640);
+    assert.equal(bytes.readUInt32BE(20), 427);
+  }
+});
 
 test('concurrent videos stop at 448 in the app without chaining into the 40px document', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'recorded-shell-'));
