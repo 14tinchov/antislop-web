@@ -27,7 +27,21 @@ and in CI on Ubuntu 24.04 with Node.js 22. We checked skill discovery in
 OpenCode 2.3.2. Discovery alone does not verify model responses. Claude Code
 support is experimental.
 
-### 1. Verify the v0.0.1 package
+### 1. Verify the package
+
+For a private v0.0.2 review, save the maintainer's archive in an empty
+project. Run these commands from that directory:
+
+```sh
+TARBALL=antislop-web-0.0.2.tgz
+shasum -a 256 "$TARBALL"
+```
+
+Compare the SHA-256 with the [candidate record](https://github.com/14tinchov/antislop-web/issues/88).
+Stop if the record is missing or the digest differs. If it matches, continue
+at step 2. The candidate is not a release.
+
+#### Verify v0.0.1 for installation or rollback
 
 Look for the `.tgz` package under **Assets** on
 [GitHub Releases](https://github.com/14tinchov/antislop-web/releases).
@@ -136,7 +150,7 @@ Illustrative OpenCode request for the basic extraction only:
 
 ## Reinstall or roll back to v0.0.1
 
-In your dedicated quickstart project, repeat the verification commands from
+In your dedicated quickstart project, repeat the v0.0.1 commands in
 step 1 before uninstalling. Stop unless you see `antislop-web-0.0.1.tgz: OK`.
 In the same shell, run:
 
@@ -247,7 +261,7 @@ in `journeys`. These checks do not establish a path or journey completion.
 
 ### Verify an ordered scroll
 
-In the development build, add `--full-scroll` only with permission for
+In the v0.0.2 candidate, add `--full-scroll` only with permission for
 additional visits. `compare` inherits this mode from an ordered reference.
 The engine probes scrollable surfaces and opens a fresh
 page for desktop wheel and mobile touch input. Tablet keeps its usual
