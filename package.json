@@ -33,6 +33,7 @@
     "src/hero-motion.mjs",
     "src/hero-visual.mjs",
     "src/human-review.mjs",
+    "src/journey-video.mjs",
     "src/late-detail-probe.mjs",
     "src/layer-paths.mjs",
     "src/media-addon.mjs",
@@ -73,6 +74,8 @@
     "src/translation-evidence.mjs",
     "src/typography.mjs",
     "src/validation-agents.mjs",
+    "src/video-comparison.mjs",
+    "src/video-evidence.mjs",
     "src/visual-checks.mjs",
     "src/visual.mjs",
     "src/wheel-reveal.mjs",
@@ -88,6 +91,7 @@
   },
   "dependencies": {
     "playwright": "1.58.2",
+    "playwright-core": "1.58.2",
     "pngjs": "7.0.0"
   },
   "devDependencies": {

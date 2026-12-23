@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { cases as historical } from './cases.mjs';
@@ -16,7 +16,9 @@ const load = name => import(resolve(process.argv[2], `src/${name}.mjs`));
 const { captureOrderedScroll } = await load('ordered-scroll');
 const { captureNarrativeVideo } = await load('narrative-recording');
 const { assessCoverage } = await load('coverage');
-const { captureGaps, startJourneyAttempt } = await load('attempt');
+const { captureGaps, startAttempt, startJourneyAttempt } = await load('attempt');
+const { unverifiedTarget } = await load('scene-ownership');
+const { videoFiles } = await load('video-evidence');
 const pkg = { captureOrderedScroll, captureNarrativeVideo };
 const root = await workspace();
 console.log('Target selection:', automatic ? 'automatic' : 'supplied');
@@ -58,7 +60,7 @@ async function verify(fixture, mode, row, ordered) {
   const settings = { profiles: { [profile]: viewport }, fullScroll: true, motionVideo: narrative };
   const run = { ...opening(viewport), orderedScroll: trace };
   if (narrative) {
-    run.orderedScroll = { ...ordered, motionVideo: { status: 'captured' } };
+    run.orderedScroll = ordered;
     run.narrativeVideo = trace;
   }
   const coverage = assessCoverage({ settings, runs: { [profile]: run } }).profiles[profile];
@@ -88,14 +90,18 @@ async function verify(fixture, mode, row, ordered) {
     assert.deepEqual(offsets.document, [complete ? max : 0, max]);
     assert.deepEqual(offsets.panel, [0, 468]);
   }
-  assert.equal(coverage[phase].status, complete ? 'measured' : 'unverified');
-  assert.equal(captureGaps(profile, run, settings).length === 0, complete);
+  assert.equal(unverifiedTarget(trace, viewport), !complete);
+  if (narrative) {
+    assert.equal(trace.coverage.complete, complete);
+    assert.equal(coverage.motionVideo.status, 'unverified');
+  }
+  assert.equal(coverage[phase].status, complete && (!narrative || automatic) ? 'measured' : 'unverified');
+  assert.equal(captureGaps(profile, run, settings).length === 0, complete && !narrative);
   if (fixture.offsets) assert.deepEqual(offsets, fixture.offsets);
   if (fixture.name === 'replaced-inner') assert.equal(continuous, false);
   if (!complete) {
     assert.ok(trace.reason);
     assert.equal(trace.ownership.verdict, 'unverified');
-    if (narrative) assert.equal(trace.coverage.complete, false);
     if (fixture.changedTerminal) assert.ok(offsets.main[0] > 0);
     if (fixture.name === 'occluded-terminal') assert.equal(visible, false);
     const dir = join(root, `${fixture.name}-${mode}`);
@@ -126,20 +132,46 @@ async function verify(fixture, mode, row, ordered) {
   if (offsets.panel) assert.equal(offsets.panel[0], 0);
 }
 
+async function recordedRun(source, narrativeVideo) {
+  const size = { width: viewport[0], height: viewport[1] };
+  const context = await browser.newContext({ viewport: size });
+  try {
+    await context.route('**/*', route => route.request().url() === url
+      ? route.fulfill({ contentType: 'text/html', body: wrapper.html }) : route.abort());
+    const orderedScroll = await captureOrderedScroll(context, new URL(url), source, 'desktop',
+      { settleMs: 0, recordMotion: true });
+    const file = 'desktop-narrative.webm';
+    await copyFile(join(root, `${wrapper.name}-narrative`, file), join(source, file));
+    return { ...opening(viewport), orderedScroll, narrativeVideo };
+  } finally {
+    await context.close();
+  }
+}
+
 async function recoverySource(orderedScroll, narrativeVideo) {
   const phase = narrativeVideo ? 'narrativeVideo' : 'orderedScroll';
   const source = join(root, narrativeVideo ? 'narrative-source' : 'source');
   const options = { gestureFrames: false, motionVideo: Boolean(narrativeVideo), fullScroll: true };
-  const first = await startJourneyAttempt(url, source, options, null, 'desktop=600x400');
-  const desktop = { ...opening(viewport), orderedScroll };
+  const start = narrativeVideo ? startAttempt : startJourneyAttempt;
+  const first = await start(url, source, options, null, 'desktop=600x400');
+  const desktop = narrativeVideo ? await recordedRun(source, narrativeVideo) : { ...opening(viewport), orderedScroll };
   if (narrativeVideo) {
-    desktop.orderedScroll = { ...orderedScroll, motionVideo: { status: 'captured' } };
-    desktop.narrativeVideo = narrativeVideo;
+    const coverage = assessCoverage({ settings: first.options, runs: { desktop } }).profiles.desktop;
+    assert.equal(coverage.motionVideo.status, 'measured');
+    assert.equal(coverage.narrativeVideo.status, automatic ? 'measured' : 'unverified');
+    assert.equal(captureGaps('desktop', desktop, first.options).length === 0, automatic);
   }
   await first.checkpoint('desktop', desktop, browser.version());
   await first.checkpoint('tablet', opening(first.options.profiles.tablet), browser.version());
   const manifestPath = join(source, 'manifest.json');
   const manifest = JSON.parse(await readFile(manifestPath));
+  if (narrativeVideo && !automatic) {
+    assert.equal(manifest.profiles.desktop.eligible, false);
+    const retry = await start(url, join(root, 'supplied-video'), options, source);
+    assert.equal(await retry.restore('desktop'), null);
+    assert.ok(await retry.restore('tablet'));
+    return;
+  }
   assert.ok(manifest.profiles.desktop.eligible);
   const file = 'desktop-run.json';
   const snapshot = JSON.parse(await readFile(join(source, file)));
@@ -149,7 +181,7 @@ async function recoverySource(orderedScroll, narrativeVideo) {
     await writeFile(join(source, file), bytes);
     manifest.profiles.desktop.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
     await writeFile(manifestPath, JSON.stringify(manifest));
-    return startJourneyAttempt(url, join(root, name), options, source);
+    return start(url, join(root, name), options, source);
   }
   async function reject(name, trace) {
     const attempt = await resume(name, trace);
@@ -167,6 +199,7 @@ async function recoverySource(orderedScroll, narrativeVideo) {
 async function recovery(orderedScroll, shortTrace, appTrace, headerTrace, narrativeTrace) {
   const retry = join(root, 'retry');
   const ordered = await recoverySource(orderedScroll);
+  const narrative = await recoverySource(appTrace, narrativeTrace);
   const { options, resume, reject } = ordered;
   for (const binding of ['legacy', 'unresolved']) {
     await reject(binding, { ...orderedScroll, ownership: { ...orderedScroll.ownership, binding } });
@@ -214,7 +247,6 @@ async function recovery(orderedScroll, shortTrace, appTrace, headerTrace, narrat
     const partialWidth = horizontalTrace(560, 640);
     const visible = await resume('visible-strip', partialWidth);
     assert.deepEqual((await visible.restore('desktop')).orderedScroll, JSON.parse(JSON.stringify(partialWidth)));
-    const narrative = await recoverySource(appTrace, narrativeTrace);
     for (const [phase, source, trace, declaration, rows] of [
       ['orderedScroll', ordered, appTrace, 'expectedViewport', 'frames'],
       ['narrativeVideo', narrative, narrativeTrace, 'viewport', 'samples'],
@@ -251,6 +283,15 @@ async function recovery(orderedScroll, shortTrace, appTrace, headerTrace, narrat
   await verify(fixture, 'desktop', corrected);
   await next.checkpoint('desktop', { ...opening(viewport), orderedScroll: corrected.trace }, browser.version());
   await browser.close();
+  if (automatic) {
+    const destination = 'offline-video';
+    const video = await narrative.resume(destination, narrativeTrace);
+    const run = await video.restore('desktop');
+    assert.deepEqual(run.narrativeVideo, JSON.parse(JSON.stringify(narrativeTrace)));
+    for (const file of videoFiles('desktop', run)) {
+      assert.deepEqual(await readFile(join(root, destination, file)), await readFile(join(root, 'narrative-source', file)));
+    }
+  }
   const offline = await startJourneyAttempt(url, join(root, 'offline'), options, retry);
   const restored = await offline.restore('desktop');
   assert.deepEqual(restored.orderedScroll, JSON.parse(JSON.stringify(corrected.trace)));

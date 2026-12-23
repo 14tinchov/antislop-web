@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,144 @@ import { captureOrderedScroll } from '../src/ordered-scroll.mjs';
 import { sceneSession } from '../src/scene-session.mjs';
 import { captureNarrativeVideo } from '../src/narrative-recording.mjs';
 import { observe } from '../scripts/journey-matrix/observe.mjs';
+import { cases } from '../scripts/journey-matrix/cases.mjs';
 import { captureGaps } from '../src/attempt.mjs';
+import { videoGap } from '../src/capture-scope.mjs';
+import { startMotionRecording } from '../src/motion-recording.mjs';
+
+test('concurrent motion thumbnails preserve the live viewport and document travel', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'motion-viewport-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const viewport = { width: 720, height: 480 };
+  const page = await browser.newPage({ viewport });
+  await page.setContent(`<!doctype html><style>body{margin:0}section{height:100vh}</style>
+    <main>${'<section>Chapter</section>'.repeat(4)}</main>`);
+  await page.evaluate(() => {
+    scrollTo(0, 960);
+    window.sizes = new Set();
+    const observe = () => sizes.add([innerWidth, innerHeight, document.scrollingElement.scrollHeight - innerHeight].join(','));
+    observe();
+    addEventListener('resize', observe);
+    setInterval(observe, 4);
+  });
+  const surface = {
+    root: await page.evaluateHandle(() => document.scrollingElement),
+    read: await page.evaluateHandle(() => () => ({ connected: true, mixed: false })),
+  };
+  const recording = startMotionRecording(page, dir, 'desktop');
+  const screenshots = [];
+  await recording.bind(surface, { observe() { screenshots.push(page.screenshot()); } });
+  await page.waitForFunction(() => window.sizes.size > 1, null, { timeout: 2500 })
+    .catch(error => { if (error.name !== 'TimeoutError') throw error; });
+  const result = await recording.stop('bottom');
+  await Promise.all(screenshots);
+  const sizes = await page.evaluate(() => [...window.sizes]);
+  await page.close();
+  assert.deepEqual(sizes, ['720,480,1440']);
+  assert.equal(result.status, 'captured');
+  for (const frame of result.frames) {
+    const bytes = await readFile(join(dir, frame.image));
+    assert.equal(bytes.readUInt32BE(16), 640);
+    assert.equal(bytes.readUInt32BE(20), 427);
+  }
+});
+
+test('concurrent videos stop at 448 in the app without chaining into the 40px document', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'recorded-shell-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const fixture = cases.find(row => row.name === 'combined-shell-visible');
+  const target = new URL('https://scene.test/');
+  const viewport = { width: 600, height: 400 };
+  const [fast, slow, desktop, mobile] = await Promise.all([10, 95, 'desktop', 'mobile'].map(async mode => {
+    const out = await mkdtemp(join(dir, `${mode}-`));
+    const context = await browser.newContext({ viewport,
+      isMobile: mode === 'mobile', hasTouch: mode === 'mobile' });
+    try {
+      await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body: fixture.html }));
+      const offsets = [];
+      const wheels = [];
+      await context.exposeFunction('offset', (y, doc, type) => {
+        offsets.push([y, doc]);
+        if (type === 'wheel') wheels.push(y);
+      });
+      await context.addInitScript(() => {
+        const report = event => window.offset(document.querySelector('main').scrollTop, scrollY, event.type);
+        addEventListener('scroll', report, true);
+        // A passive listener can see the compositor's post-wheel offset.
+        addEventListener('wheel', report, { capture: true, passive: false });
+      });
+      const narrative = typeof mode === 'number';
+      const trace = narrative
+        ? await captureNarrativeVideo(context, target, out, { intervalMs: mode, targetDurationMs: 1200, maxDurationMs: 6500 })
+        : await captureOrderedScroll(context, target, out, mode, { recordMotion: true, settleMs: 0 });
+      assert.equal(trace.status, 'captured', `${mode}: ${trace.reason ?? trace.termination}`);
+      assert.deepEqual(offsets.at(-1), [448, 0]);
+      assert.ok(offsets.every(([, doc]) => doc === 0));
+      assert.ok(wheels.every(y => y < 448));
+      if (mode !== 'mobile') assert.equal(wheels.length, trace.ownership.inputs.length);
+      assert.ok(trace.ownership.inputs.every(({ before }) => before.y < 448 && before.max === 448));
+      const video = narrative ? trace : trace.motionVideo;
+      assert.equal(video.status, 'captured');
+      assert.deepEqual([...(await readFile(join(out, video.video))).subarray(0, 4)], [26, 69, 223, 163]);
+      const rows = narrative ? video.samples : video.telemetry;
+      assert.equal(rows[0].y, 0);
+      assert.equal(rows.at(-1).y, 448);
+      assert.ok(rows.every(row => row.root === 'nested' && row.max === 448 && row.documentY === 0));
+      if (narrative) assert.equal(video.coverage.complete, true);
+      else assert.ok(video.frames.length >= 2);
+      return trace;
+    } finally {
+      await context.close();
+    }
+  }));
+  const size = [600, 400];
+  for (const narrativeVideo of [fast, slow]) {
+    const run = { status: 'captured', viewport: size, orderedScroll: desktop, narrativeVideo };
+    assert.equal(videoGap('desktop', run, size), undefined);
+    const different = structuredClone(run);
+    const selection = different.narrativeVideo.ownership.selection;
+    selection.candidates[selection.selected].box.left++;
+    assert.ok(videoGap('desktop', different, size));
+    const mixed = structuredClone(run);
+    mixed.orderedScroll.motionVideo.telemetry[1].documentY = 15;
+    assert.ok(videoGap('desktop', mixed, size));
+  }
+  assert.equal(videoGap('mobile', { status: 'captured', viewport: size, orderedScroll: mobile }, size), undefined);
+});
+
+test('a replaced app, mixed travel or transient navigation invalidates recorded evidence', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'invalid-videos-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const fixture = cases.find(row => row.name === 'combined-shell-visible');
+  const target = new URL('https://scene.test/');
+  for (const change of ['main.replaceWith(main.cloneNode(true))', 'scrollTo(0, 40)',
+    `history.pushState({}, '', '#away'); history.replaceState({}, '', '/')`]) {
+    const body = `${fixture.html}<script>
+      const main = document.querySelector('main');
+      main.addEventListener('scroll', () => { ${change} }, {once:true});
+    </script>`;
+    const context = await browser.newContext({ viewport: { width: 600, height: 400 } });
+    try {
+      await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body }));
+      const [ordered, narrative] = await Promise.all([
+        captureOrderedScroll(context, target, dir, 'desktop', { recordMotion: true, settleMs: 0, gestureWaitMs: 100 }),
+        captureNarrativeVideo(context, target, dir, { maxDurationMs: 3000, targetDurationMs: 1000 }),
+      ]);
+      assert.notEqual(ordered.status, 'captured', change);
+      assert.notEqual(ordered.motionVideo.status, 'captured', change);
+      assert.notEqual(narrative.status, 'captured', change);
+      assert.equal(narrative.coverage.complete, false, change);
+    } finally {
+      await context.close();
+    }
+  }
+});
 
 test('one pixel of movement in another root prevents recovery', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'mixed-travel-'));
@@ -77,7 +214,7 @@ test('without paint, pending touch settles before the next input decision', asyn
   assert.deepEqual(ownership.inputs, [{ before: position(0), delta: 80 }]);
 });
 
-test('touch ending during paint preserves the timed frame and does not chain to the document', async t => {
+test('touch inertia settles before sampling and movement during paint stays distinct', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'scene-session-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const browser = await chromium.launch({ channel: 'chromium' });
@@ -98,9 +235,17 @@ test('touch ending during paint preserves the timed frame and does not chain to 
     const trace = await captureOrderedScroll({
       async newPage() {
         const page = await context.newPage();
+        const wait = page.waitForTimeout.bind(page);
+        page.waitForTimeout = async ms => {
+          if (gestures === 1 && ms > 0) {
+            page.waitForTimeout = wait;
+            await page.evaluate(() => document.querySelector('main').scrollTop++);
+          }
+          return wait(ms);
+        };
         const screenshot = page.screenshot.bind(page);
         page.screenshot = async options => {
-          if (gestures === 1) await page.evaluate(mixed => {
+          if (gestures === 2) await page.evaluate(mixed => {
             document.querySelector('main').scrollTop = 448;
             if (mixed) scrollTo(0, 40);
           }, mixed);
@@ -112,7 +257,7 @@ test('touch ending during paint preserves the timed frame and does not chain to 
         return {
           async send(_, { type }) {
             if (type === 'touchEnd') await page.evaluate(count => {
-              if (count === 1) document.querySelector('main').scrollTop = 446;
+              if (count <= 2) document.querySelector('main').scrollTop = count === 1 ? 199 : 446;
               else scrollTo(0, 40);
             }, ++gestures);
           },
@@ -121,14 +266,16 @@ test('touch ending during paint preserves the timed frame and does not chain to 
       },
     }, target, dir, 'mobile', {
       bindRoot: page => page.evaluateHandle(() => document.querySelector('main')),
-      settleMs: 0, gestureWaitMs: 0, maxGestures: 2,
+      settleMs: 0, gestureWaitMs: 0, maxGestures: 3,
     });
-    assert.equal(trace.frames[1]?.y, 446, trace.reason);
-    assert.equal(trace.frames[1].afterY, 448);
-    assert.equal(gestures, 1);
+    assert.equal(trace.frames[1]?.afterY, trace.ownership.inputs[1].before.y, trace.reason);
+    assert.equal(trace.frames[1].y, 200);
+    assert.equal(trace.frames[2].y, 446);
+    assert.equal(trace.frames[2].afterY, 448);
+    assert.equal(gestures, 2);
     assert.equal(trace.frames.at(-1).documentY, mixed ? 40 : 0);
     assert.equal(trace.frames.at(-1).y, 448);
     assert.equal(trace.status, mixed ? 'partial' : 'captured');
-    assert.deepEqual(trace.ownership.inputs.map(({ before, delta }) => [before.y, delta]), [[0, 40]]);
+    assert.deepEqual(trace.ownership.inputs.map(({ before, delta }) => [before.y, delta]), [[0, 40], [200, 40]]);
   }
 });

@@ -1,26 +1,29 @@
 import { chromium } from 'playwright';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pngjs from 'pngjs';
+import { journeyFrameTimes } from './journey-video.mjs';
 const { PNG } = pngjs;
 
 export function selectNarrativeWindows(recording, slices=12, radiusMs=500) {
   const samples=recording?.samples;
-  if(recording?.coverage?.complete!==true||!Array.isArray(samples)||samples.length<2)return [];
+  if(recording?.coverage?.complete!==true||!Array.isArray(samples)||samples.length<2||
+      samples.some((s,i)=>!Number.isFinite(s?.ms)||s.ms<0||(i&&s.ms<=samples[i-1].ms)))return [];
   const last=samples.at(-1);
-  if(recording.coverage.coordinate==='visual-regions'){
-    if(samples.some(s=>!Number.isFinite(s.ms)))return [];
-    const first=samples[0].ms;
-    return Array.from({length:slices+1},(_,i)=>{
-      const timeFraction=i/slices,anchor=samples.find(s=>s.ms>=first+(last.ms-first)*timeFraction);
-      return {timeFraction,anchorMs:anchor.ms,times:[...new Set([Math.max(0,anchor.ms-radiusMs),anchor.ms,Math.min(last.ms,anchor.ms+radiusMs)])]};
-    });
-  }
-  if(!(last.max>0)||samples.some(s=>!Number.isFinite(s.ms)||!Number.isFinite(s.y)))return [];
-  return Array.from({length:slices+1},(_,i)=>{
-    const progress=i/slices,anchor=samples.find(s=>s.y>=last.max*progress);
-    return anchor?{progress,anchorMs:anchor.ms,times:[...new Set([Math.max(0,anchor.ms-radiusMs),anchor.ms,Math.min(last.ms,anchor.ms+radiusMs)])]}:null;
-  }).filter(Boolean);
+  const byTime = recording.coverage.coordinate === 'visual-regions';
+  if (!byTime && (!(last.max > 0) || samples.some(s => !Number.isFinite(s.y)))) return [];
+  const first = samples[0].ms;
+  return Array.from({ length: slices + 1 }, (_, i) => {
+    const fraction = i / slices;
+    const anchor = byTime
+      ? samples.find(s => s.ms >= first + (last.ms - first) * fraction)
+      : samples.find(s => s.y >= last.max * fraction);
+    if (!anchor) return null;
+    const ms = anchor.ms;
+    const times = journeyFrameTimes([Math.max(0, ms - radiusMs), ms, Math.min(last.ms, ms + radiusMs)]);
+    return { [byTime ? 'timeFraction' : 'progress']: fraction, anchorMs: ms, times };
+  }).filter(w => w && w.times.length >= 2);
 }
 export function paintChange(a,b,threshold=24) {
   if(a.width!==b.width||a.height!==b.height||a.width<1||a.height<1)return {status:'incomparable'};
@@ -35,9 +38,11 @@ export function paintChange(a,b,threshold=24) {
 export async function analyzeNarrativeWindows(recording,directory) {
   const windows=selectNarrativeWindows(recording);
   if(windows.length!==13||recording.video!=='desktop-narrative.webm')return {status:'unavailable',reason:'incomplete narrative or unavailable recording'};
-  const url=pathToFileURL(join(directory,recording.video)).href;
+  const file=join(directory,recording.video);
+  const url=pathToFileURL(file).href;
   let browser;
   try{
+    if(!(await lstat(file)).isFile())return {status:'unavailable',reason:'Missing local narrative recording'};
     browser=await chromium.launch({channel:'chromium'});
     const context=await browser.newContext({viewport:{width:640,height:480},deviceScaleFactor:1,serviceWorkers:'block'});
     await context.setOffline(true);
@@ -58,6 +63,7 @@ export async function analyzeNarrativeWindows(recording,directory) {
           if(Math.abs(v.currentTime-t)>.015)await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('seek timeout')),4000);v.addEventListener('seeked',()=>{clearTimeout(timer);resolve();},{once:true});v.currentTime=t;});
           return Math.round(v.currentTime*1000);
         },ms);
+        if(!Number.isFinite(actual)||Math.abs(actual-ms)>100||actual<=actualTimes.at(-1))throw Error('Invalid narrative seek');
         actualTimes.push(actual);paints.push(PNG.sync.read(await video.screenshot({timeout:5000})));
       }
       result.push({...(w.progress!==undefined?{progress:w.progress}:{timeFraction:w.timeFraction}),anchorMs:w.anchorMs,actualTimes,changes:paints.slice(1).map((p,i)=>paintChange(paints[i],p))});

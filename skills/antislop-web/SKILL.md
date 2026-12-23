@@ -17,7 +17,10 @@ mobile. Reserve a second capture of the same URL for `visual-plan --holdout`.
 Keep the holdout out of generation. Reaching the end of a short page does
 not prove a motion effect. Use only verified intervals. Preserve the mode
 on `--resume` and check which profiles were reused in `manifest.json`.
-Motion video remains unavailable. On exit code 1, report the error and
+Use `--motion-video` only with permission to record additional visits.
+Repeat the flag for comparison and resume. Check `motionVideo` on desktop
+and mobile and `narrativeVideo` on desktop. Keep recordings private.
+On exit code 1, report the error and
 stop. Do not strip evidence, drop requested flags, or recapture without permission.
 
 ## Find the engine

@@ -139,7 +139,7 @@ test('native journeys around a fixed panel', async t => {
       const recorder = journey?.recorder ?? name;
       const mobile = recorder === 'mobile', narrative = recorder === 'desktop narrative';
       const context = await browser.newContext({
-        viewport, isMobile: mobile, hasTouch: mobile, ...(narrative && { recordVideo: { dir, size: viewport } }),
+        viewport, isMobile: mobile, hasTouch: mobile,
       });
       t.after(() => context.close());
       const file = join(dir, 'journey.html');

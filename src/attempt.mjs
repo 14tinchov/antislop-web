@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, mkdir, open, readdir, realpath, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { browserChannel, defaultProfiles } from './capture.mjs';
-import { compatibleCheckpoint, filterUnverifiedJourneys, rejectVideo, validateResume } from './capture-scope.mjs';
+import { compatibleCheckpoint, filterUnverifiedJourneys, rejectVideo, validateResume, videoGap } from './capture-scope.mjs';
 import { mobileOpeningGap, openingGap } from './coverage.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput } from './scene-input.mjs';
-import { unverifiedTarget } from './scene-ownership.mjs';
+import { readRegular, validRecordingFile, videoFile, videoFiles } from './video-evidence.mjs';
 import { fingerprint, portableBrief, promptFor } from './style.mjs';
 import { matchedTrials } from './wheel-reveal.mjs';
 
@@ -55,30 +55,20 @@ async function checkDestination(source, out) {
   }
 }
 
-async function readRegular(directory, filename) {
-  const handle = await open(join(directory, filename), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    if (!(await handle.stat()).isFile()) throw new Error(`Invalid extraction file: ${filename}`);
-    return await handle.readFile();
-  } finally {
-    await handle.close();
-  }
-}
-
 async function verified(directory, filename, record) {
   if (!record) return null;
   try {
     const bytes = await readRegular(directory, filename);
     return hash(bytes) === record.sha256 ? bytes : null;
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    if (error.code === 'ENOENT' || (videoFile.test(filename) && error.code === 'ELOOP')) return null;
     throw error;
   }
 }
 
 function validate(manifest, target, requested) {
   const options = manifest?.options;
-  if (!requested.motionVideo) validateResume(manifest, requested);
+  validateResume(manifest, requested);
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   const digest = value => /^[a-f0-9]{64}$/.test(value?.sha256);
   if (manifest?.version !== 1 || typeof manifest.attemptId !== 'string' || !manifest.attemptId ||
@@ -139,15 +129,9 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
     const gap = traversalGap(run.orderedScroll, { requestedViewport });
     if (gap) gaps.push(scrollGap('full scroll', gap));
   }
-  if (options.motionVideo && run.orderedScroll?.motionVideo?.status !== 'captured') {
-    gaps.push(`motion video ${run.orderedScroll?.motionVideo?.status ?? 'unavailable'}`);
-  }
-  if (options.motionVideo && name === 'desktop') {
-    const video = run.narrativeVideo;
-    if (video?.status !== 'captured') gaps.push(scrollGap('narrative video', video?.termination));
-    else if (!video.video || !video.coverage?.complete || video.termination !== 'bottom' ||
-        unverifiedTarget(video, requestedViewport))
-      gaps.push('narrative video unverified-target');
+  if (options.motionVideo) {
+    const gap = videoGap(name, run, requestedViewport);
+    if (gap) gaps.push(gap);
   }
   return gaps;
 }
@@ -178,9 +162,10 @@ export async function screenshotDigests(directory) {
 }
 
 export async function startAttempt(target, out, requested, resume, viewport) {
-  rejectVideo(requested);
-  if (requested.fullScroll) return startJourneyAttempt(target, out, { ...requested, motionVideo: false }, resume, viewport, compatibleCheckpoint);
-  return createAttempt(target, out, { ...requested, fullScroll: false, motionVideo: false }, resume, viewport, compatibleCheckpoint);
+  const motionVideo = requested.motionVideo === true;
+  rejectVideo(requested, motionVideo ? new Map([[requested, ['motionVideo']]]) : undefined);
+  const fullScroll = motionVideo || requested.fullScroll === true;
+  return createAttempt(target, out, { gestureFrames: false, ...requested, fullScroll, motionVideo }, resume, viewport, compatibleCheckpoint);
 }
 
 export async function startJourneyAttempt(target, out, requested, resume, viewport, compatible) {
@@ -217,13 +202,21 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     const snapshot = JSON.stringify({ name, target, settings: profileSettings(name, options), browser, files, run });
     await writeFile(join(out, runFile), snapshot, privateFile);
     const artifacts = { [runFile]: { sha256: hash(snapshot) } };
-    for (const file of files) artifacts[file] = { sha256: hash(await readRegular(out, file)) };
+    let eligible = captureGaps(name, run, options).length === 0;
+    if (eligible && options.motionVideo && name !== 'tablet') {
+      eligible = isDeepStrictEqual(files.filter(file => videoFile.test(file)).sort(), videoFiles(name, run).sort());
+    }
+    for (const file of files) {
+      const bytes = await readRegular(out, file);
+      if (videoFile.test(file) && !validRecordingFile(file, bytes)) eligible = false;
+      artifacts[file] = { sha256: hash(bytes) };
+    }
     if (name === 'desktop' && wheelReveal) {
       const data = json(wheelReveal);
       await writeFile(join(out, revealFile), data, privateFile);
       artifacts[revealFile] = { sha256: hash(data) };
     }
-    manifest.profiles[name] = { status: run.status, eligible: captureGaps(name, run, options).length === 0,
+    manifest.profiles[name] = { status: run.status, eligible,
       provenance: 'captured', viewport, browser, artifacts };
     await save();
   }
@@ -241,6 +234,10 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     if (compatible && !compatible(name, snapshot, settings)) return null;
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
         !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
+    if (settings.motionVideo) {
+      if (!Array.isArray(files) || !isDeepStrictEqual(files.filter(file => videoFile.test(file)).sort(), videoFiles(name, run).sort()) ||
+          !isDeepStrictEqual([...files, runFile].sort(), Object.keys(row.artifacts).filter(file => file !== revealFile).sort())) return null;
+    }
     const copies = new Map([[runFile, bytes]]);
     const artifacts = { ...row.artifacts };
     delete artifacts[revealFile];
@@ -249,7 +246,7 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
       if (file === revealFile) continue;
       if (!profileFile(name, file)) throw new Error('Invalid profile file.');
       const data = await verified(source, file, row.artifacts[file]);
-      if (!data) return null;
+      if (!data || (videoFile.test(file) && !validRecordingFile(file, data))) return null;
       copies.set(file, data);
     }
     if (name === 'desktop' && options.wheelReveal) {
@@ -274,7 +271,7 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     const value = bytes ? (file.endsWith('.json') ? JSON.parse(bytes) : bytes) : await produce();
     if (bytes && file === 'evidence.json.gz') {
       const saved = JSON.parse(await promisify(gunzip)(bytes));
-      filterUnverifiedJourneys(saved);
+      await filterUnverifiedJourneys(saved, source, { motionVideo: false });
       if (saved.settings?.fullScroll) throw new Error('Unverified ordered scroll in saved output.');
     }
     if (bytes && file.endsWith('.json')) {

@@ -7,7 +7,9 @@ import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProb
 import { captureTypography } from './typography.mjs';
 import { captureHeroVisual, captureReducedAmbient } from './hero-visual.mjs';
 import { orderedGap, rejectVideo } from './capture-scope.mjs';
+import { motionGap, narrativeGap } from './video-evidence.mjs';
 import { captureOrderedScroll } from './ordered-scroll.mjs';
+import { captureNarrativeVideo } from './narrative-recording.mjs';
 import { consentPanels, observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
 import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
@@ -322,10 +324,22 @@ async function observeOpening(context, target, settleMs) {
   return { desktop, screenshot };
 }
 
+async function recordJourney(browser, options, isolateLocal, record) {
+  const context = await browser.newContext(options);
+  try {
+    await isolateLocal(context);
+    return await record(context);
+  } finally {
+    await context.close();
+  }
+}
+
 export async function capture(target, out, options = {}, attempt) {
-  rejectVideo(options);
+  const motionVideo = options.motionVideo === true;
+  rejectVideo(options, motionVideo ? new Map([[options, ['motionVideo']]]) : undefined);
+  const fullScroll = motionVideo || options.fullScroll === true;
   const { settleMs = 2900, scenes = true, screenshotTimeoutMs = 8000, gestureFrames = false,
-    profiles = defaultProfiles, openingAttempts, wheelReveal = false, fullScroll = false } = options;
+    profiles = defaultProfiles, openingAttempts, wheelReveal = false } = options;
   const mobileOpening = options.mobileOpening === true;
   const channel = browserChannel;
   let browser;
@@ -533,8 +547,17 @@ export async function capture(target, out, options = {}, attempt) {
         }
         const heroVisual = name === 'desktop' || (name === 'mobile' && mobileOpening)
           ? await captureHeroVisual(context, target, out, name) : undefined;
-        const orderedScroll = fullScroll && (name === 'desktop' || name === 'mobile')
-          ? await captureOrderedScroll(context, target, out, name, { settleMs, screenshotTimeoutMs }) : undefined;
+        let orderedScroll, narrativeVideo;
+        if (fullScroll && (name === 'desktop' || name === 'mobile')) {
+          const ordered = ctx => captureOrderedScroll(ctx, target, out, name, {
+            settleMs, screenshotTimeoutMs, recordMotion: motionVideo,
+          });
+          orderedScroll = motionVideo
+            ? await recordJourney(browser, contextOptions, isolateLocal, ordered) : await ordered(context);
+          if (motionVideo && name === 'desktop')
+            narrativeVideo = await recordJourney(browser, contextOptions, isolateLocal,
+              ctx => captureNarrativeVideo(ctx, target, out, { settleMs }));
+        }
         let reduced = null;
         if (name === 'desktop') {
           try {
@@ -570,10 +593,22 @@ export async function capture(target, out, options = {}, attempt) {
           ...(reveal && { wheelReveal: reveal }),
           arrival: { ...arrival, screenshot: intro }, checkpoints, hover, reduced, visual, wheel, touch, interactions, runtimeSignals,
           ...(heroVisual && { heroVisual }), ...(orderedScroll && { orderedScroll }),
+          ...(narrativeVideo && { narrativeVideo }),
           assets: [...assets.values()], failures: [...failures], pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
         if (orderedScroll?.status === 'captured') {
           const gap = orderedGap(name, runs[name], viewport);
           if (gap) Object.assign(orderedScroll, { status: 'partial', reason: gap });
+        }
+        if (motionVideo && orderedScroll) {
+          const motion = orderedScroll.motionVideo;
+          if (motion?.status === 'captured') {
+            const reason = orderedScroll.status === 'captured' ? motionGap(name, orderedScroll, viewport) : 'incomplete';
+            if (reason) Object.assign(motion, { status: 'partial', reason });
+          }
+          if (narrativeVideo?.status === 'captured') {
+            const reason = narrativeGap(runs[name], viewport);
+            if (reason) Object.assign(narrativeVideo, { status: 'partial', reason });
+          }
         }
       } catch (e) {
         runs[name] = { status: 'failed', reason: e.message, entryAvailability, checkpoints, failures: [...failures],
@@ -586,6 +621,7 @@ export async function capture(target, out, options = {}, attempt) {
     return { version: 1, browser: browser?.version() ?? attempt.browser, capturedAt: new Date().toISOString(), target: target.href,
        settings: { channel, profiles, deviceScaleFactor: 1, firstViewWaitMs: settleMs, ...(gestureFrames && { gestureFrames }),
         ...(fullScroll && { fullScroll }), ...(wheelReveal && { wheelReveal }), ...(mobileOpening && { mobileOpening }),
+        ...(motionVideo && { motionVideo, narrativeVideo: true }),
         checkScrollDelayMs: [160, 440], reducedMotionProfile: 'desktop' }, runs };
   } finally {
     await browser?.close();

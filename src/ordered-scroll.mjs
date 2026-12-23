@@ -8,7 +8,7 @@ import { sampleCSSHints } from './animation-css-hints.mjs';
 import { probePaintedInteraction } from './animation-painted-probe.mjs';
 import { sceneTarget, stalledInput } from './scene-input.mjs';
 import { finishOwnership } from './scene-ownership.mjs';
-import { sceneSession } from './scene-session.mjs';
+import { sceneSession, trackNavigation } from './scene-session.mjs';
 import { journeyTiming } from './scroll-journey.mjs';
 import { startMotionRecording } from './motion-recording.mjs';
 import { observeEntry } from './entry-availability.mjs';
@@ -19,7 +19,7 @@ export function sampleChoreography(surface, { panels = [], read } = {}) {
   const round = n => Math.round(n * 100) / 100;
   const root = document.scrollingElement ?? document.documentElement;
   const state = window.__antislopOrderedScroll ??= { ids: new WeakMap(), next: 0, root: null };
-  state.root = surface?.isConnected ? surface : root;
+  state.root = surface ?? root;
   const classes = state.classes ??= new Map();
   const apertureCandidates = state.apertureCandidates ??= new WeakSet();
   const backgrounds = state.backgrounds ??= new WeakMap();
@@ -208,18 +208,16 @@ function apparentPaintGroups(frame) {
 
 export async function captureOrderedScroll(context, target, out, profile, { settleMs = 2900, screenshotTimeoutMs = 8000, maxGestures = 64, gestureWaitMs = journeyTiming.gestureMs, recordMotion = false, bindRoot } = {}) {
   const page = await context.newPage();
-  const recording = recordMotion ? await startMotionRecording(context,page,out,profile) : null;
+  const recording = recordMotion ? startMotionRecording(page, out, profile) : null;
   const frames = [];
   const paintedInteractions = [];
   let surface, expectedViewport, cssHints, lateInteractionReplay, consent;
   let termination = 'limit';
-  let cdp, failure, motionVideo, inputMethod;
+  let cdp, failure, motionVideo, inputMethod, navigated;
   try {
-    recording?.event('navigation-start');
     const response = await page.goto(target.href, { waitUntil:'domcontentloaded', timeout:25000 });
     if (response && !response.ok()) throw Error(`HTTP ${response.status()}`);
-    const initialUrl = page.url();
-    recording?.event('dom-ready');
+    navigated = trackNavigation(page);
     await page.waitForTimeout(settleMs);
     if ((await observeEntry(page)).status !== 'available-candidate') throw Error('Entry availability unresolved');
     consent = await observeConsent(page, async label => {
@@ -232,16 +230,17 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     cssHints = await page.evaluate(sampleCSSHints);
     cdp = profile === 'mobile' ? await context.newCDPSession(page) : null;
     surface = await sceneTarget(page, Math.round(width / 2), height / 2, bindRoot);
-    const session = sceneSession(page, surface, { cdp, touch: !!cdp, onInput(delta) {
+    const session = sceneSession(page, surface, { cdp, navigated, touch: !!cdp, onInput(delta) {
       inputMethod = cdp ? 'touch' : 'wheel';
       recording?.event('input',{delta,method:inputMethod});
     } });
     const panels = await page.evaluateHandle(consentPanels);
     const sample = async (phase, input, screenshot = false) => {
-      if (page.url() !== initialUrl) throw Error('URL changed during ordered scroll');
+      if (navigated()) throw Error('URL changed during ordered scroll');
       const { observation, ...data } = await surface.root.evaluate(sampleChoreography, { panels, read: surface.read });
       surface.ownership.observations.push(observation);
       session.observe(observation);
+      if (phase === 'opening' && !surface.ownership.reason) await recording?.bind(surface, session);
       const frame = { id:frames.length, phase, input, ...data, horizontalOverflow:Math.max(0,data.scrollWidth-width) };
       if (screenshot) {
         const name = `${profile}-ordered-scroll-${String(frame.id).padStart(3,'0')}.png`;
@@ -260,13 +259,19 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       const action = await session.dispatch(delta, retry);
       if (action !== 'sent') { termination = action; return false; }
       await page.waitForTimeout(gestureWaitMs);
+      if (cdp) {
+        const pending = await session.preflight();
+        if (pending.action === 'stalled') { termination = pending.action; return false; }
+      }
       return true;
     };
     const settle = async () => {
       recording?.event('settle-start');
       let last = null, stable = 0;
       for (let n=0;n<16;n++) {
-        const y=await page.evaluate(()=>window.__antislopOrderedScroll?.root?.scrollTop ?? (document.scrollingElement ?? document.documentElement).scrollTop);
+        const row = await surface.read.evaluate(read => read());
+        if (session.observe(row) === 'stalled') return false;
+        const y = row.y;
         stable=last!==null && Math.abs(y-last)<1?stable+1:0;last=y;
         if(stable>=journeyTiming.stableSamples)return true;
         await page.waitForTimeout(journeyTiming.settleMs);
@@ -285,7 +290,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       if (action !== 'advance') { termination = action; break; }
       stalls = Math.abs(current.y-previous.y)<2 ? stalls+1 : 0;
       if (stalls>=2) { termination='stalled'; break; }
-      if (!paintedInteractions.length) {
+      if (!recordMotion && !paintedInteractions.length) {
         const candidate=current.rows.find(r=>(r.tag==='canvas'||r.paintedRole)&&r.box[2]>=width*.35&&r.box[3]>=height*.25&&r.box[1]>=-height*.2&&r.box[1]+r.box[3]<=height*1.2);
         if(candidate){
           await settle();
@@ -308,15 +313,17 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
         current=await sample('return',-back);
       }
     }
-    await sample('end',0,true); recording?.event('traversal-end',{termination});
+    await sample('end',0,true);
     // Separate replay after the original temporal trace; only local fixture captures.
-    if(target.protocol==='file:') lateInteractionReplay=await probeLateControls(page,frames,profile,{panels});
+    if(!recordMotion && target.protocol==='file:') lateInteractionReplay=await probeLateControls(page,frames,profile,{panels});
   } catch (error) {
     failure=String(error.message).split('\n')[0]; termination='error';
   } finally {
-    const duration=await recording?.stop();
+    motionVideo = await recording?.stop(termination);
     await cdp?.detach().catch(()=>{}); await page.close().catch(()=>{});
-    if(recording)motionVideo=await recording.finish(duration);
+    if (navigated?.()) { failure = 'Navigation changed during ordered scroll'; termination = 'error'; }
+    if (motionVideo?.status === 'captured' && (termination !== 'bottom' || surface.ownership.reason))
+      motionVideo.status = 'partial';
   }
   if(failure)return { status:frames.length?'partial':'unavailable',termination,inputMethod,reason:failure,expectedViewport,cssHints,consent,paintedInteractions,frames,...(motionVideo&&{motionVideo}),...(lateInteractionReplay&&{lateInteractionReplay}) };
   const stationaryPaint=await sampleStationaryPaint(frames,out,profile);

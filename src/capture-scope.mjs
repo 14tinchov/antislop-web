@@ -4,18 +4,18 @@ import { automaticSelection } from './scene-ownership.mjs';
 import { validFrame } from './scroll-checks.mjs';
 import { projectLayerPaths } from './layer-paths.mjs';
 import { journeyTiming, scrollJourney, traversalGap } from './scroll-journey.mjs';
+import { motionGap, narrativeGap, readRegular, validRecordingFile, videoFile, videoFiles } from './video-evidence.mjs';
 
 const inputs = { desktop: 'wheel', mobile: 'touch' };
 const videoFields = new Set(['motionVideo', 'narrativeVideo', 'recordMotion', 'recordVideo']);
-const videoFile = /-(?:motion-frame-\d+\.png|(?:motion|narrative)\.webm)$/;
 
-export function rejectVideo(value) {
+export function rejectVideo(value, allowed = new Map()) {
   if (!value || typeof value !== 'object') return;
   for (const [key, item] of Object.entries(value)) {
-    if ((videoFields.has(key) && item) || videoFile.test(key)) {
-      throw new Error('Motion video is not supported. Start a new extraction without --motion-video.');
+    if (((videoFields.has(key) && item) || videoFile.test(key)) && !allowed.get(value)?.includes(key)) {
+      throw new Error('Unexpected video data. Capture again with --motion-video.');
     }
-    rejectVideo(item);
+    rejectVideo(item, allowed);
   }
 }
 
@@ -24,7 +24,16 @@ function unverified(name) {
 }
 
 export function validateResume(manifest, requested) {
-  rejectVideo(manifest);
+  const allowed = new Map();
+  if (manifest?.options?.motionVideo === true) {
+    if (!requested.motionVideo) throw new Error('Repeat --motion-video to resume a video extraction.');
+    allowed.set(manifest.options, ['motionVideo']);
+    for (const name of Object.keys(inputs)) {
+      const files = manifest.profiles?.[name]?.artifacts;
+      if (files) allowed.set(files, Object.keys(files).filter(file => videoFile.test(file)));
+    }
+  }
+  rejectVideo(manifest, allowed);
   const ordered = manifest?.options?.fullScroll;
   if (ordered && !requested.fullScroll) throw new Error('Repeat --full-scroll to resume an ordered extraction.');
   if (!ordered && manifest?.derived?.['motion-grammar.json']) unverified('manifest');
@@ -34,7 +43,12 @@ export function validateResume(manifest, requested) {
 }
 
 export function compatibleCheckpoint(name, snapshot, settings) {
-  rejectVideo(snapshot);
+  if (settings.motionVideo) {
+    const allowed = new Map([[snapshot.settings, ['motionVideo']]]);
+    allowRecording(allowed, name, snapshot.run);
+    rejectVideo(snapshot, allowed);
+    return !videoGap(name, snapshot.run, settings.viewport);
+  } else rejectVideo(snapshot);
   if (settings.fullScroll) return !orderedGap(name, snapshot.run, settings.viewport);
   if (snapshot.run?.orderedScroll || snapshot.settings?.fullScroll) unverified(name);
   return true;
@@ -97,23 +111,69 @@ export function orderedGap(name, run, viewport) {
   return traversalGap(trace, { requestedViewport: viewport }) ?? replayGap(trace);
 }
 
-export function filterUnverifiedJourneys(evidence) {
-  rejectVideo(evidence);
+function allowRecording(allowed, name, run) {
+  if (name === 'desktop') allowed.set(run, ['narrativeVideo']);
+  if (Object.hasOwn(inputs, name)) allowed.set(run?.orderedScroll, ['motionVideo']);
+}
+
+export function videoGap(name, run, viewport) {
+  const motion = orderedGap(name, run, viewport) ?? motionGap(name, run.orderedScroll, viewport);
+  if (motion) return `motion video ${motion}`;
+  if (name === 'desktop') {
+    const narrative = narrativeGap(run, viewport);
+    if (narrative) return `narrative video ${narrative}`;
+  }
+}
+
+async function verifyFiles(name, run, directory, manifest) {
+  for (const file of videoFiles(name, run)) {
+    if (!directory) throw new Error('Missing video extraction directory.');
+    const bytes = await readRegular(directory, file);
+    if (!validRecordingFile(file, bytes) || (manifest &&
+        createHash('sha256').update(bytes).digest('hex') !== manifest.profiles?.[name]?.artifacts?.[file]?.sha256)) {
+      throw new Error(`Unverified video file for ${name}. Capture again with --motion-video.`);
+    }
+  }
+}
+
+export async function filterUnverifiedJourneys(evidence, directory, { motionVideo } = {}) {
   const { settings, runs } = evidence;
+  const allowed = new Map();
+  const recorded = settings?.motionVideo === true && settings.narrativeVideo === true && settings.fullScroll === true;
+  if (recorded) {
+    if (motionVideo === false) throw new Error('Repeat --motion-video to compare a video extraction.');
+    allowed.set(settings, ['motionVideo', 'narrativeVideo']);
+    for (const [name, run] of Object.entries(runs)) allowRecording(allowed, name, run);
+  }
+  rejectVideo(evidence, allowed);
+  let manifest;
+  if (recorded && directory) {
+    try {
+      manifest = JSON.parse(await readRegular(directory, 'manifest.json'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
   for (const [name, run] of Object.entries(runs)) {
     const trace = run?.orderedScroll;
+    const viewport = settings?.profiles?.[name];
+    if (recorded && run?.narrativeVideo?.status === 'captured' &&
+        (!trace || run.status !== 'captured' || narrativeGap(run, viewport))) unverified(name);
     if (!trace) {
       if (settings?.fullScroll && inputs[name] && run?.status === 'captured') unverified(name);
       continue;
     }
     if (!inputs[name] || settings?.fullScroll !== true || run.status !== 'captured') unverified(name);
     if (trace.status === 'captured') {
-      if (orderedGap(name, run, settings.profiles?.[name])) unverified(name);
+      if (orderedGap(name, run, viewport)) unverified(name);
+      if (recorded && trace.motionVideo?.status === 'captured' && motionGap(name, trace, viewport)) unverified(name);
+      if (recorded && trace.motionVideo?.status !== 'captured') delete trace.motionVideo;
     } else {
       if (!['partial', 'unavailable'].includes(trace.status) ||
           (trace.targetSelection !== automaticSelection && trace.termination !== 'error')) unverified(name);
       delete run.orderedScroll;
     }
+    if (recorded) await verifyFiles(name, run, directory, manifest);
   }
   if (settings?.fullScroll && !Object.keys(inputs).some(name => runs[name])) unverified('capture');
   return evidence;
