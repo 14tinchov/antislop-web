@@ -208,7 +208,7 @@ function apparentPaintGroups(frame) {
 
 export async function captureOrderedScroll(context, target, out, profile, { settleMs = 2900, screenshotTimeoutMs = 8000, maxGestures = 64, gestureWaitMs = journeyTiming.gestureMs, recordMotion = false, bindRoot } = {}) {
   const page = await context.newPage();
-  const recording = recordMotion ? await startMotionRecording(context,page,out,profile) : null;
+  const recording = recordMotion ? startMotionRecording(page, out, profile) : null;
   const frames = [];
   const paintedInteractions = [];
   let surface, expectedViewport, cssHints, lateInteractionReplay, consent;

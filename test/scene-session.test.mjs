@@ -34,7 +34,7 @@ test('concurrent motion thumbnails preserve the live viewport and document trave
     root: await page.evaluateHandle(() => document.scrollingElement),
     read: await page.evaluateHandle(() => () => ({ connected: true, mixed: false })),
   };
-  const recording = await startMotionRecording(page.context(), page, dir, 'desktop');
+  const recording = startMotionRecording(page, dir, 'desktop');
   const screenshots = [];
   await recording.bind(surface, { observe() { screenshots.push(page.screenshot()); } });
   await page.waitForFunction(() => window.sizes.size > 1, null, { timeout: 2500 })

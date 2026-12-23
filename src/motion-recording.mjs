@@ -1,15 +1,33 @@
 import { writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { PNG } from 'pngjs';
 
 const frameLimit = 240;
 const telemetryLimit = 1800;
 const intervalMs = 300;
 
-export async function startMotionRecording(context, page, directory, profile) {
+function resizeFrame(png) {
+  const source = PNG.sync.read(png);
+  const scale = Math.min(1, 640 / source.width, 844 / source.height);
+  if (scale === 1) return png;
+  const width = Math.max(1, Math.round(source.width * scale));
+  const height = Math.max(1, Math.round(source.height * scale));
+  const frame = new PNG({ width, height });
+  for (let y = 0; y < height; y++) {
+    const row = Math.floor((y + 0.5) * source.height / height) * source.width;
+    for (let x = 0; x < width; x++) {
+      const column = Math.floor((x + 0.5) * source.width / width);
+      frame.data.writeUInt32LE(source.data.readUInt32LE((row + column) * 4), (y * width + x) * 4);
+    }
+  }
+  return PNG.sync.write(frame);
+}
+
+export function startMotionRecording(page, directory, profile) {
   const start = performance.now(), frames = [], telemetry = [], events = [];
   const video = page.video();
-  let cdp, timer, pending, surface, session, capped = false, sampleError = false;
+  let timer, pending, surface, session, capped = false, sampleError = false;
   const elapsed = () => performance.now() - start;
   function event(kind, facts = {}) {
     if (events.length < 1000) events.push({ timeMs: elapsed(), kind, ...facts });
@@ -29,14 +47,11 @@ export async function startMotionRecording(context, page, directory, profile) {
       if (session.observe(observation) === 'stalled') sampleError = true;
       const timeMs = elapsed();
       telemetry.push({ timeMs, ...data, connected: observation.connected, mixed: observation.mixed });
-      if (!cdp || (!endpoint && timeMs - frames.at(-1)?.timeMs < intervalMs)) return;
+      if (!endpoint && timeMs - frames.at(-1)?.timeMs < intervalMs) return;
       if (frames.length >= frameLimit) { capped = true; return; }
       const id = frames.length, image = `${profile}-motion-frame-${String(id).padStart(3, '0')}.png`;
-      const { width, height } = page.viewportSize();
-      const scale = Math.min(1, 640 / width, 844 / height);
-      const png = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false,
-        clip: { x: 0, y: data.documentY, width, height, scale } });
-      await writeFile(join(directory, image), Buffer.from(png.data, 'base64'), { mode: 0o600 });
+      const png = await page.screenshot({ type: 'png' });
+      await writeFile(join(directory, image), resizeFrame(png), { mode: 0o600 });
       frames.push({ id, timeMs, image });
     } catch {
       sampleError = true;
@@ -48,7 +63,6 @@ export async function startMotionRecording(context, page, directory, profile) {
     async bind(selected, observer) {
       surface = selected;
       session = observer;
-      cdp = await context.newCDPSession(page).catch(() => null);
       await sample(true);
       timer = setInterval(() => {
         if (!pending) pending = sample().finally(() => { pending = undefined; });
@@ -58,7 +72,6 @@ export async function startMotionRecording(context, page, directory, profile) {
       clearInterval(timer);
       await pending;
       if (surface) await sample(true);
-      await cdp?.detach().catch(() => {});
       event('traversal-end', { termination });
       return elapsed();
     },
