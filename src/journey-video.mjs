@@ -6,6 +6,11 @@ import { registry } from 'playwright-core/lib/server/registry/index';
 const fps = 25;
 const screenshot = { type: 'jpeg', quality: 85, timeout: 5000 };
 
+export function journeyFrameTimes(times) {
+  const frameMs = 1000 / fps;
+  return [...new Set(times.map(ms => Math.floor(ms / frameMs) * frameMs))];
+}
+
 export async function startJourneyVideo(page, outputPath) {
   const start = performance.now();
   const frameNow = () => Math.ceil((performance.now() - start) * fps / 1000);

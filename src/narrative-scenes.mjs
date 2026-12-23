@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import pngjs from 'pngjs';
 import { runVisualAgent } from './agent-runner.mjs';
+import { journeyFrameTimes } from './journey-video.mjs';
 
 export function sceneWindows(recording, limit = 24) {
   const regions = new Map();
@@ -17,9 +18,9 @@ export function sceneWindows(recording, limit = 24) {
       regions.set(region.id, times);
     }
   }
-  return [...regions].filter(([, times]) => times.length >= 2).slice(0, limit).map(([id, times]) => ({
-    id, times: [...new Set(Array.from({length:5}, (_, i) => Math.round(times[0]+(times.at(-1)-times[0])*i/4)))],
-  })).filter(w => w.times.length >= 2);
+  return [...regions].map(([id, times]) => ({
+    id, times: journeyFrameTimes(Array.from({ length: 5 }, (_, i) => times[0] + (times.at(-1) - times[0]) * i / 4)),
+  })).filter(w => w.times.length >= 2).slice(0, limit);
 }
 
 export function citedEffects(response, windows) {

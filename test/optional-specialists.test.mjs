@@ -6,7 +6,8 @@ import test from 'node:test';
 import pngjs from 'pngjs';
 import { analyzeMediaAddon, appendMediaAddon } from '../src/media-addon.mjs';
 import { analyzeMotionRecording } from '../src/motion-video-analysis.mjs';
-import { appendNarrativeScenes, citedEffects } from '../src/narrative-scenes.mjs';
+import { appendNarrativeScenes, citedEffects, sceneWindows } from '../src/narrative-scenes.mjs';
+import { selectNarrativeWindows } from '../src/narrative-windows.mjs';
 import { buildOpeningMap } from '../src/opening-map.mjs';
 import { planValidation } from '../src/validation-agents.mjs';
 import { appendOrderedScroll } from '../src/ordered-scroll-analysis.mjs';
@@ -42,6 +43,25 @@ test('responsive media notes cite both supplied openings and reject incomplete c
   assert.match(prompt, /Additional media observations.*follow the baseline brief/s);
   assert.ok(prompt.includes(`Desktop and mobile · Comparison (${evidence.join(', ')}): ${note.detail}`));
   assert.equal(appendMediaAddon(prompt, result), prompt);
+});
+
+test('narrative windows keep measured anchors but request distinct encoded frames', () => {
+  for (const [coordinate, ms] of [['native', 10], ['visual-regions', 9]]) {
+    const recording = { coverage: { complete: true, coordinate }, samples: [
+      { ms, y: 0 }, { ms: 1000, y: 100, max: 100 },
+    ] };
+    const first = selectNarrativeWindows(recording)[0];
+    assert.equal(first.anchorMs, ms);
+    assert.deepEqual(first.times, [0, 480]);
+    recording.samples[1].ms = 39;
+    assert.deepEqual(selectNarrativeWindows(recording), []);
+  }
+});
+
+test('scene windows exclude single-frame regions and preserve exact frame boundaries', () => {
+  const a = { id: 1, visible: true }, b = { id: 2, visible: true };
+  const samples = [{ ms: 10, regions: [a, b] }, { ms: 39, regions: [a] }, { ms: 40, regions: [b] }];
+  assert.deepEqual(sceneWindows({ samples }), [{ id: 2, times: [0, 40] }]);
 });
 
 test('video scenes retain local frame citations and exclude unsupported effects', () => {
