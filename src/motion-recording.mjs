@@ -1,7 +1,8 @@
-import { writeFile, stat } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { PNG } from 'pngjs';
+import { startJourneyVideo } from './journey-video.mjs';
 
 const frameLimit = 240;
 const telemetryLimit = 1800;
@@ -25,10 +26,11 @@ function resizeFrame(png) {
 }
 
 export function startMotionRecording(page, directory, profile) {
-  const start = performance.now(), frames = [], telemetry = [], events = [];
-  const video = page.video();
+  const frames = [], telemetry = [], events = [];
+  const filename = `${profile}-motion.webm`;
+  let start, video;
   let timer, pending, surface, session, capped = false, sampleError = false;
-  const elapsed = () => performance.now() - start;
+  const elapsed = () => start === undefined ? 0 : performance.now() - start;
   function event(kind, facts = {}) {
     if (events.length < 1000) events.push({ timeMs: elapsed(), kind, ...facts });
     else capped = true;
@@ -63,6 +65,9 @@ export function startMotionRecording(page, directory, profile) {
     async bind(selected, observer) {
       surface = selected;
       session = observer;
+      start = performance.now();
+      event('recording-start');
+      video = await startJourneyVideo(page, join(directory, filename));
       await sample(true);
       timer = setInterval(() => {
         if (!pending) pending = sample().finally(() => { pending = undefined; });
@@ -73,18 +78,8 @@ export function startMotionRecording(page, directory, profile) {
       await pending;
       if (surface) await sample(true);
       event('traversal-end', { termination });
-      return elapsed();
-    },
-    async finish(durationMs) {
-      const filename = `${profile}-motion.webm`;
-      let saved = false;
-      if (video) {
-        try {
-          await video.saveAs(join(directory, filename));
-          saved = (await stat(join(directory, filename))).size > 0;
-          await video.delete().catch(() => {});
-        } catch { saved = false; }
-      }
+      const durationMs = elapsed();
+      const saved = await video?.stop();
       const complete = saved && frames.length >= 2 && telemetry.length >= 2 && !capped && !sampleError;
       const status = complete ? 'captured' : saved || frames.length ? 'partial' : 'unavailable';
       return { version: 1, status, ...(saved && { video: filename }), durationMs, frames, telemetry, events,

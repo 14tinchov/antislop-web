@@ -19,7 +19,7 @@ test('concurrent motion thumbnails preserve the live viewport and document trave
   const browser = await chromium.launch({ channel: 'chromium' });
   t.after(() => browser.close());
   const viewport = { width: 720, height: 480 };
-  const page = await browser.newPage({ viewport, recordVideo: { dir, size: viewport } });
+  const page = await browser.newPage({ viewport });
   await page.setContent(`<!doctype html><style>body{margin:0}section{height:100vh}</style>
     <main>${'<section>Chapter</section>'.repeat(4)}</main>`);
   await page.evaluate(() => {
@@ -39,11 +39,10 @@ test('concurrent motion thumbnails preserve the live viewport and document trave
   await recording.bind(surface, { observe() { screenshots.push(page.screenshot()); } });
   await page.waitForFunction(() => window.sizes.size > 1, null, { timeout: 2500 })
     .catch(error => { if (error.name !== 'TimeoutError') throw error; });
-  const duration = await recording.stop('bottom');
+  const result = await recording.stop('bottom');
   await Promise.all(screenshots);
   const sizes = await page.evaluate(() => [...window.sizes]);
   await page.close();
-  const result = await recording.finish(duration);
   assert.deepEqual(sizes, ['720,480,1440']);
   assert.equal(result.status, 'captured');
   for (const frame of result.frames) {
@@ -63,7 +62,7 @@ test('concurrent videos stop at 448 in the app without chaining into the 40px do
   const viewport = { width: 600, height: 400 };
   const [fast, slow, desktop, mobile] = await Promise.all([10, 95, 'desktop', 'mobile'].map(async mode => {
     const out = await mkdtemp(join(dir, `${mode}-`));
-    const context = await browser.newContext({ viewport, recordVideo: { dir: out, size: viewport },
+    const context = await browser.newContext({ viewport,
       isMobile: mode === 'mobile', hasTouch: mode === 'mobile' });
     try {
       await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body: fixture.html }));
@@ -131,7 +130,7 @@ test('a replaced app, mixed travel or transient navigation invalidates recorded 
       const main = document.querySelector('main');
       main.addEventListener('scroll', () => { ${change} }, {once:true});
     </script>`;
-    const context = await browser.newContext({ viewport: { width: 600, height: 400 }, recordVideo: { dir } });
+    const context = await browser.newContext({ viewport: { width: 600, height: 400 } });
     try {
       await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body }));
       const [ordered, narrative] = await Promise.all([
@@ -215,7 +214,7 @@ test('without paint, pending touch settles before the next input decision', asyn
   assert.deepEqual(ownership.inputs, [{ before: position(0), delta: 80 }]);
 });
 
-test('touch ending during paint preserves the timed frame and does not chain to the document', async t => {
+test('touch inertia settles before sampling and movement during paint stays distinct', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'scene-session-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const browser = await chromium.launch({ channel: 'chromium' });
@@ -236,9 +235,17 @@ test('touch ending during paint preserves the timed frame and does not chain to 
     const trace = await captureOrderedScroll({
       async newPage() {
         const page = await context.newPage();
+        const wait = page.waitForTimeout.bind(page);
+        page.waitForTimeout = async ms => {
+          if (gestures === 1 && ms > 0) {
+            page.waitForTimeout = wait;
+            await page.evaluate(() => document.querySelector('main').scrollTop++);
+          }
+          return wait(ms);
+        };
         const screenshot = page.screenshot.bind(page);
         page.screenshot = async options => {
-          if (gestures === 1) await page.evaluate(mixed => {
+          if (gestures === 2) await page.evaluate(mixed => {
             document.querySelector('main').scrollTop = 448;
             if (mixed) scrollTo(0, 40);
           }, mixed);
@@ -250,7 +257,7 @@ test('touch ending during paint preserves the timed frame and does not chain to 
         return {
           async send(_, { type }) {
             if (type === 'touchEnd') await page.evaluate(count => {
-              if (count === 1) document.querySelector('main').scrollTop = 446;
+              if (count <= 2) document.querySelector('main').scrollTop = count === 1 ? 199 : 446;
               else scrollTo(0, 40);
             }, ++gestures);
           },
@@ -259,14 +266,16 @@ test('touch ending during paint preserves the timed frame and does not chain to 
       },
     }, target, dir, 'mobile', {
       bindRoot: page => page.evaluateHandle(() => document.querySelector('main')),
-      settleMs: 0, gestureWaitMs: 0, maxGestures: 2,
+      settleMs: 0, gestureWaitMs: 0, maxGestures: 3,
     });
-    assert.equal(trace.frames[1]?.y, 446, trace.reason);
-    assert.equal(trace.frames[1].afterY, 448);
-    assert.equal(gestures, 1);
+    assert.equal(trace.frames[1]?.afterY, trace.ownership.inputs[1].before.y, trace.reason);
+    assert.equal(trace.frames[1].y, 200);
+    assert.equal(trace.frames[2].y, 446);
+    assert.equal(trace.frames[2].afterY, 448);
+    assert.equal(gestures, 2);
     assert.equal(trace.frames.at(-1).documentY, mixed ? 40 : 0);
     assert.equal(trace.frames.at(-1).y, 448);
     assert.equal(trace.status, mixed ? 'partial' : 'captured');
-    assert.deepEqual(trace.ownership.inputs.map(({ before, delta }) => [before.y, delta]), [[0, 40]]);
+    assert.deepEqual(trace.ownership.inputs.map(({ before, delta }) => [before.y, delta]), [[0, 40], [200, 40]]);
   }
 });

@@ -215,11 +215,9 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   let termination = 'limit';
   let cdp, failure, motionVideo, inputMethod, navigated;
   try {
-    recording?.event('navigation-start');
     const response = await page.goto(target.href, { waitUntil:'domcontentloaded', timeout:25000 });
     if (response && !response.ok()) throw Error(`HTTP ${response.status()}`);
     navigated = trackNavigation(page);
-    recording?.event('dom-ready');
     await page.waitForTimeout(settleMs);
     if ((await observeEntry(page)).status !== 'available-candidate') throw Error('Entry availability unresolved');
     consent = await observeConsent(page, async label => {
@@ -261,6 +259,10 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       const action = await session.dispatch(delta, retry);
       if (action !== 'sent') { termination = action; return false; }
       await page.waitForTimeout(gestureWaitMs);
+      if (cdp) {
+        const pending = await session.preflight();
+        if (pending.action === 'stalled') { termination = pending.action; return false; }
+      }
       return true;
     };
     const settle = async () => {
@@ -317,10 +319,9 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
   } catch (error) {
     failure=String(error.message).split('\n')[0]; termination='error';
   } finally {
-    const duration=await recording?.stop(termination);
+    motionVideo = await recording?.stop(termination);
     await cdp?.detach().catch(()=>{}); await page.close().catch(()=>{});
     if (navigated?.()) { failure = 'Navigation changed during ordered scroll'; termination = 'error'; }
-    if(recording)motionVideo=await recording.finish(duration);
     if (motionVideo?.status === 'captured' && (termination !== 'bottom' || surface.ownership.reason))
       motionVideo.status = 'partial';
   }

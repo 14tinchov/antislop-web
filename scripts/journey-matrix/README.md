@@ -28,7 +28,9 @@ It also checks the final visible section on a fresh recording of each page.
 ## Verify installed video capture
 
 Run `node scripts/journey-matrix/video-cli.mjs "$package"` with the installed
-package directory. The local page opens on blue and ends on red. The runner
+package directory. The nested page opens on blue and ends on red. A concurrent
+four-section document must keep its viewport and travel range throughout capture.
+The runner
 decodes both ends of each recording, checks explicit permission, removes a
 recording from the retry input, and closes the server before the last resume.
 Keep the printed evidence directory private.

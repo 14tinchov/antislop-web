@@ -116,6 +116,8 @@ function checkImports(file, text, installed, dependencies) {
     for (const { n: name, t: type } of imports) {
       if (type === ImportType.ImportMeta) continue;
       if (name && (isBuiltin(name) || Object.hasOwn(dependencies, name))) continue;
+      if (file === 'src/journey-video.mjs' && name === 'playwright-core/lib/server/registry/index' &&
+          dependencies['playwright-core'] === dependencies.playwright && dependencies.playwright) continue;
       if (/^\.\.?\/[^?#]+\.mjs$/.test(name) && localTarget(file, name, installed)) continue;
       report(file, 'invalid-import');
     }

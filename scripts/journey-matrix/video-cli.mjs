@@ -23,11 +23,15 @@ const html = shell.html.replace('</style>', `
   section {height:100vh;background:#264fa0}
   #terminal {background:#bc492c}
 </style>`);
+const chapters = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>body{margin:0}section{height:100vh;color:white;font:32px sans-serif}</style>
+  <main><section style="background:#00aa77">Chapter 1</section><section style="background:#440088">Chapter 2</section>
+  <section style="background:#0066ff">Chapter 3</section><section style="background:#ef6500">Chapter 4</section></main>`;
 let visits = 0;
 const server = createServer((req, res) => {
-  if (req.url !== '/') return res.writeHead(404).end();
+  if (!['/', '/chapters'].includes(req.url)) return res.writeHead(404).end();
   visits++;
-  res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(html);
+  res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(req.url === '/' ? html : chapters);
 });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -35,7 +39,7 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 const extract = (name, ...args) => run('extract', url, '--out', name, '--settle-ms', '0',
   '--viewport', 'desktop=600x400', ...args);
 
-async function checkPaint(page, path) {
+async function checkPaint(page, path, fourSections) {
   await page.goto(pathToFileURL(path).href);
   await page.waitForFunction(() => document.querySelector('video')?.readyState >= 2);
   const video = page.locator('video');
@@ -48,11 +52,13 @@ async function checkPaint(page, path) {
     const { width, height, data } = pngjs.PNG.sync.read(await video.screenshot());
     const pixel = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4;
     const redMinusBlue = data[pixel] - data[pixel + 2];
-    assert.ok(opening ? redMinusBlue < -60 : redMinusBlue > 60, `${path} opening=${opening}: ${redMinusBlue}`);
+    const openingColor = fourSections ? data[pixel + 1] > 130 && data[pixel] < 60 : redMinusBlue < -60;
+    assert.ok(opening ? openingColor : redMinusBlue > 60, `${path} opening=${opening}: ${redMinusBlue}`);
   }
 }
 
 async function inspect(name) {
+  const fourSections = name === 'chapters';
   const { runs } = JSON.parse(gunzipSync(await readFile(join(cwd, name, 'evidence.json.gz'))));
   const { profiles } = JSON.parse(await run('coverage', name));
   const browser = await chromium.launch({ channel: 'chromium' });
@@ -61,16 +67,22 @@ async function inspect(name) {
     for (const profile of ['desktop', 'mobile']) {
       const trace = runs[profile].orderedScroll;
       assert.equal(profiles[profile].motionVideo.status, 'measured');
-      assert.equal(trace.frames.at(-1).y, runs[profile].viewport[1] + 48);
-      await checkPaint(page, join(cwd, name, trace.motionVideo.video));
+      const viewport = runs[profile].viewport;
+      const max = fourSections ? 3 * viewport[1] : viewport[1] + 48;
+      assert.equal(trace.frames.at(-1).y, max);
+      for (const sample of [...trace.frames, ...trace.motionVideo.telemetry]) {
+        assert.deepEqual(sample.viewport, viewport);
+        assert.equal(sample.max, max);
+      }
+      await checkPaint(page, join(cwd, name, trace.motionVideo.video), fourSections);
     }
     assert.equal(profiles.tablet.motionVideo.status, 'not-applicable');
     assert.equal(profiles.mobile.narrativeVideo.status, 'not-applicable');
     assert.equal(profiles.desktop.narrativeVideo.status, 'measured');
     const narrative = runs.desktop.narrativeVideo;
     assert.equal(narrative.samples[0].y, 0);
-    assert.equal(narrative.samples.at(-1).y, 448);
-    await checkPaint(page, join(cwd, name, narrative.video));
+    assert.equal(narrative.samples.at(-1).y, fourSections ? 1440 : 448);
+    await checkPaint(page, join(cwd, name, narrative.video), fourSections);
     console.log(name, narrative.coverage);
   } finally {
     await browser.close();
@@ -78,7 +90,12 @@ async function inspect(name) {
 }
 
 try {
-  await extract('reference', '--motion-video');
+  await Promise.all([
+    extract('reference', '--motion-video'),
+    run('extract', `${url}chapters`, '--out', 'chapters', '--settle-ms', '100',
+      '--viewport', 'desktop=720x480', '--motion-video'),
+  ]);
+  await inspect('chapters');
   await inspect('reference');
   const before = visits;
   await assert.rejects(extract('implicit', '--resume', 'reference'), { code: 1 });

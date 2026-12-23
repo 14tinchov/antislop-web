@@ -1,8 +1,7 @@
 import { chromium } from 'playwright';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { compositionSources, firstViewComposition, renderedTone } from './visual.mjs';
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
@@ -326,17 +325,12 @@ async function observeOpening(context, target, settleMs) {
 }
 
 async function recordJourney(browser, options, isolateLocal, record) {
-  const dir = await mkdtemp(join(tmpdir(), 'antislop-video-'));
+  const context = await browser.newContext(options);
   try {
-    const context = await browser.newContext({ ...options, recordVideo: { dir, size: options.viewport } });
-    try {
-      await isolateLocal(context);
-      return await record(context);
-    } finally {
-      await context.close();
-    }
+    await isolateLocal(context);
+    return await record(context);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await context.close();
   }
 }
 

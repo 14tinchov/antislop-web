@@ -134,7 +134,7 @@ async function verify(fixture, mode, row, ordered) {
 
 async function recordedRun(source, narrativeVideo) {
   const size = { width: viewport[0], height: viewport[1] };
-  const context = await browser.newContext({ viewport: size, recordVideo: { dir: source, size } });
+  const context = await browser.newContext({ viewport: size });
   try {
     await context.route('**/*', route => route.request().url() === url
       ? route.fulfill({ contentType: 'text/html', body: wrapper.html }) : route.abort());

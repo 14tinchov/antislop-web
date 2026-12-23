@@ -45,7 +45,7 @@ function matchesEvents(trace, events) {
   let i = 0;
   const next = kind => events[i]?.kind === kind ? events[i++] : undefined;
   let previous = -1;
-  if (!next('navigation-start') || !next('dom-ready')) return false;
+  if (!next('recording-start')) return false;
   for (const frame of trace.frames) {
     let earliest = 0;
     if (frame.input) {
@@ -79,7 +79,7 @@ export function motionGap(name, trace, viewport) {
   const first = trace.frames[0];
   if (!timed(telemetry, 'timeMs', durationMs) || telemetry.length > 1800 ||
       telemetry[0].y !== 0 || telemetry.at(-1).y !== first.max ||
-      telemetry[0].timeMs < events[1].timeMs || telemetry[0].timeMs > events[2].timeMs ||
+      telemetry[0].timeMs < events[0].timeMs || telemetry[0].timeMs > events[1].timeMs ||
       telemetry.at(-1).timeMs < events.at(-2).timeMs || telemetry.at(-1).timeMs > events.at(-1).timeMs ||
       telemetry[0].timeMs !== frames[0].timeMs || telemetry.at(-1).timeMs !== frames.at(-1).timeMs ||
       frames.some(frame => !telemetry.some(row => row.timeMs === frame.timeMs)) ||

@@ -282,6 +282,8 @@ Regenerate incompatible plans and portable designs from verified captures.
 Use `--motion-video` only with permission to record extra visits. It includes
 `--full-scroll` and records the ordered desktop and mobile journeys. A separate
 desktop visit records forward travel without the ordered pauses and reversals.
+Recording starts after the browser selects the scroll surface. It requires
+the FFmpeg build installed with Playwright Chromium.
 Keep the videos, timed frames, and comparisons private.
 
 ```sh

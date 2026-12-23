@@ -1,8 +1,8 @@
-import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { observeConsent } from './editorial-state.mjs';
 import { observeEntry } from './entry-availability.mjs';
+import { startJourneyVideo } from './journey-video.mjs';
 import { sceneTarget, stalledInput } from './scene-input.mjs';
 import { finishOwnership } from './scene-ownership.mjs';
 import { sceneSession, trackNavigation } from './scene-session.mjs';
@@ -32,7 +32,8 @@ export function narrativeCoverage(samples, inputs, viewport, termination) {
 export async function captureNarrativeVideo(context, target, out, {
   settleMs = 0, maxDurationMs = 90000, targetDurationMs = 60000, intervalMs = 25, bindRoot,
 } = {}) {
-  const page = await context.newPage(), video = page.video(), start = performance.now();
+  const page = await context.newPage();
+  let video, start = performance.now();
   const { width, height } = page.viewportSize(), viewport = [width, height];
   const samples = [], inputs = [];
   let termination = 'limit', reason, saved = false, timer, pending, surface, session, navigated;
@@ -70,6 +71,8 @@ export async function captureNarrativeVideo(context, target, out, {
     await observeConsent(page).catch(() => {});
     surface = await sceneTarget(page, x, y, bindRoot);
     const cdp = await context.newCDPSession(page);
+    start = performance.now();
+    video = await startJourneyVideo(page, join(out, filename));
     let previous = await sample(), stalls = 0, footerHits = 0, checked = samples.length;
     const virtual = stationaryRoot(previous) && surface.ownership.binding === 'supplied';
     let requested = previous.y;
@@ -122,15 +125,9 @@ export async function captureNarrativeVideo(context, target, out, {
   } finally {
     clearInterval(timer);
     await pending;
+    saved = await video?.stop();
     await page.close().catch(() => {});
     if (navigated?.()) termination = 'navigation-changed';
-    if (video) {
-      try {
-        await video.saveAs(join(out, filename));
-        saved = (await stat(join(out, filename))).size > 0;
-        await video.delete().catch(() => {});
-      } catch { /* incomplete recording remains explicitly unavailable */ }
-    }
   }
   const coverage = narrativeCoverage(samples, inputs, viewport, termination);
   const targetSelection = surface?.targetSelection;
