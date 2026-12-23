@@ -13,6 +13,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
 import { capture } from '../src/capture.mjs';
 import { observeProfileOpening } from '../src/entry-availability.mjs';
+import { compareTimedObservations } from '../src/video-comparison.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const retryClock = new URL('../scripts/retry-clock.mjs', import.meta.url).href;
@@ -89,7 +90,25 @@ test('a screenshot failure retains the opening history and original error', asyn
   assert.equal(entry.selected, null);
 });
 
-test('video and unproven journeys fail before browser launch, connection or output', async t => {
+test('timed comparison pairs observations by phase and progress, not array index', () => {
+  function trace(rows) {
+    const frames = rows.map(([phase, y], id) => ({ id, phase, y, max: 100 }));
+    const events = frames.map(({ id, ...row }) => ({ kind: 'ordered-sample', frame: id, timeMs: rows[id][2], ...row }));
+    return { status: 'captured', inputMethod: 'wheel', ownership: { root: 'document' }, expectedViewport: [800, 600],
+      frames, motionVideo: { status: 'captured', events } };
+  }
+  const reference = trace([['opening', 0, 100], ['forward', 50, 800], ['end', 100, 1300]]);
+  const candidate = trace([['opening', 0, 150], ['forward', 30, 600], ['forward', 50, 1000], ['end', 100, 1600]]);
+  const result = compareTimedObservations(reference, candidate);
+  assert.equal(result.status, 'measured');
+  assert.deepEqual(result.matches.map(m => [m.referenceFrame, m.candidateFrame, m.deltaMs]), [[0, 0, 50], [1, 2, 200], [2, 3, 300]]);
+  for (const change of [{ inputMethod: 'touch' }, { expectedViewport: [600, 800] }, { ownership: { root: 'nested' } },
+    { motionVideo: { ...candidate.motionVideo, status: 'partial' } }, { motionVideo: { status: 'captured', events: [] } }]) {
+    assert.equal(compareTimedObservations(reference, { ...candidate, ...change }).status, 'unverified');
+  }
+});
+
+test('unauthorized video and unproven journeys fail before browser launch, connection or output', async t => {
   const root = await mkdtemp(join(tmpdir(), 'antislop-scope-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const offline = `data:text/javascript,${encodeURIComponent(`
@@ -108,6 +127,8 @@ test('video and unproven journeys fail before browser launch, connection or outp
     await writeFile(join(root, name, 'evidence.json.gz'), gzipSync(JSON.stringify(evidence)));
   }
   await save('ordinary');
+  await save('video-reference', { fullScroll: true, motionVideo: true, narrativeVideo: true },
+    Object.fromEntries(Object.keys(runs).map(name => [name, { status: 'failed' }])));
   const video = { status: 'captured', video: 'recording.webm' };
   const advanced = [
     ['fullScroll', { fullScroll: true }],
@@ -134,10 +155,13 @@ test('video and unproven journeys fail before browser launch, connection or outp
   const files = async () => (await readdir(root, { recursive: true })).sort();
   const before = await files();
   for (const args of [
-    ['extract', target, '--motion-video', ...out],
-    ['extract', target, '--full-scroll', '--motion-video', ...out],
-    ['compare', target, '--reference', 'ordinary', '--motion-video', ...out],
+    ['analyze', 'ordinary', '--motion-video', ...out],
+    ['coverage', 'ordinary', '--motion-video'],
+    ['compare', target, '--reference', 'nested-video', '--motion-video', ...out],
+    ['compare', target, '--reference', 'video-reference', ...out],
+    ['compare', target, '--reference', 'video-reference', '--full-scroll', ...out],
     ['extract', target, '--resume', 'interrupted', ...out],
+    ['extract', target, '--resume', 'interrupted', '--full-scroll', ...out],
     ...advanced.map(([reference]) => ['compare', target, '--reference', reference, ...out]),
     ['coverage', 'ordered'],
     ['visual-plan', 'ordered'],

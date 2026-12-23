@@ -1,7 +1,8 @@
 import { navigationFact } from './editorial-state.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { traversalGap } from './scroll-journey.mjs';
-import { unverifiedTarget } from './scene-ownership.mjs';
+import { orderedGap } from './capture-scope.mjs';
+import { motionGap, narrativeGap } from './video-evidence.mjs';
 import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
 
 const measurements = {
@@ -89,9 +90,10 @@ function assessProfile(name, run, settings, reveal) {
 
   const checkpoints = list(run?.checkpoints);
   const traversal = run?.orderedScroll;
-  const completeTraversal = ordered && !traversalGap(traversal, { requestedViewport: size }) &&
+  const video = ordered && settings.motionVideo === true;
+  const narrative = desktop && video;
+  const completeTraversal = ordered && !(video ? orderedGap(name, run, size) : traversalGap(traversal, { requestedViewport: size })) &&
     matches(traversal.expectedViewport, size) && paired(traversal.frames, f => f?.y);
-  const video = traversal?.motionVideo, narrative = run?.narrativeVideo;
   const wheel = gesture(run?.wheel, 'wheel'), touch = mobile && gesture(run?.touch, 'touch-swipe');
   const probe = mobile ? run?.touch : run?.wheel;
   const controls = run?.interactions;
@@ -114,12 +116,9 @@ function assessProfile(name, run, settings, reveal) {
         'Timed hero frames recorded.', 'No complete timed hero frame pair.'),
     reducedMotion: phase(name === (settings.reducedMotionProfile ?? 'desktop'), motionPair(run?.reduced?.initial, run?.reduced?.settled),
       'Reduced-motion arrival and settled readings recorded.', 'No timed reduced-motion pair.'),
-    motionVideo: phase(ordered && settings.motionVideo === true, completeTraversal && video?.status === 'captured' && video.video &&
-      paired(video.frames, f => f?.image && f.timeMs) && paired(video.telemetry, t => Number.isFinite(t?.y) && t.timeMs),
+    motionVideo: phase(video, video && completeTraversal && !motionGap(name, traversal, size),
       'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
-    narrativeVideo: phase(desktop && (settings.motionVideo === true || settings.narrativeVideo === true),
-      narrative?.status === 'captured' && narrative.video && narrative.coverage?.complete &&
-      !unverifiedTarget(narrative, size) && paired(narrative.samples, s => Number.isFinite(s?.y) && s.ms),
+    narrativeVideo: phase(narrative, narrative && !narrativeGap(run, size),
       'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
     interaction: phase(true, wheel || touch || hover || focus || menu,
       'At least one input has paired observations.', 'No input has paired observations.'),

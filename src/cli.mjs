@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
-import { filterUnverifiedJourneys, rejectVideo, validateProjection } from './capture-scope.mjs';
+import { filterUnverifiedJourneys, validateProjection } from './capture-scope.mjs';
 import { captureGaps, profilesFor, screenshotDigests, startAttempt } from './attempt.mjs';
 import { compare, fingerprint, portableBrief } from './style.mjs';
 
@@ -34,16 +34,18 @@ const usage = `Usage:
   Missing, obscured, sparse or truncated samples leave timing unverified (exit 2).
   Check profiles.mobile.heroMotion in coverage separately from opening availability.
   --full-scroll records desktop wheel and mobile touch journeys. Repeat it on --resume.
-  Compare inherits ordered capture from its reference. Motion video is not supported.`;
+  Compare inherits ordered capture from its reference, never recording permission.
+  --motion-video implies --full-scroll and records private desktop and mobile video,
+  timed frames and a separate desktop visit. Repeat --motion-video on resume and compare.`;
 
-async function readEvidence(directory) {
-  return decodeEvidence(await readFile(join(directory, 'evidence.json.gz')));
+async function readEvidence(directory, permissions) {
+  return decodeEvidence(await readFile(join(directory, 'evidence.json.gz')), directory, permissions);
 }
 
-async function decodeEvidence(raw) {
+async function decodeEvidence(raw, directory, permissions) {
   const evidence = JSON.parse(await promisify(gunzip)(raw));
   if (evidence?.version !== 1 || !evidence.runs) throw new Error('Unsupported evidence version.');
-  return filterUnverifiedJourneys(evidence);
+  return filterUnverifiedJourneys(evidence, directory, permissions);
 }
 
 async function writeArtifact(out, name, content) {
@@ -62,7 +64,7 @@ async function humanReview(directory, options) {
   const candidateBytes = await readFile(join(directory, 'evidence.json.gz'));
   const plan = JSON.parse(planBytes);
   validateProjection(plan);
-  const candidate = await decodeEvidence(candidateBytes);
+  const candidate = await decodeEvidence(candidateBytes, directory);
   const binding = {
     planSha256: sha256(planBytes), candidateSha256: sha256(candidateBytes),
     screenshots: await screenshotDigests(directory),
@@ -166,13 +168,40 @@ async function analyze(capture, directory, out, model, { agents, 'media-layers':
     if (result.audit.status === 'unavailable') agentFailures.push(['opening-map', result.audit]);
   }
   if (measured.orderedScroll) {
-    const { analyzeOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
+    const { analyzeOrderedScroll, appendOrderedScroll } = await import('./ordered-scroll-analysis.mjs');
+    const video = capture.settings?.motionVideo && (await import('./coverage.mjs')).assessCoverage(capture).profiles;
+    if (video) {
+      for (const name of ['desktop', 'mobile']) {
+        const phase = video[name].motionVideo;
+        if (phase.status !== 'measured') {
+          agentFailures.push([`motion-video-${name}`, phase]);
+          if (capture.runs[name]?.orderedScroll) delete capture.runs[name].orderedScroll.motionVideo;
+        }
+      }
+    }
     const ordered = policy ? { version: 1, profiles: Object.fromEntries(Object.entries(measured.orderedScroll)
-      .map(([name, measurements]) => [name, { status: measurements.status, measurements }])) }
+      .map(([name, measurements]) => [name, { status: measurements.status, measurements,
+        ...(video && { motionVideo: video[name].motionVideo }) }])) }
       : await analyzeOrderedScroll({ capture, directory, model: report.model });
     await writeFile(join(out, 'ordered-scroll.json'), JSON.stringify(ordered, null, 2) + '\n', { mode: 0o600 });
+    if (!policy) prompt = appendOrderedScroll(prompt, ordered);
     for (const [name, row] of Object.entries(ordered.profiles)) {
       if (row.status !== (policy ? 'captured' : 'observed')) agentFailures.push([`ordered-scroll-${name}`, row]);
+    }
+    if (video) {
+      const { analyzeNarrativeWindows } = await import('./narrative-windows.mjs');
+      const recording = capture.runs.desktop?.narrativeVideo;
+      const windows = video.desktop.narrativeVideo.status === 'measured'
+        ? await analyzeNarrativeWindows(recording, directory) : video.desktop.narrativeVideo;
+      await writeFile(join(out, 'narrative-windows.json'), JSON.stringify(windows, null, 2) + '\n', { mode: 0o600 });
+      if (windows.status !== 'sampled') agentFailures.push(['narrative-windows', windows]);
+      else if (!policy) {
+        const { analyzeNarrativeScenes, appendNarrativeScenes } = await import('./narrative-scenes.mjs');
+        const scenes = await analyzeNarrativeScenes({ recording, directory, model: report.model });
+        await writeFile(join(out, 'narrative-scenes.json'), JSON.stringify(scenes, null, 2) + '\n', { mode: 0o600 });
+        prompt = appendNarrativeScenes(prompt, scenes);
+        if (scenes.status !== 'observed') agentFailures.push(['narrative-scenes', scenes]);
+      }
     }
   }
   if (Object.values(capture.runs).some(r => r.heroVisual?.openingPaint?.status === 'transient-dominant-paint-candidate')) {
@@ -231,8 +260,9 @@ async function main() {
       help: { type: 'boolean', short: 'h' } },
   });
   if (values.help || !positionals.length) return console.log(usage);
-  rejectVideo({ motionVideo: values['motion-video'] });
   const [command, input] = positionals;
+  const motionVideo = values['motion-video'] === true;
+  if (motionVideo && !['extract', 'compare'].includes(command)) throw new Error(usage);
   if (values.notes !== undefined && (command !== 'human-review' || !values.notes.trim())) throw new Error(usage);
   if (command === 'human-review') {
     if (positionals.length !== 2 || !input.trim() || !values.plan?.trim() || !values.out?.trim() ||
@@ -321,7 +351,8 @@ async function main() {
     throw new Error('--screenshot-timeout-ms must be an integer between 8000 and 120000.');
   }
   const target = captures ? await location(input, command === 'compare') : null;
-  const reference = referenceRequired ? await readEvidence(values.reference) : null;
+  const reference = referenceRequired
+    ? await readEvidence(values.reference, command === 'compare' ? { motionVideo } : undefined) : null;
   const captured = captures ? null : await readEvidence(input);
   const profiles = command === 'compare' ? profilesFor(reference.settings?.profiles) : undefined;
   if (command === 'extract') {
@@ -334,7 +365,7 @@ async function main() {
   if (!captures) return planOrReview(command, input, values, captured, reference);
   const referenceWait = reference?.settings?.firstViewWaitMs;
   const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
-  const options = { profiles, fullScroll: values['full-scroll'] === true || reference?.settings?.fullScroll === true,
+  const options = { profiles, motionVideo, fullScroll: motionVideo || values['full-scroll'] === true || reference?.settings?.fullScroll === true,
     settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
     ...(values['mobile-opening'] && { mobileOpening: true }),
@@ -348,6 +379,15 @@ async function main() {
     await writeFile(join(values.out, 'evidence.json.gz'), await promisify(gzip)(JSON.stringify(evidence)));
     await writeFile(join(values.out, 'style.json'), JSON.stringify(measured, null, 2) + '\n');
     const comparison = compare(reference, evidence);
+    if (motionVideo) {
+      const { compareVideo } = await import('./video-comparison.mjs');
+      const video = await compareVideo(reference, evidence, values.reference, values.out);
+      Object.assign(comparison, video);
+      if ([...Object.values(video.motionVideo), video.narrativeVideo].some(row => row.status === 'unverified')) {
+        console.error('Video comparison incomplete. Check motionVideo and narrativeVideo in comparison.json.');
+        process.exitCode = 2;
+      }
+    }
     await writeFile(join(values.out, output), JSON.stringify(comparison, null, 2) + '\n');
   } else {
     await attempt.finish(evidence);

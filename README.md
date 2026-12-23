@@ -276,8 +276,30 @@ For an authorized retry, use `extract "$URL" --full-scroll --resume runs/ordered
 with a new `--out` directory. Check each profile's `provenance` in
 `manifest.json`. A matching file hash alone cannot validate the scroll.
 Regenerate incompatible plans and portable designs from verified captures.
-The CLI rejects motion video, including saved video requests. Do not remove
-fields to bypass a rejection.
+
+### Record a scroll journey
+
+Use `--motion-video` only with permission to record extra visits. It includes
+`--full-scroll` and records the ordered desktop and mobile journeys. A separate
+desktop visit records forward travel without the ordered pauses and reversals.
+Keep the videos, timed frames, and comparisons private.
+
+```sh
+npm run style -- extract "$URL" --motion-video --out runs/video
+npm run style -- coverage runs/video
+npm run style -- analyze runs/video --no-model --out runs/video-analysis
+npm run style -- compare "$CANDIDATE" --reference runs/video --motion-video --out runs/comparison
+```
+
+Check `motionVideo` on desktop and mobile. Check `narrativeVideo` on desktop.
+Read `narrative-windows.json` for local frame comparisons. The video clock
+and browser samples align approximately. A change between
+frames can come from scrolling or embedded media. It does not prove an
+animation curve.
+
+Repeat `--motion-video` for comparison and `--resume`. Saved settings do
+not authorize recording. If a file is missing, check the affected profile
+before you reuse the result. Keep the original run for diagnosis.
 
 ## Resume a private extraction
 

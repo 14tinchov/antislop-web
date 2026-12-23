@@ -25,6 +25,14 @@ to include the `flow-v9` control from #80. The check replays false completions
 from `flow-v9`, `flow-v10` and `flow-v11` through the candidate's gap check.
 It also checks the final visible section on a fresh recording of each page.
 
+## Verify installed video capture
+
+Run `node scripts/journey-matrix/video-cli.mjs "$package"` with the installed
+package directory. The local page opens on blue and ends on red. The runner
+decodes both ends of each recording, checks explicit permission, removes a
+recording from the retry input, and closes the server before the last resume.
+Keep the printed evidence directory private.
+
 ## Read the results
 
 The same expectation applies to desktop wheel, mobile touch, and desktop

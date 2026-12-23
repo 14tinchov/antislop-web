@@ -1,11 +1,21 @@
 import { swipeScene } from './scene-input.mjs';
 import { forwardAction } from './scene-ownership.mjs';
 
-export function sceneSession(page, surface, { cdp, touch = false, virtualPoint, onInput }) {
+export function trackNavigation(page) {
+  const url = page.url();
+  let changed = false;
+  page.on('framenavigated', frame => {
+    if (frame === page.mainFrame()) changed = true;
+  });
+  return () => changed || page.url() !== url;
+}
+
+export function sceneSession(page, surface, { cdp, touch = false, virtualPoint, onInput, navigated }) {
   const { ownership } = surface;
   let pendingTouch = false, positioned = false;
 
   function observe(row) {
+    if (navigated?.()) ownership.reason = 'navigation-changed';
     if (virtualPoint) return;
     const action = forwardAction(row);
     if (action === 'invalid' || row.max !== ownership.observations[0].max)
@@ -45,6 +55,7 @@ export function sceneSession(page, surface, { cdp, touch = false, virtualPoint, 
       if (delta < 0 && before.y === 0) return 'stalled';
       ownership.inputs.push({ before, delta });
     }
+    if (navigated?.()) return 'navigation-changed';
     onInput(delta);
     if (touch) {
       await swipeScene(page, cdp, delta, point);

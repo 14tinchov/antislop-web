@@ -189,8 +189,8 @@ test('legacy panel travel and flow-v9 shell travel cannot prove coverage or qual
       ...(root === 'document' && documentTravel(samples)) };
     const desktop = { status: 'captured', viewport, samples: [{ inViewport: true }], orderedScroll, narrativeVideo };
     const coverage = assessCoverage({ runs: { desktop }, settings });
-    assert.equal(coverage.profiles.desktop.narrativeVideo.status, root === 'document' ? 'measured' : 'unverified');
-    assert.equal(captureGaps('desktop', desktop, settings, { checkOpening: false }).length, root === 'document' ? 0 : 1);
+    assert.equal(coverage.profiles.desktop.narrativeVideo.status, 'unverified');
+    assert.ok(captureGaps('desktop', desktop, settings, { checkOpening: false }).length);
     narrativeVideo.targetSelection = 'flow-v9';
     desktop.orderedScroll = { ...orderedScroll, targetSelection: 'flow-v9', motionVideo: {
       status: 'captured', video: 'desktop-motion.webm',
@@ -202,7 +202,7 @@ test('legacy panel travel and flow-v9 shell travel cannot prove coverage or qual
       assert.equal(phases[phase].status, 'unverified', phase);
     }
     assert.deepEqual(captureGaps('desktop', desktop, settings, { checkOpening: false }),
-      ['full scroll unverified-target', 'narrative video unverified-target']);
+      ['full scroll unverified-target', 'motion video unverified-target']);
   }
 });
 

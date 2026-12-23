@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,104 @@ import { captureOrderedScroll } from '../src/ordered-scroll.mjs';
 import { sceneSession } from '../src/scene-session.mjs';
 import { captureNarrativeVideo } from '../src/narrative-recording.mjs';
 import { observe } from '../scripts/journey-matrix/observe.mjs';
+import { cases } from '../scripts/journey-matrix/cases.mjs';
 import { captureGaps } from '../src/attempt.mjs';
+import { videoGap } from '../src/capture-scope.mjs';
+
+test('concurrent videos stop at 448 in the app without chaining into the 40px document', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'recorded-shell-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const fixture = cases.find(row => row.name === 'combined-shell-visible');
+  const target = new URL('https://scene.test/');
+  const viewport = { width: 600, height: 400 };
+  const [fast, slow, desktop, mobile] = await Promise.all([10, 95, 'desktop', 'mobile'].map(async mode => {
+    const out = await mkdtemp(join(dir, `${mode}-`));
+    const context = await browser.newContext({ viewport, recordVideo: { dir: out, size: viewport },
+      isMobile: mode === 'mobile', hasTouch: mode === 'mobile' });
+    try {
+      await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body: fixture.html }));
+      const offsets = [];
+      const wheels = [];
+      await context.exposeFunction('offset', (y, doc, type) => {
+        offsets.push([y, doc]);
+        if (type === 'wheel') wheels.push(y);
+      });
+      await context.addInitScript(() => {
+        const report = event => window.offset(document.querySelector('main').scrollTop, scrollY, event.type);
+        addEventListener('scroll', report, true);
+        // A passive listener can see the compositor's post-wheel offset.
+        addEventListener('wheel', report, { capture: true, passive: false });
+      });
+      const narrative = typeof mode === 'number';
+      const trace = narrative
+        ? await captureNarrativeVideo(context, target, out, { intervalMs: mode, targetDurationMs: 1200, maxDurationMs: 6500 })
+        : await captureOrderedScroll(context, target, out, mode, { recordMotion: true, settleMs: 0 });
+      assert.equal(trace.status, 'captured', `${mode}: ${trace.reason ?? trace.termination}`);
+      assert.deepEqual(offsets.at(-1), [448, 0]);
+      assert.ok(offsets.every(([, doc]) => doc === 0));
+      assert.ok(wheels.every(y => y < 448));
+      if (mode !== 'mobile') assert.equal(wheels.length, trace.ownership.inputs.length);
+      assert.ok(trace.ownership.inputs.every(({ before }) => before.y < 448 && before.max === 448));
+      const video = narrative ? trace : trace.motionVideo;
+      assert.equal(video.status, 'captured');
+      assert.deepEqual([...(await readFile(join(out, video.video))).subarray(0, 4)], [26, 69, 223, 163]);
+      const rows = narrative ? video.samples : video.telemetry;
+      assert.equal(rows[0].y, 0);
+      assert.equal(rows.at(-1).y, 448);
+      assert.ok(rows.every(row => row.root === 'nested' && row.max === 448 && row.documentY === 0));
+      if (narrative) assert.equal(video.coverage.complete, true);
+      else assert.ok(video.frames.length >= 2);
+      return trace;
+    } finally {
+      await context.close();
+    }
+  }));
+  const size = [600, 400];
+  for (const narrativeVideo of [fast, slow]) {
+    const run = { status: 'captured', viewport: size, orderedScroll: desktop, narrativeVideo };
+    assert.equal(videoGap('desktop', run, size), undefined);
+    const different = structuredClone(run);
+    const selection = different.narrativeVideo.ownership.selection;
+    selection.candidates[selection.selected].box.left++;
+    assert.ok(videoGap('desktop', different, size));
+    const mixed = structuredClone(run);
+    mixed.orderedScroll.motionVideo.telemetry[1].documentY = 15;
+    assert.ok(videoGap('desktop', mixed, size));
+  }
+  assert.equal(videoGap('mobile', { status: 'captured', viewport: size, orderedScroll: mobile }, size), undefined);
+});
+
+test('a replaced app, mixed travel or transient navigation invalidates recorded evidence', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'invalid-videos-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const fixture = cases.find(row => row.name === 'combined-shell-visible');
+  const target = new URL('https://scene.test/');
+  for (const change of ['main.replaceWith(main.cloneNode(true))', 'scrollTo(0, 40)',
+    `history.pushState({}, '', '#away'); history.replaceState({}, '', '/')`]) {
+    const body = `${fixture.html}<script>
+      const main = document.querySelector('main');
+      main.addEventListener('scroll', () => { ${change} }, {once:true});
+    </script>`;
+    const context = await browser.newContext({ viewport: { width: 600, height: 400 }, recordVideo: { dir } });
+    try {
+      await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body }));
+      const [ordered, narrative] = await Promise.all([
+        captureOrderedScroll(context, target, dir, 'desktop', { recordMotion: true, settleMs: 0, gestureWaitMs: 100 }),
+        captureNarrativeVideo(context, target, dir, { maxDurationMs: 3000, targetDurationMs: 1000 }),
+      ]);
+      assert.notEqual(ordered.status, 'captured', change);
+      assert.notEqual(ordered.motionVideo.status, 'captured', change);
+      assert.notEqual(narrative.status, 'captured', change);
+      assert.equal(narrative.coverage.complete, false, change);
+    } finally {
+      await context.close();
+    }
+  }
+});
 
 test('one pixel of movement in another root prevents recovery', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'mixed-travel-'));

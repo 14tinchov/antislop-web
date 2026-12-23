@@ -5,7 +5,7 @@ import { observeConsent } from './editorial-state.mjs';
 import { observeEntry } from './entry-availability.mjs';
 import { sceneTarget, stalledInput } from './scene-input.mjs';
 import { finishOwnership } from './scene-ownership.mjs';
-import { sceneSession } from './scene-session.mjs';
+import { sceneSession, trackNavigation } from './scene-session.mjs';
 
 const stationaryRoot = sample => sample.max === 0 && sample.y === 0;
 
@@ -35,14 +35,13 @@ export async function captureNarrativeVideo(context, target, out, {
   const page = await context.newPage(), video = page.video(), start = performance.now();
   const { width, height } = page.viewportSize(), viewport = [width, height];
   const samples = [], inputs = [];
-  let termination = 'limit', reason, saved = false, timer, pending, surface, session;
+  let termination = 'limit', reason, saved = false, timer, pending, surface, session, navigated;
   const errors = [];
   page.on('pageerror', error => errors.push(String(error.message).slice(0, 300)));
   const x = Math.round(width * .15), y = Math.round(height * .60);
   const sample = async () => {
-    const { observation, ...data } = await surface.root.evaluate((surface, read) => {
+    const { observation, ...data } = await surface.root.evaluate((root, read) => {
       const doc = document.scrollingElement ?? document.documentElement;
-      const root = surface.isConnected ? surface : doc;
       const state = window.__antislopNarrativeRegions ??= { ids: new WeakMap(), next: 0 };
       const regions = [...document.querySelectorAll('main section,main article,section,article,footer,[role=region]')].slice(0, 200).flatMap(el => {
         const r = el.getBoundingClientRect(), s = getComputedStyle(el);
@@ -52,7 +51,7 @@ export async function captureNarrativeVideo(context, target, out, {
           visible: r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight,
           footer: el.matches('footer,[role=contentinfo]') }];
       });
-      return { observation: read(), y: root.scrollTop, max: root.scrollHeight - root.clientHeight, regions,
+      return { observation: read(), y: root.scrollTop, documentY: scrollY, max: root.scrollHeight - root.clientHeight, regions,
         root: root === doc ? 'document' : 'nested', viewport: [innerWidth, innerHeight] };
     }, surface.read);
     surface.ownership.observations.push(observation);
@@ -65,7 +64,7 @@ export async function captureNarrativeVideo(context, target, out, {
   try {
     const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 30000 });
     if (response && !response.ok()) throw Error(`HTTP ${response.status()}`);
-    const initialUrl = page.url();
+    navigated = trackNavigation(page);
     await page.waitForTimeout(settleMs);
     if ((await observeEntry(page)).status !== 'available-candidate') throw Error('Entry availability unresolved');
     await observeConsent(page).catch(() => {});
@@ -74,7 +73,7 @@ export async function captureNarrativeVideo(context, target, out, {
     let previous = await sample(), stalls = 0, footerHits = 0, checked = samples.length;
     const virtual = stationaryRoot(previous) && surface.ownership.binding === 'supplied';
     let requested = previous.y;
-    session = sceneSession(page, surface, { cdp, virtualPoint: virtual ? { x, y } : undefined,
+    session = sceneSession(page, surface, { cdp, navigated, virtualPoint: virtual ? { x, y } : undefined,
       onInput: delta => inputs.push({ ms: Math.round(performance.now() - start), delta }) });
     session.observe(surface.ownership.observations[0]);
     const began = performance.now(), targetSpeed = Math.max(300, previous.max * 1000 / targetDurationMs);
@@ -83,7 +82,8 @@ export async function captureNarrativeVideo(context, target, out, {
       if (!pending) pending = sample().catch(error => errors.push(String(error.message).slice(0,300))).finally(() => { pending = undefined; });
     }, samplingMs);
     while (performance.now() - began < maxDurationMs) {
-      if (page.url() !== initialUrl) { termination = 'navigation-changed'; break; }
+      if (navigated()) { termination = 'navigation-changed'; break; }
+      if (errors.length) { termination = 'error'; break; }
       const freshSample = samples.length !== checked;
       if (freshSample) {
         const current = samples.at(-1);
@@ -123,6 +123,7 @@ export async function captureNarrativeVideo(context, target, out, {
     clearInterval(timer);
     await pending;
     await page.close().catch(() => {});
+    if (navigated?.()) termination = 'navigation-changed';
     if (video) {
       try {
         await video.saveAs(join(out, filename));
