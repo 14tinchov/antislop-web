@@ -101,7 +101,7 @@ async function visit(ctx, { url, viewport }, stimulus) {
   }
   await read();
   const samples = [];
-  let baseline, start, input;
+  let baseline, edge, start, input;
   async function sample(phase, point, delay) {
     if (point) {
       if (phase === 'center' || stimulus === 'path')
@@ -117,7 +117,11 @@ async function visit(ctx, { url, viewport }, stimulus) {
     const paint = baseline ? paintedFraction(baseline, png) : 0;
     baseline ??= png;
     const sample = { phase, ms: Math.round(frame.clock - start), x: frame.x, paint };
-    if (phase === 'hold') sample.direction = paintedDirection(baseline, png, frame.x - samples[0].x);
+    if (phase === 'edge') edge = png;
+    if (phase === 'hold') {
+      sample.direction = paintedDirection(baseline, png, frame.x - samples[0].x);
+      sample.sinceEdge = paintedFraction(edge, png);
+    }
     samples.push(sample);
     return frame.clock;
   }

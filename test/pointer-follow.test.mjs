@@ -10,7 +10,7 @@ function capture() {
     samples: phases.map((phase, i) => {
       const dx = stimulus === 'idle' ? 0 : [0, 3, 22, 18, 0, 0, 0][i];
       return { phase, ms: [0, 50, 450, 500, 900, 950, 1350][i], x: 300 + dx, paint: dx / 100,
-        ...(phase === 'hold' && { direction: 'right' }) };
+        ...(phase === 'hold' && { direction: 'right', sinceEdge: 0.19 }) };
     }),
   }));
   return { settings: { pointerFollow: true, profiles: { desktop: viewport } }, runs: { desktop: {
@@ -41,11 +41,23 @@ test('uncertain recovery preserves the independent observations within and acros
   }
 });
 
+test('a container that jumps while its artwork settles retains both visible delays', () => {
+  const input = capture();
+  for (const path of input.runs.desktop.pointerFollow.trials.slice(1)) {
+    path.samples[1].x = 322;
+    path.samples[3].x = 300;
+  }
+  const effect = classifyPointer(input);
+  assert.equal(effect.lag, 'delayed');
+  assert.equal(effect.recovery, 'delayed');
+});
+
 test('an immediate candidate misses only the two measured delays', () => {
   const input = capture();
   const expected = classifyPointer(input);
   for (const path of input.runs.desktop.pointerFollow.trials.slice(1)) {
     Object.assign(path.samples[1], { x: 322, paint: 0.22 });
+    path.samples[2].sinceEdge = 0;
     Object.assign(path.samples[3], { x: 300, paint: 0 });
   }
   assert.deepEqual(comparePointer(expected, input).filter(row => row.status === 'failed').map(row => row.property),

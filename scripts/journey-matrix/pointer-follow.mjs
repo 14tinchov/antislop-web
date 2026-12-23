@@ -41,8 +41,17 @@ try {
     assert.match(prompt, /restore the initial position after a delay/);
     assert.doesNotMatch(prompt, /captureId|pointer\.html|127\.0\.0\.1/);
   }
-  await runPairs(['follow', 'reverse', 'loop', 'scroll', 'missing', 'countermotion'], async mode => {
+  await runPairs(['follow', 'reverse', 'loop', 'scroll', 'missing', 'countermotion', 'inner-delay'], async mode => {
     let html = scene.replace("const mode = 'follow'", `const mode = '${mode}'`);
+    if (mode === 'inner-delay') html = html.replace('</script>', `
+      sun.style.transition = 'none';
+      sun.addEventListener('pointermove', event => {
+        const dx = event.clientX - innerWidth / 2 > 10 ? -19 : 19;
+        for (const child of sun.children) child.animate([
+          { transform: 'translateX(' + dx + 'px)' }, { transform: 'none' }
+        ], 300);
+      });
+    </script>`);
     if (mode === 'countermotion') html = html.replace('</script>', `
       for (const child of sun.children) child.style.transition = 'transform 300ms linear';
       sun.addEventListener('pointermove', event => {
@@ -56,7 +65,7 @@ try {
     const rows = report.journeys.filter(row => row.phase === 'pointerFollow');
     const results = Object.fromEntries(rows.map(row => [row.property, row.status]));
     console.log(mode, results);
-    if (mode === 'follow') assert.deepEqual(results, {
+    if (mode === 'follow' || mode === 'inner-delay') assert.deepEqual(results, {
       trigger: 'passed', region: 'passed', direction: 'passed', lag: 'passed', recovery: 'passed', exit: 'passed',
     });
     if (mode === 'reverse' || mode === 'countermotion') assert.equal(results.direction, 'failed');

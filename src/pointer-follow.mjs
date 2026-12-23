@@ -20,15 +20,15 @@ function validTrial(trial, stimulus, idle) {
 }
 
 function response({ samples }) {
-  const [center, edge, hold, back, settled, leave, end] = samples;
+  const [center, , hold, back, settled, leave, end] = samples;
   const dx = hold.x - center.x;
   const tolerance = Math.max(2, Math.abs(dx) * 0.15);
   const returned = near(settled.x, center.x, tolerance) && settled.paint < hold.paint * 0.25;
-  const recovery = returned ? (near(back.x, center.x, tolerance) ? 'immediate' : 'delayed') : null;
+  const recovery = returned ? (back.paint < hold.paint * 0.25 ? 'immediate' : 'delayed') : null;
   const rests = returned && [leave, end].every(s => near(s.x, center.x, tolerance) && s.paint < hold.paint * 0.25);
   return {
     direction: hold.direction,
-    lag: near(edge.x, hold.x, tolerance) ? 'immediate' : 'delayed',
+    lag: hold.sinceEdge < hold.paint * 0.25 ? 'immediate' : 'delayed',
     recovery, exit: rests ? 'rest' : null,
   };
 }
@@ -56,7 +56,8 @@ export function classifyPointer({ runs, settings }) {
   const noise = Math.max(...idle.samples.map(s => s.paint));
   const travel = t => t.samples[2].x - t.samples[0].x;
   if ([a, b].every(t => Math.abs(travel(t)) <= drift + 3)) return { region, trigger: 'no-response' };
-  if (![a, b].every(t => Math.abs(travel(t)) >= drift + 6 && t.samples[2].paint > noise + 0.005) ||
+  if (![a, b].every(t => Math.abs(travel(t)) >= drift + 6 && t.samples[2].paint > noise + 0.005 &&
+      Number.isFinite(t.samples[2].sinceEdge) && t.samples[2].sinceEdge >= 0 && t.samples[2].sinceEdge <= 1) ||
       !near(travel(a), travel(b), Math.max(3, Math.abs(travel(a)) * 0.15))) return null;
   const effect = t => ({ region, trigger: 'pointer', ...response(t) });
   return commonPointer(effect(a), effect(b));
