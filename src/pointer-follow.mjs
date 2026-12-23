@@ -10,7 +10,7 @@ const near = (a, b, tolerance) => Math.abs(a - b) <= tolerance;
 
 function validTrial(trial, stimulus, idle) {
   return trial?.stimulus === stimulus && Array.isArray(trial.box) && trial.box.length === 4 &&
-    trial.box.every((v, i) => Number.isFinite(v) && near(v, idle.box[i], 3)) &&
+    trial.box.every((v, i) => Number.isFinite(v) && (i === 0 || near(v, idle.box[i], 3))) &&
     trial.box[2] > 0 && trial.box[3] > 0 &&
     Array.isArray(trial.samples) && trial.samples.length === phases.length &&
     trial.samples.every((s, i) => s?.phase === phases[i] && Number.isFinite(s.x) &&
@@ -48,6 +48,11 @@ export function classifyPointer({ runs, settings }) {
   const region = regions[Math.floor(3 * (y + h / 2) / height)]?.[Math.floor(3 * (x + w / 2) / width)];
   if (!region) return null;
   const drift = Math.max(...idle.samples.map(s => Math.abs(s.x - idle.samples[0].x)));
+  const tolerance = Math.min(12, w * 0.05);
+  if (drift >= 6 && [a, b].every(t => near(t.box[0], x, tolerance) &&
+      t.samples.every((s, i) => near(s.x, idle.samples[i].x, tolerance))))
+    return { region, trigger: 'no-response' };
+  if (![a, b].every(t => near(t.box[0], x, 3))) return null;
   const noise = Math.max(...idle.samples.map(s => s.paint));
   const travel = t => t.samples[2].x - t.samples[0].x;
   if ([a, b].every(t => Math.abs(travel(t)) <= drift + 3)) return { region, trigger: 'no-response' };

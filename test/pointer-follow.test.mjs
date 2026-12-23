@@ -40,6 +40,16 @@ test('an immediate candidate misses only the two measured delays', () => {
     ['lag', 'recovery']);
 });
 
+test('a small start offset does not hide a loop that follows the same trajectory at rest', () => {
+  const input = capture();
+  const expected = classifyPointer(input);
+  const [idle, a] = input.runs.desktop.pointerFollow.trials;
+  idle.samples = structuredClone(a.samples);
+  a.box[0] += 5;
+  for (const s of a.samples) s.x += 5;
+  assert.equal(comparePointer(expected, input).find(row => row.property === 'trigger').status, 'failed');
+});
+
 test('stale, unmatched, invisible and unrepeatable trials cannot impose a pointer requirement', () => {
   for (const change of [
     t => { t.captureId = 'another'; },
