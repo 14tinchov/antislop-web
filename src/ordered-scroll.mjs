@@ -260,6 +260,10 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       const action = await session.dispatch(delta, retry);
       if (action !== 'sent') { termination = action; return false; }
       await page.waitForTimeout(gestureWaitMs);
+      if (cdp) {
+        const pending = await session.preflight();
+        if (pending.action === 'stalled') { termination = pending.action; return false; }
+      }
       return true;
     };
     const settle = async () => {
