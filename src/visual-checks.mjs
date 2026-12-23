@@ -7,6 +7,7 @@ import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
 import { ambientObservation, portableLettering } from './portable-spec.mjs';
 import { classifyWheelReveal, portableReveal, revealVersion } from './wheel-reveal.mjs';
+import { classifyPointer, comparePointer, portablePointer } from './pointer-follow.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
 const geometry = ['x', 'y', 'width', 'height'];
@@ -136,7 +137,10 @@ function reserveJourneys(reference, holdout, contexts) {
     const sources = [provenance(reference.runs[profile]), provenance(run)];
     if (sources[0] !== sources[1]) profiles[profile] = { sources, ...journey(run, profile) };
   }
-  return { profiles, ...(reference.settings?.wheelReveal && {
+  const pointer = portablePointer(classifyPointer(reference));
+  return { profiles, ...(pointer && {
+    pointerFollow: profiles.desktop && isDeepStrictEqual(pointer, classifyPointer(holdout)) ? pointer : null,
+  }), ...(reference.settings?.wheelReveal && {
     wheelReveal: profiles.desktop ? reserveReveal(reference, holdout) : null,
   }) };
 }
@@ -151,6 +155,8 @@ function compareJourneys(plan, evidence, contexts) {
     else if (expected.sources.includes(provenance(evidence.runs[profile]))) reason = 'Reused reference profile';
     const actual = reason ? null : journey(evidence.runs[profile], profile);
     if (profile === 'desktop') {
+      if (Object.hasOwn(plan.journeys, 'pointerFollow'))
+        rows.push(...comparePointer(plan.journeys.pointerFollow, evidence, reason));
       if (Object.hasOwn(plan.journeys, 'wheelReveal'))
         rows.push(...compareReveal(plan.journeys.wheelReveal, evidence, reason));
       for (const check of compareAmbient(expected?.ambient, actual?.ambient, reason)) {

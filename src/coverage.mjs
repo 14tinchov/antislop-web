@@ -4,6 +4,7 @@ import { traversalGap } from './scroll-journey.mjs';
 import { orderedGap } from './capture-scope.mjs';
 import { motionGap, narrativeGap } from './video-evidence.mjs';
 import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
+import { classifyPointer, portablePointer } from './pointer-follow.mjs';
 
 const measurements = {
   opening: 'Capture visible content at the top after entry settles.',
@@ -18,6 +19,7 @@ const measurements = {
   reducedMotion: 'Sample arrival and settled states with reduced motion.',
   wheel: 'Sample the page before and after a wheel input.',
   wheelReveal: 'Match an idle opening with two independent downward wheel trials on desktop.',
+  pointerFollow: 'Compare parked and moving pointer trials over desktop artwork at fixed scroll.',
   touch: 'Sample the page before and after a touch swipe.',
   hover: 'Compare a visible control before and after hover.',
   focus: 'Compare a visible control before and after focus.',
@@ -73,7 +75,7 @@ function control(probe, field) {
   return probe?.status === 'sampled' && [probe.before, probe.after].every(s => typeof s?.[field] === 'boolean');
 }
 
-function assessProfile(name, run, settings, reveal) {
+function assessProfile(name, run, settings, reveal, pointer) {
   const desktop = name === 'desktop', mobile = name === 'mobile';
   const size = settings.profiles?.[name];
   const scheduled = Object.hasOwn(settings.profiles ?? {}, name);
@@ -123,6 +125,12 @@ function assessProfile(name, run, settings, reveal) {
     interaction: phase(true, wheel || touch || hover || focus || menu,
       'At least one input has paired observations.', 'No input has paired observations.'),
     wheel: phase(true, wheel, 'Trusted wheel input sampled.', 'No paired readings around a trusted wheel input.'),
+    pointerFollow: {
+      ...phase(desktop && settings.pointerFollow, portablePointer(pointer),
+        'The artwork followed both pointer paths beyond idle movement. Touch remains unverified.',
+        'No repeatable response attributable to the pointer.'),
+      ...(desktop && pointer),
+    },
     wheelReveal: {
       ...phase(desktop && settings.wheelReveal, portableReveal(reveal),
         'Both wheel trials replaced the panel without document travel. The idle control did not. Journey completion is unverified.',
@@ -142,8 +150,9 @@ function assessProfile(name, run, settings, reveal) {
 export function assessCoverage(evidence) {
   const profiles = {};
   const reveal = classifyWheelReveal(evidence ?? {});
+  const pointer = classifyPointer(evidence ?? {});
   for (const name of ['desktop', 'tablet', 'mobile'])
-    profiles[name] = assessProfile(name, evidence?.runs?.[name], evidence?.settings ?? {}, reveal);
+    profiles[name] = assessProfile(name, evidence?.runs?.[name], evidence?.settings ?? {}, reveal, pointer);
   for (const [phase, measurement] of Object.entries(measurements)) {
     for (const [profile, states] of Object.entries(profiles)) {
       if (phase === 'opening' && evidence.runs?.[profile]?.status === 'captured' && states.viewport.status === 'unverified') continue;

@@ -14,6 +14,7 @@ import { consentPanels, observeConsent, observeNamedNavigation } from './editori
 import { measureHeading } from './painted-text-contrast.mjs';
 import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
 import { captureWheelReveal, openingProbeBudget } from './wheel-reveal-probe.mjs';
+import { capturePointerFollow } from './pointer-follow-probe.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
@@ -508,13 +509,16 @@ export async function capture(target, out, options = {}, attempt) {
         };
         const unavailable = { status: 'unavailable', reason: 'probe-failed' };
         const captureId = randomUUID();
-        const budget = wheelReveal && name === 'desktop' && consent.status === 'not-observed' &&
-          finalUrl === openingUrl ? openingProbeBudget() : undefined;
+        const desktopOpening = name === 'desktop' && consent.status === 'not-observed' && finalUrl === openingUrl;
+        const budget = wheelReveal && desktopOpening ? openingProbeBudget() : undefined;
         budget?.take('contexts');
         const wheel = await reset().then(() => wheelProbe(page, viewport, shot, { recordBefore: gestureFrames && name === 'desktop', budget }))
           .catch(() => unavailable);
         const reveal = budget && await captureWheelReveal({
           context, contextOptions, isolateLocal, budget, captureId, channel, viewport, url: finalUrl,
+        });
+        const pointerFollow = options.pointerFollow && desktopOpening && await capturePointerFollow({
+          context, contextOptions, isolateLocal, captureId, viewport, url: finalUrl,
         });
         const { interactions, legacyHover: hover } = await reset()
           .then(() => interactionProbes(page, name, viewport, label => shot(label), () => readFrame(page)))
@@ -591,6 +595,7 @@ export async function capture(target, out, options = {}, attempt) {
         clearTimeout(timer);
         runs[name] = { status: 'captured', captureId, finalUrl, fontsReady, entryAvailability, ...evidence, typography, consent, paintedContrast, navigation,
           ...(reveal && { wheelReveal: reveal }),
+          ...(pointerFollow && { pointerFollow }),
           arrival: { ...arrival, screenshot: intro }, checkpoints, hover, reduced, visual, wheel, touch, interactions, runtimeSignals,
           ...(heroVisual && { heroVisual }), ...(orderedScroll && { orderedScroll }),
           ...(narrativeVideo && { narrativeVideo }),
@@ -621,6 +626,7 @@ export async function capture(target, out, options = {}, attempt) {
     return { version: 1, browser: browser?.version() ?? attempt.browser, capturedAt: new Date().toISOString(), target: target.href,
        settings: { channel, profiles, deviceScaleFactor: 1, firstViewWaitMs: settleMs, ...(gestureFrames && { gestureFrames }),
         ...(fullScroll && { fullScroll }), ...(wheelReveal && { wheelReveal }), ...(mobileOpening && { mobileOpening }),
+        ...(options.pointerFollow && { pointerFollow: true }),
         ...(motionVideo && { motionVideo, narrativeVideo: true }),
         checkScrollDelayMs: [160, 440], reducedMotionProfile: 'desktop' }, runs };
   } finally {

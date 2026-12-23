@@ -5,6 +5,7 @@ import { detailTraits, isMediaDetail, mediaTraits, misplacedDetail, observationL
 import { prepareSpecialists, specialistConfidences, specialistVersion } from './specialists.mjs';
 import { adaptationInstructions, ambientInstructions, cropInstructions, fingerprint, letteringInstructions, portableBrief, promptFor } from './style.mjs';
 import { revealInstructions } from './wheel-reveal.mjs';
+import { pointerInstructions } from './pointer-follow.mjs';
 import { layerGuidance } from './layer-paths.mjs';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -167,6 +168,7 @@ export function reusePrompt(spec, brief, video = openingVideoRequest(spec)) {
     ...cropInstructions(spec.profiles),
     ...ambientInstructions(spec.profiles),
     ...revealInstructions(spec.profiles),
+    ...pointerInstructions(spec.profiles),
     'Use a licensed face with matching proportions when only a generic family is available. Do not assume that separate samples represent the same element.',
     'Entry samples are [milliseconds since navigation, value]. Timing ranges are estimates. Scroll progress and opacity are ratios. Scroll interval displacements are in CSS pixels. Retrace observed intervals on reversal without extrapolating beyond them.',
     ...(Object.values(spec.profiles).some(profile => profile.layerPaths) ? [layerGuidance] : []),

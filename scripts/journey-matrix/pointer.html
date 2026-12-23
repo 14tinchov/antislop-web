@@ -1,0 +1,35 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pointer study</title>
+<style>
+  body { margin: 0; background: #112b36; color: #ffe8ad; font: 18px system-ui; }
+  main { height: 100vh; display: grid; place-items: center; }
+  h1 { position: absolute; top: 2vh; font-size: 1.2em; font-weight: 400; }
+  svg { width: 48vw; height: 52vh; transition: transform 300ms linear; }
+  aside { position: absolute; top: 86vh; left: 42vw; width: 16vw; height: 6px; background: coral;
+          animation: tide 1s infinite alternate linear; }
+  @keyframes tide { from { transform: translateX(-50%); } to { transform: translateX(50%); } }
+</style>
+<main>
+  <h1>Move across the sun</h1>
+  <svg viewBox="0 0 240 180" aria-label="Sun">
+    <circle cx="120" cy="90" r="84" fill="#ffe8ad"/>
+    <path d="M120 6a84 84 0 0 1 0 168Z" fill="#ff7f50"/>
+  </svg>
+  <aside></aside>
+</main>
+<script>
+  const mode = 'follow';
+  const sun = document.querySelector('svg');
+  if (mode === 'missing') sun.remove();
+  if (mode === 'loop') sun.animate([{ transform: 'translateX(-24px)' }, { transform: 'translateX(24px)' }],
+    { duration: 800, iterations: Infinity, direction: 'alternate' });
+  if (mode === 'scroll') document.body.style.height = '160vh';
+  sun.onpointermove = event => {
+    if (mode === 'loop') return;
+    const offset = event.clientX - innerWidth / 2;
+    if (mode === 'scroll' && offset > 10) window.scrollTo(0, 35);
+    sun.style.transform = `translateX(${offset * (mode === 'reverse' ? -0.22 : 0.22)}px)`;
+  };
+  sun.onpointerleave = () => sun.style.transform = 'none';
+</script>
