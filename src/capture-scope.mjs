@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { automaticSelection } from './scene-ownership.mjs';
 import { validFrame } from './scroll-checks.mjs';
+import { projectLayerPaths } from './layer-paths.mjs';
 import { journeyTiming, scrollJourney, traversalGap } from './scroll-journey.mjs';
 
 const inputs = { desktop: 'wheel', mobile: 'touch' };
@@ -118,19 +119,22 @@ export function filterUnverifiedJourneys(evidence) {
   return evidence;
 }
 
-export function scrollChecksum(name, viewport, scroll) {
-  return createHash('sha256').update(JSON.stringify([automaticSelection, name, viewport, scroll])).digest('hex');
+export function scrollChecksum(name, viewport, scroll, layerPaths) {
+  const fields = [automaticSelection, name, viewport, scroll];
+  if (layerPaths !== undefined) fields.push(layerPaths);
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 }
 
 export function validateProjection(artifact) {
   rejectVideo(artifact);
   for (const [name, profile] of Object.entries(artifact?.journeys?.profiles ?? artifact?.profiles ?? {})) {
-    if (!profile?.scroll && !profile?.scrollReceipt) continue;
+    if (!profile?.scroll && !profile?.scrollReceipt && !profile?.layerPaths) continue;
     if (artifact.journeys && !Number.isFinite(profile.scroll?.travel)) {
       throw new Error(`Missing ordered scroll distance for ${name}. Regenerate the visual plan.`);
     }
     const viewport = profile.scroll?.viewport ?? profile.viewport?.value;
-    if (!inputs[name] || !profile.scroll || !viewport || profile.scrollReceipt !== scrollChecksum(name, viewport, profile.scroll)) unverified(name);
+    if (!inputs[name] || (!profile.scroll && !profile.layerPaths) || !viewport ||
+        profile.scrollReceipt !== scrollChecksum(name, viewport, profile.scroll, profile.layerPaths)) unverified(name);
   }
 }
 
@@ -142,8 +146,9 @@ export function measuredJourneys(evidence) {
     const trace = run.orderedScroll;
     const { frames } = trace;
     const journey = scrollJourney(trace, frames, trace.viewportDrift);
+    const layers = projectLayerPaths(trace, journey);
     return [name, { status: 'captured', coverage: 'complete-sampled', termination: trace.termination,
       root: frames[0].root, positions: frames.length, scrollScreens: frames.at(-1).max / trace.expectedViewport[1],
-      architecture: { scrollJourney: journey } }];
+      architecture: { scrollJourney: journey, ...(layers?.verified && { layerPaths: layers.layerPaths }) } }];
   }));
 }

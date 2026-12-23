@@ -34,6 +34,7 @@
     "src/hero-visual.mjs",
     "src/human-review.mjs",
     "src/late-detail-probe.mjs",
+    "src/layer-paths.mjs",
     "src/media-addon.mjs",
     "src/motion-grammar.mjs",
     "src/motion-recording.mjs",

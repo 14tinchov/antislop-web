@@ -1,5 +1,6 @@
 import { differentialPair, unchanged } from './differential-motion.mjs';
 import { unverifiedTarget } from './scene-ownership.mjs';
+import { layerGuidance } from './layer-paths.mjs';
 
 export const journeyTiming = Object.freeze({ gestureMs: 450, holdMs: 500, settleMs: 120, stableSamples: 3 });
 
@@ -112,6 +113,10 @@ export function scrollJourney(trace, frames, viewportDrift) {
 }
 
 export function journeyGuidance(summaries) {
-  if (!summaries.some(s => s?.architecture?.scrollJourney?.status === 'observed')) return [];
-  return ['Use only observed scrollJourney intervals for each profile and role. Preserve the measured channels and their signs at the sampled scroll progress. Hold the state on pause and retrace it on reversal. The vertical residual is screenDy + scrollDy in pixels. Do not animate ordinary document displacement or extrapolate across interruptions. Keep native wheel and touch input and respect reduced motion.'];
+  const guidance = [];
+  if (summaries.some(s => s?.architecture?.scrollJourney?.status === 'observed')) {
+    guidance.push('Use only observed scrollJourney intervals for each profile and role. Preserve the measured channels and their signs at the sampled scroll progress. Hold the state on pause and retrace it on reversal. The vertical residual is screenDy + scrollDy in pixels. Do not animate ordinary document displacement or extrapolate across interruptions. Keep native wheel and touch input and respect reduced motion.');
+  }
+  if (summaries.some(s => s?.architecture?.layerPaths)) guidance.push(layerGuidance);
+  return guidance;
 }

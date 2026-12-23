@@ -8,6 +8,7 @@ import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 import { captureGaps } from '../src/attempt.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { documentTravel } from '../scripts/journey-matrix/evidence.mjs';
+import { compareScroll, scrollPlan } from '../src/scroll-checks.mjs';
 
 function capture(rate = 1) {
   const samples = [['opening',0], ['forward',200], ['settled',200], ['hold',200], ['reverse',0], ['return',200], ['forward',400], ['end',400]];
@@ -25,6 +26,60 @@ function prompts(measurements) {
     appendOrderedScroll('base', {profiles:{desktop:{measurements, groups:[]}}}),
   ];
 }
+
+test('Chromium samples a static aperture separately from an internal zoom and a text-free background', async t => {
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+  await page.setContent(`<style>
+    body{margin:0;height:1000px}main{position:fixed;inset:0}
+    div{position:absolute;inset:0;background:teal}
+    figure{position:absolute;inset:100px;width:200px;height:180px;margin:0;overflow:clip}
+    img{width:200px;height:180px;background:orange}
+    </style><main><div></div><div>Private text</div><figure><img></figure></main>`);
+  const frames = [];
+  for (const [phase, y] of [['opening', 0], ['forward', 80], ['forward', 200], ['settled', 200],
+    ['hold', 200], ['reverse', 80], ['return', 200], ['forward', 400], ['end', 400]]) {
+    await page.evaluate(y => {
+      scrollTo(0, y);
+      const background = document.querySelector('div');
+      background.style.width = '100%';
+      background.style.left = `${-y / 4}px`;
+      document.querySelector('img').style.scale = 1 + Math.max(0, y - 80) / 400;
+    }, y);
+    const data = await page.evaluate(sampleChoreography);
+    frames.push({ ...data, id: frames.length, phase, input: y - (frames.at(-1)?.y ?? 0) });
+  }
+  const trace = { status: 'captured', termination: 'bottom', frames, inputMethod: 'wheel',
+    consent: { status: 'not-observed' }, ...documentTravel(frames) };
+  const paths = scrollPlan({ orderedScroll: trace }, 'desktop').layerPaths;
+  assert.deepEqual(paths.onset, { foreground: 2, crop: null, background: 1 });
+  assert.equal(paths.samples[5].background.dx, -.025);
+  assert.equal(paths.samples[4].foreground.scaleX, 1.3);
+  assert.equal(paths.samples[4].crop.width, .25);
+  assert.deepEqual(summarizeOrderedScroll(trace).architecture.layerPaths, paths);
+  const expected = scrollPlan({ orderedScroll: trace }, 'desktop');
+  await page.evaluate(() => {
+    const background = document.querySelector('div');
+    background.style.left = '100px';
+    background.style.width = '200px';
+    background.style.scale = '.75';
+    document.querySelector('img').style.scale = '.75';
+  });
+  const reverse = frames[5].rows;
+  frames[5].rows = (await page.evaluate(sampleChoreography)).rows;
+  const candidate = scrollPlan({ orderedScroll: trace }, 'desktop');
+  assert.ok(compareScroll(expected, candidate, 'desktop').some(row =>
+    row.role === 'background' && row.property.endsWith('reverse.width') && row.status === 'failed'));
+  frames[5].rows = reverse;
+  await page.evaluate(() => {
+    const background = document.querySelector('div');
+    background.style.scale = '1';
+    background.after(background.cloneNode());
+  });
+  frames.at(-1).rows = (await page.evaluate(sampleChoreography)).rows;
+  assert.equal(summarizeOrderedScroll(trace).architecture.layerPaths, undefined);
+});
 
 test('both prompts distinguish a 50px vertical residual from native 200px displacement', () => {
   const native = summarizeOrderedScroll(capture());
