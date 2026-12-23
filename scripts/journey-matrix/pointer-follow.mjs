@@ -41,8 +41,16 @@ try {
     assert.match(prompt, /restore the initial position after a delay/);
     assert.doesNotMatch(prompt, /captureId|pointer\.html|127\.0\.0\.1/);
   }
-  await runPairs(['follow', 'reverse', 'loop', 'scroll', 'missing'], async mode => {
-    await write(`${mode}.html`, scene.replace("const mode = 'follow'", `const mode = '${mode}'`));
+  await runPairs(['follow', 'reverse', 'loop', 'scroll', 'missing', 'countermotion'], async mode => {
+    let html = scene.replace("const mode = 'follow'", `const mode = '${mode}'`);
+    if (mode === 'countermotion') html = html.replace('</script>', `
+      for (const child of sun.children) child.style.transition = 'transform 300ms linear';
+      sun.addEventListener('pointermove', event => {
+        const x = (event.clientX - innerWidth / 2) * -0.44;
+        for (const child of sun.children) child.style.transform = 'translateX(' + x + 'px)';
+      });
+    </script>`);
+    await write(`${mode}.html`, html);
     await compare(`${mode}.html`, mode);
     const report = JSON.parse(await run('visual-check', mode, '--plan', 'plan.json'));
     const rows = report.journeys.filter(row => row.phase === 'pointerFollow');
@@ -51,10 +59,10 @@ try {
     if (mode === 'follow') assert.deepEqual(results, {
       trigger: 'passed', region: 'passed', direction: 'passed', lag: 'passed', recovery: 'passed', exit: 'passed',
     });
-    if (mode === 'reverse') assert.equal(results.direction, 'failed');
+    if (mode === 'reverse' || mode === 'countermotion') assert.equal(results.direction, 'failed');
     if (mode === 'loop') assert.equal(results.trigger, 'failed');
     if (['missing', 'scroll'].includes(mode)) assert.equal(results.trigger, 'unverified');
-    if (!['follow', 'reverse'].includes(mode)) {
+    if (['loop', 'scroll', 'missing'].includes(mode)) {
       await run('export-spec', mode, '--out', `spec-${mode}`);
       assert.doesNotMatch(await read(`spec-${mode}/portable-spec.json`), /pointerFollow/);
     }

@@ -7,7 +7,7 @@ import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
 import { ambientObservation, portableLettering } from './portable-spec.mjs';
 import { classifyWheelReveal, portableReveal, revealVersion } from './wheel-reveal.mjs';
-import { classifyPointer, comparePointer, portablePointer } from './pointer-follow.mjs';
+import { classifyPointer, commonPointer, comparePointer, portablePointer } from './pointer-follow.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
 const geometry = ['x', 'y', 'width', 'height'];
@@ -139,7 +139,7 @@ function reserveJourneys(reference, holdout, contexts) {
   }
   const pointer = portablePointer(classifyPointer(reference));
   return { profiles, ...(pointer && {
-    pointerFollow: profiles.desktop && isDeepStrictEqual(pointer, classifyPointer(holdout)) ? pointer : null,
+    pointerFollow: profiles.desktop ? commonPointer(pointer, classifyPointer(holdout)) : null,
   }), ...(reference.settings?.wheelReveal && {
     wheelReveal: profiles.desktop ? reserveReveal(reference, holdout) : null,
   }) };

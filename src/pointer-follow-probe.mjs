@@ -63,6 +63,26 @@ function findArtwork({ key, viewport }) {
   return { box: [r.x, r.y, r.width, r.height].map(Math.round), tag: el.localName, read, point };
 }
 
+function paintedDirection(before, after, displacement) {
+  const shift = Math.round(Math.abs(displacement));
+  const { width, height } = before;
+  if (shift < 3 || shift >= width / 2 || width !== after.width || height !== after.height) return null;
+  function error(dx) {
+    let sum = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = shift; x < width - shift; x++) {
+        const i = 4 * (y * width + x);
+        const j = i + 4 * dx;
+        for (let c = 0; c < 3; c++) sum += Math.abs(before.data[i + c] - after.data[j + c]);
+      }
+    }
+    return sum;
+  }
+  const left = error(-shift), right = error(shift);
+  if (Math.min(left, right) >= 0.6 * Math.min(error(0), Math.max(left, right))) return null;
+  return left < right ? 'left' : 'right';
+}
+
 async function visit(ctx, { url, viewport }, stimulus) {
   const page = await ctx.newPage();
   const key = randomUUID();
@@ -96,7 +116,9 @@ async function visit(ctx, { url, viewport }, stimulus) {
     start ??= frame.clock;
     const paint = baseline ? paintedFraction(baseline, png) : 0;
     baseline ??= png;
-    samples.push({ phase, ms: Math.round(frame.clock - start), x: frame.x, paint });
+    const sample = { phase, ms: Math.round(frame.clock - start), x: frame.x, paint };
+    if (phase === 'hold') sample.direction = paintedDirection(baseline, png, frame.x - samples[0].x);
+    samples.push(sample);
     return frame.clock;
   }
   return { trial: { stimulus, box, samples }, tag, sample };

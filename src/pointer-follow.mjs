@@ -27,7 +27,7 @@ function response({ samples }) {
   const recovery = returned ? (near(back.x, center.x, tolerance) ? 'immediate' : 'delayed') : null;
   const rests = returned && [leave, end].every(s => near(s.x, center.x, tolerance) && s.paint < hold.paint * 0.25);
   return {
-    direction: dx > 0 ? 'right' : 'left',
+    direction: hold.direction,
     lag: near(edge.x, hold.x, tolerance) ? 'immediate' : 'delayed',
     recovery, exit: rests ? 'rest' : null,
   };
@@ -58,12 +58,17 @@ export function classifyPointer({ runs, settings }) {
   if ([a, b].every(t => Math.abs(travel(t)) <= drift + 3)) return { region, trigger: 'no-response' };
   if (![a, b].every(t => Math.abs(travel(t)) >= drift + 6 && t.samples[2].paint > noise + 0.005) ||
       !near(travel(a), travel(b), Math.max(3, Math.abs(travel(a)) * 0.15))) return null;
-  const first = response(a);
-  const repeat = response(b);
-  if (first.lag !== repeat.lag) return null;
-  if (first.recovery !== repeat.recovery) first.recovery = null;
-  if (first.exit !== repeat.exit) first.exit = null;
-  return { region, trigger: 'pointer', ...first };
+  const effect = t => ({ region, trigger: 'pointer', ...response(t) });
+  return commonPointer(effect(a), effect(b));
+}
+
+export function commonPointer(first, repeat) {
+  if (!first || !repeat || first.trigger !== 'pointer' || repeat.trigger !== 'pointer' ||
+      !['left', 'right'].includes(first.direction) || first.direction !== repeat.direction ||
+      first.region !== repeat.region || first.lag !== repeat.lag) return null;
+  const recovery = first.recovery === repeat.recovery ? first.recovery : null;
+  const exit = recovery && first.exit === repeat.exit ? first.exit : null;
+  return { ...first, recovery, exit };
 }
 
 export function portablePointer(effect) {

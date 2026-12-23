@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyPointer, comparePointer, pointerInstructions, portablePointer } from '../src/pointer-follow.mjs';
+import { classifyPointer, commonPointer, comparePointer, pointerInstructions, portablePointer } from '../src/pointer-follow.mjs';
 
 function capture() {
   const viewport = [600, 400];
@@ -9,7 +9,8 @@ function capture() {
     stimulus, box: [150, 100, 300, 200],
     samples: phases.map((phase, i) => {
       const dx = stimulus === 'idle' ? 0 : [0, 3, 22, 18, 0, 0, 0][i];
-      return { phase, ms: [0, 50, 450, 500, 900, 950, 1350][i], x: 300 + dx, paint: dx / 100 };
+      return { phase, ms: [0, 50, 450, 500, 900, 950, 1350][i], x: 300 + dx, paint: dx / 100,
+        ...(phase === 'hold' && { direction: 'right' }) };
     }),
   }));
   return { settings: { pointerFollow: true, profiles: { desktop: viewport } }, runs: { desktop: {
@@ -27,6 +28,17 @@ test('unobserved return and exit stay out of instructions and verification', () 
   assert.equal(effect.lag, 'delayed');
   assert.doesNotMatch(pointerInstructions({ desktop: { pointerFollow: effect } }).join(' '), /restore|leaves/);
   assert.deepEqual(comparePointer(effect, input).map(row => row.property), ['trigger', 'region', 'direction', 'lag']);
+});
+
+test('uncertain recovery preserves the independent observations within and across captures', () => {
+  const input = capture();
+  const reference = classifyPointer(input);
+  for (const path of input.runs.desktop.pointerFollow.trials.slice(1)) {
+    Object.assign(path.samples[3], { x: 300, paint: 0 });
+    const effect = portablePointer(classifyPointer(input));
+    assert.equal(effect.direction, 'right');
+    assert.deepEqual(commonPointer(reference, effect), { ...reference, recovery: null, exit: null });
+  }
 });
 
 test('an immediate candidate misses only the two measured delays', () => {
