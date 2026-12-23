@@ -77,7 +77,7 @@ test('without paint, pending touch settles before the next input decision', asyn
   assert.deepEqual(ownership.inputs, [{ before: position(0), delta: 80 }]);
 });
 
-test('touch ending during paint preserves the timed frame and does not chain to the document', async t => {
+test('touch inertia settles before sampling and movement during paint stays distinct', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'scene-session-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const browser = await chromium.launch({ channel: 'chromium' });
@@ -98,9 +98,17 @@ test('touch ending during paint preserves the timed frame and does not chain to 
     const trace = await captureOrderedScroll({
       async newPage() {
         const page = await context.newPage();
+        const wait = page.waitForTimeout.bind(page);
+        page.waitForTimeout = async ms => {
+          if (gestures === 1 && ms > 0) {
+            page.waitForTimeout = wait;
+            await page.evaluate(() => document.querySelector('main').scrollTop++);
+          }
+          return wait(ms);
+        };
         const screenshot = page.screenshot.bind(page);
         page.screenshot = async options => {
-          if (gestures === 1) await page.evaluate(mixed => {
+          if (gestures === 2) await page.evaluate(mixed => {
             document.querySelector('main').scrollTop = 448;
             if (mixed) scrollTo(0, 40);
           }, mixed);
@@ -112,7 +120,7 @@ test('touch ending during paint preserves the timed frame and does not chain to 
         return {
           async send(_, { type }) {
             if (type === 'touchEnd') await page.evaluate(count => {
-              if (count === 1) document.querySelector('main').scrollTop = 446;
+              if (count <= 2) document.querySelector('main').scrollTop = count === 1 ? 199 : 446;
               else scrollTo(0, 40);
             }, ++gestures);
           },
@@ -121,14 +129,16 @@ test('touch ending during paint preserves the timed frame and does not chain to 
       },
     }, target, dir, 'mobile', {
       bindRoot: page => page.evaluateHandle(() => document.querySelector('main')),
-      settleMs: 0, gestureWaitMs: 0, maxGestures: 2,
+      settleMs: 0, gestureWaitMs: 0, maxGestures: 3,
     });
-    assert.equal(trace.frames[1]?.y, 446, trace.reason);
-    assert.equal(trace.frames[1].afterY, 448);
-    assert.equal(gestures, 1);
+    assert.equal(trace.frames[1]?.afterY, trace.ownership.inputs[1].before.y, trace.reason);
+    assert.equal(trace.frames[1].y, 200);
+    assert.equal(trace.frames[2].y, 446);
+    assert.equal(trace.frames[2].afterY, 448);
+    assert.equal(gestures, 2);
     assert.equal(trace.frames.at(-1).documentY, mixed ? 40 : 0);
     assert.equal(trace.frames.at(-1).y, 448);
     assert.equal(trace.status, mixed ? 'partial' : 'captured');
-    assert.deepEqual(trace.ownership.inputs.map(({ before, delta }) => [before.y, delta]), [[0, 40]]);
+    assert.deepEqual(trace.ownership.inputs.map(({ before, delta }) => [before.y, delta]), [[0, 40], [200, 40]]);
   }
 });
