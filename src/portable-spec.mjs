@@ -236,18 +236,20 @@ function projectProfile(run, architecture, name) {
   return result;
 }
 
+export function projectObservation({ role, field, profile, phase, state, confidence, detail }, measured) {
+  if (typeof detail !== 'string') return null;
+  const value = observationLabel(detail);
+  const item = { role, field, profile, confidence, value, ...(phase !== undefined && { phase }),
+    ...(state !== undefined && { state }) };
+  return validObservation(item, measured) ? item : null;
+}
+
 export function buildSpec(brief, interpretations = []) {
   if (brief?.version !== 1) throw new Error('Unsupported portable brief version. Expected version 1.');
   if (!only(brief.profiles, profiles)) throw new Error('Invalid portable brief profiles.');
   const measured = Object.fromEntries(Object.entries(brief.profiles).map(([name, run]) =>
     [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture, name)]));
-  const readings = interpretations.flatMap(({ role, field, profile, phase, state, confidence, detail }) => {
-    if (typeof detail !== 'string') return [];
-    const value = observationLabel(detail);
-    const item = { role, field, profile, confidence, value, ...(phase !== undefined && { phase }),
-      ...(state !== undefined && { state }) };
-    return validObservation(item, measured) ? [item] : [];
-  });
+  const readings = interpretations.map(item => projectObservation(item, measured)).filter(Boolean);
   return validateSpec(structuredClone({ version: 1, profiles: measured, interpretations: readings }));
 }
 

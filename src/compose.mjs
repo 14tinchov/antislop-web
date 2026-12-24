@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { detailTraits, isMediaDetail, mediaTraits, misplacedDetail, observationLabel } from './portable-spec.mjs';
+import { detailTraits, isMediaDetail, mediaTraits, misplacedDetail, observationLabel, projectObservation } from './portable-spec.mjs';
 import { prepareSpecialists, specialistConfidences, specialistVersion } from './specialists.mjs';
 import { adaptationInstructions, ambientInstructions, cropInstructions, fingerprint, letteringInstructions, portableBrief, promptFor } from './style.mjs';
 import { revealInstructions } from './wheel-reveal.mjs';
@@ -44,16 +44,17 @@ function omission(finding, role, packet, scenes) {
   }
 }
 
-async function assess(role, packet, file) {
-  if (packet.status !== 'ready') return { status: packet.status, reason: packet.reason };
-  let response;
+async function readResponse(file) {
   try {
     if (!(await lstat(file)).isFile()) return { status: 'unverified', reason: 'not-regular-file' };
-    response = JSON.parse(await readFile(file, 'utf8'));
+    return { response: JSON.parse(await readFile(file, 'utf8')) };
   } catch (error) {
     if (error instanceof SyntaxError) return { status: 'unverified', reason: 'invalid-json' };
     return { status: 'unverified', reason: error.code === 'ENOENT' ? 'missing-response' : 'unreadable-response' };
   }
+}
+
+function assess(role, packet, response) {
   if (response?.version !== specialistVersion) return { status: 'unverified', reason: 'invalid-version' };
   if (!Array.isArray(response.findings) || Object.keys(response).length !== 3) {
     return { status: 'unverified', reason: 'invalid-response' };
@@ -99,14 +100,20 @@ export async function assessResponses(directory, capture, measured, { packets, r
     const supplied = prepared.roles[role];
     const matches = await matchesPacket(packets, packet, supplied);
     const decision = plan.roles[role];
-    const result = !matches ? { status: 'unverified', reason: 'packet-mismatch' }
+    const blocked = !matches ? { status: 'unverified', reason: 'packet-mismatch' }
       : decision.status === 'skipped' ? { status: 'skipped', reason: decision.reason }
-      : await assess(role, packet, join(responses, `${role}.json`));
+      : packet.status !== 'ready' ? { status: packet.status, reason: packet.reason } : null;
+    const input = blocked && role !== 'art' ? null : await readResponse(join(responses, `${role}.json`));
+    const result = blocked ?? (input.reason ? input : assess(role, packet, input.response));
     audit.roles[role] = { ...result, omissions: packet.omissions };
     if (result.status !== 'accepted' || packet.omissions.length) gaps.push({ role, status: result.status, omittedScenes: packet.omissions.length });
     for (const { evidence, ...finding } of result.accepted ?? []) {
       if (role === 'details') finding.state = packet.scenes.find(scene => scene.id === evidence[0]).state;
       interpretations.push({ role, ...finding });
+    }
+    if (role === 'art') {
+      const findings = input.response?.findings;
+      audit.roles.art.trace = artTrace(Array.isArray(findings) ? findings : [], blocked, result, measured.profiles);
     }
   }
   return { interpretations, gaps, audit };
@@ -132,39 +139,96 @@ function detailBrief(profiles, interpretations) {
   ];
 }
 
-function assetBrief({ profiles, interpretations }) {
+function compatibleLabels(trait, matches) {
+  if (trait === 'lighting') {
+    const softness = ['soft-light', 'hard-light'];
+    const quality = matches.filter(label => softness.includes(label));
+    const direction = matches.filter(label => !softness.includes(label));
+    const lateral = direction.every(label => ['side-light', 'light-from-left', 'light-from-right'].includes(label));
+    const groups = lateral && direction.includes('side-light')
+      ? [quality, ['side-light'], direction.filter(label => label !== 'side-light')]
+      : [quality, direction];
+    return groups.filter(group => group.length === 1).flat();
+  }
+  if (matches.length > 1 && (trait !== 'crop' || matches.includes('contained'))) return [];
+  return matches;
+}
+
+function resolveMedia({ profiles, interpretations }) {
   const media = interpretations.filter(item => item.role === 'art' && item.field === 'media');
+  if (!media.length) return [];
+  return Object.keys(profiles).map(profile => {
+    const strongest = new Map();
+    for (const item of media) {
+      if (item.profile !== profile) continue;
+      const current = strongest.get(item.value);
+      if (!current || (current.confidence === 'inferred' && item.confidence === 'observed')) {
+        strongest.set(item.value, item);
+      }
+    }
+    const traits = Object.entries(mediaTraits).map(([trait, labels]) => {
+      const matches = labels.filter(label => strongest.has(label));
+      const items = compatibleLabels(trait, matches).map(label => strongest.get(label));
+      return { trait, items };
+    });
+    return { profile, traits };
+  });
+}
+
+function artTrace(findings, blocked, result, profiles) {
+  const rows = new Array(findings.length);
+  if (result.reason) {
+    for (let index = 0; index < rows.length; index++) {
+      rows[index] = { index, status: 'withheld', stage: blocked ? 'packet' : 'assessment', reason: result.reason, evidence: [] };
+    }
+  }
+  for (const { index, reason, finding } of result.rejected ?? []) {
+    rows[index] = { index, status: finding ? 'disputed' : 'rejected', stage: 'assessment', reason, evidence: finding?.evidence ?? [] };
+  }
+  if (result.accepted?.length) {
+    const projected = findings.map((finding, index) => {
+      if (rows[index]) return null;
+      const item = projectObservation({ role: 'art', ...finding }, profiles);
+      return item && { ...item, index };
+    });
+    const winners = new Map();
+    for (const { profile, traits } of resolveMedia({ profiles, interpretations: projected.filter(Boolean) })) {
+      for (const { items } of traits) {
+        for (const item of items) winners.set(`${profile}:${item.value}`, item.index);
+      }
+    }
+    for (const [index, item] of projected.entries()) {
+      if (rows[index]) continue;
+      const { evidence } = findings[index];
+      if (!item) {
+        rows[index] = { index, evidence, stage: 'export', status: 'unsupported', reason: 'not-in-v1' };
+        continue;
+      }
+      const winner = item.field === 'media' ? winners.get(`${item.profile}:${item.value}`) : index;
+      const base = { index, evidence, stage: 'reuse' };
+      if (winner === undefined) rows[index] = { ...base, status: 'disputed', reason: 'conflicting-labels' };
+      else if (winner !== index) rows[index] = { ...base, status: 'merged', reason: 'duplicate-label', into: winner };
+      else rows[index] = { ...base, status: 'retained', reason: 'supported-label' };
+    }
+  }
+  const counts = {};
+  for (const { status } of rows) counts[status] = (counts[status] ?? 0) + 1;
+  return { rows, counts };
+}
+
+function assetBrief(spec) {
+  const media = resolveMedia(spec);
   if (!media.length) return [];
   return [
     '', '## Original asset brief', '',
     'Use the subject from the new business brief for the main opening artwork. Create original artwork or select authorized media. Match the scale of the painted subject, not its container. Leave the indicated space clear for text.',
     'Check the crop, contrast and text legibility at each opening size. Treat inferred traits as estimates. Leave missing or conflicting traits unverified. Do not borrow them from another profile.', '',
-    ...Object.keys(profiles).map(profile => {
-      const confidence = new Map();
-      for (const item of media) {
-        if (item.profile === profile && confidence.get(item.value) !== 'observed') {
-          confidence.set(item.value, item.confidence);
-        }
-      }
-      const traits = Object.entries(mediaTraits).map(([trait, labels]) => {
-        const matches = labels.filter(label => confidence.has(label));
-        let values = matches;
-        if (trait === 'lighting') {
-          const softness = ['soft-light', 'hard-light'];
-          const quality = matches.filter(label => softness.includes(label));
-          const direction = matches.filter(label => !softness.includes(label));
-          const lateral = direction.every(label => ['side-light', 'light-from-left', 'light-from-right'].includes(label));
-          const groups = lateral && direction.includes('side-light')
-            ? [quality, ['side-light'], direction.filter(label => label !== 'side-light')]
-            : [quality, direction];
-          values = groups.filter(group => group.length === 1).flat();
-        } else if (matches.length > 1 && (trait !== 'crop' || matches.includes('contained'))) {
-          values = [];
-        }
-        const descriptions = values.map(value => `${value.replaceAll('-', ' ')} (${confidence.get(value)})`);
+    ...media.map(({ profile, traits }) => {
+      const lines = traits.map(({ trait, items }) => {
+        const descriptions = items.map(({ value, confidence }) => `${value.replaceAll('-', ' ')} (${confidence})`);
         return `${trait}: ${descriptions.join(', ') || 'unverified'}`;
       });
-      return `- ${profile}: ${traits.join('; ')}.`;
+      return `- ${profile}: ${lines.join('; ')}.`;
     }),
   ];
 }
