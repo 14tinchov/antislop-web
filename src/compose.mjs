@@ -140,12 +140,29 @@ function assetBrief({ profiles, interpretations }) {
     'Use the subject from the new business brief for the main opening artwork. Create original artwork or select authorized media. Match the scale of the painted subject, not its container. Leave the indicated space clear for text.',
     'Check the crop, contrast and text legibility at each opening size. Treat inferred traits as estimates. Leave missing or conflicting traits unverified. Do not borrow them from another profile.', '',
     ...Object.keys(profiles).map(profile => {
-      const readings = media.filter(item => item.profile === profile);
+      const confidence = new Map();
+      for (const item of media) {
+        if (item.profile === profile && confidence.get(item.value) !== 'observed') {
+          confidence.set(item.value, item.confidence);
+        }
+      }
       const traits = Object.entries(mediaTraits).map(([trait, labels]) => {
-        const matches = readings.filter(item => labels.includes(item.value));
-        if (new Set(matches.map(item => item.value)).size !== 1) return `${trait}: unverified`;
-        const { value, confidence } = matches.find(item => item.confidence === 'observed') ?? matches[0];
-        return `${trait}: ${value.replaceAll('-', ' ')} (${confidence})`;
+        const matches = labels.filter(label => confidence.has(label));
+        let values = matches;
+        if (trait === 'lighting') {
+          const softness = ['soft-light', 'hard-light'];
+          const quality = matches.filter(label => softness.includes(label));
+          const direction = matches.filter(label => !softness.includes(label));
+          const lateral = direction.every(label => ['side-light', 'light-from-left', 'light-from-right'].includes(label));
+          const groups = lateral && direction.includes('side-light')
+            ? [quality, ['side-light'], direction.filter(label => label !== 'side-light')]
+            : [quality, direction];
+          values = groups.filter(group => group.length === 1).flat();
+        } else if (matches.length > 1 && (trait !== 'crop' || matches.includes('contained'))) {
+          values = [];
+        }
+        const descriptions = values.map(value => `${value.replaceAll('-', ' ')} (${confidence.get(value)})`);
+        return `${trait}: ${descriptions.join(', ') || 'unverified'}`;
       });
       return `- ${profile}: ${traits.join('; ')}.`;
     }),
