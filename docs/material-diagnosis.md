@@ -19,11 +19,28 @@ npm install --prefix "$project" --ignore-scripts --no-audit --no-fund "$project/
 node scripts/check-material.mjs "$project/node_modules/antislop-web"
 ```
 
-Inspect `summary.json` and the per-variant reports. The script checks the
-controls and reports differences. It does not require a future verifier
-to miss the defects.
+Inspect `summary.json` and the per-variant reports. Compare the initial
+capture, `portable-spec.json`, `prompt.md`, and the `subjectPresence` row
+in each report. The script runs the installed CLI on desktop, tablet, and mobile.
 
-## Observations
+## Check the opening subject
+
+Use the same reference plan for all three controls. The media box should
+keep its position and size in each case.
+
+| Candidate | Expected subject result |
+| --- | --- |
+| `same` | The original subject passes. |
+| `unavailable` | The uniform surface fails even though the box passes. |
+| `gray` | The same subject in grayscale passes. |
+
+The forced fallback adds a gray surface color to the exported instructions.
+That color alone cannot tell a reviewer whether the subject disappeared.
+The independent check compares the pattern inside the opening canvas.
+An unverified result requires review. A match does not establish object
+identity, material finish, or pointer response.
+
+## Original VIS-09 observations
 
 The fixture shades a beveled solid and a circular inset in WebGL. An orange
 strip crosses the inset. The matte variant removes only the reflection.

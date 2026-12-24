@@ -19,7 +19,7 @@ const save = (file, data) => writeFile(join(cwd, file), data);
 const read = file => readFile(join(cwd, file), 'utf8');
 const pixels = async file => PNG.sync.read(await readFile(join(cwd, file))).data;
 const opening = async (name, profile) => JSON.parse(await read(`${name}/brief.json`)).profiles[profile].visual.initial;
-const profiles = { desktop: [1440, 900], mobile: [390, 844] };
+const profiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 const html = await readFile(new URL('material.html', import.meta.url));
 const server = createServer((request, response) => {
   response.writeHead(200, { 'Content-Type':'text/html' }).end(html);
@@ -31,7 +31,7 @@ try {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   await save('brief.txt', 'Keep the same subject, pose, lighting and framing. Preserve all visible surface details.');
-  for (const variant of ['reference', 'same', 'matte', 'flat', 'unavailable']) {
+  for (const variant of ['reference', 'same', 'unavailable', 'gray', 'matte', 'flat']) {
     const url = `http://127.0.0.1:${server.address().port}/${variant}`;
     summary[variant] = {};
     for (const [profile, [width, height]] of Object.entries(profiles)) {
@@ -41,11 +41,9 @@ try {
       if (variant === 'unavailable') {
         assert.equal(renderer, 'unverified');
         assert.equal(await page.locator('canvas').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(128, 128, 128)');
-        summary[variant][profile] = { renderer, fallback: 'gray' };
-        await page.close();
-        continue;
+      } else {
+        assert.ok(renderer && renderer !== 'unverified', 'WebGL unavailable. Material fidelity is inconclusive.');
       }
-      assert.ok(renderer && renderer !== 'unverified', 'WebGL unavailable. Material fidelity is inconclusive.');
       const shot = async state => {
         assert.equal(await page.evaluate(() => scrollY), 0);
         return PNG.sync.read(await page.screenshot({ path: join(cwd, `${variant}-${profile}-${state}.png`) })).data;
@@ -54,7 +52,7 @@ try {
       assert.ok(first.equals(await shot('hold')));
       await page.mouse.move(width / 2, height / 2);
       const moved = !first.equals(await shot('pointer'));
-      assert.equal(moved, variant !== 'matte');
+      assert.equal(moved, !['matte', 'unavailable'].includes(variant));
       await page.mouse.move(0, 0);
       assert.ok(first.equals(await shot('return')));
       await page.close();
@@ -63,10 +61,13 @@ try {
       for (let i = 0; i < first.length; i += 4) {
         if (first.readUInt32LE(i) !== baseline[profile].readUInt32LE(i)) changed++;
       }
-      assert.equal(changed > 0, ['matte', 'flat'].includes(variant));
+      assert.equal(changed > 0, !['reference', 'same'].includes(variant));
+      if (variant === 'gray') {
+        const center = 4 * (Math.floor(height / 2) * width + Math.floor(width / 2));
+        assert.equal(new Set(first.subarray(center, center + 3)).size, 1);
+      }
       summary[variant][profile] = { renderer, changedPixels: changed, pointerChanged: moved };
     }
-    if (variant === 'unavailable') continue;
     await run('extract', url, '--out', variant, '--settle-ms', '400');
     for (const profile of Object.keys(profiles)) {
       assert.ok((await pixels(`${variant}/${profile}-initial.png`)).equals(await pixels(`${variant}-${profile}-initial.png`)),
@@ -85,8 +86,16 @@ try {
     for (const profile of Object.keys(profiles)) {
       const rows = checks.filter(row => row.profile === profile);
       assert.ok(rows.length);
+      const subject = rows.find(row => row.role === 'dominantMediaBox' && row.property === 'subjectPresence');
+      if (['same', 'unavailable', 'gray'].includes(variant)) {
+        for (const property of ['centerX', 'widthPct', 'topPct', 'heightPct']) {
+          assert.equal(rows.find(row => row.role === 'dominantMediaBox' && row.property === property)?.status, 'passed');
+        }
+        assert.equal(subject?.status, variant === 'unavailable' ? 'failed' : 'passed', `${variant} ${profile} subject`);
+      }
       if (variant === 'same') assert.ok(rows.every(row => row.status === 'passed'));
       Object.assign(summary[variant][profile], {
+        subject: subject?.status,
         sameOpeningSummary: isDeepStrictEqual(await opening('reference', profile), await opening(variant, profile)),
         passed: rows.filter(row => row.status === 'passed').length,
         exceptions: rows.filter(row => row.status !== 'passed'),

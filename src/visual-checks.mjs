@@ -1,7 +1,7 @@
 import { scrollChecksum } from './capture-scope.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
-import { compositionSources, firstViewComposition, openingImageCrop } from './visual.mjs';
+import { compositionSources, firstViewComposition, mediaRole, openingImageCrop, structuredLuma } from './visual.mjs';
 import { entryPlan, compareEntry } from './entry-checks.mjs';
 import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
@@ -179,9 +179,13 @@ function compareJourneys(plan, evidence, contexts) {
   return rows;
 }
 
-function mediaRole(sources) {
-  return sources?.counts.media === 1 && !sources.sharedWith && sources.dominant.sample.inViewport
-    ? sources.dominant : null;
+function comparableSubject(reference, candidate) {
+  if (!structuredLuma(reference)) return false;
+  if (candidate === 'flat') return true;
+  if (!structuredLuma(candidate)) return false;
+  const mean = cells => cells.reduce((sum, n) => sum + n, 0) / cells.length;
+  const shift = mean(candidate) - mean(reference);
+  return reference.every((n, i) => Math.abs(candidate[i] - n - shift) <= 2);
 }
 
 function advancing({ pauseState, presentations }) {
@@ -264,6 +268,7 @@ export function visualPlan(evidence, holdout) {
   const checks = [];
   const contexts = {};
   const media = {};
+  const canvasSubjects = {};
   const lettering = {};
   for (const profile of ['desktop', 'tablet', 'mobile']) {
     const run = evidence.runs?.[profile];
@@ -296,6 +301,15 @@ export function visualPlan(evidence, holdout) {
       if (!composition?.[role]) continue;
       const source = role === 'headline' ? sources?.headline : sources?.dominant?.sample;
       const state = source?.state ? { tag: source.tag, ...source.state } : null;
+      if (role === 'dominantMediaBox' && composition[role].kind === 'canvas') {
+        const subject = run.canvasSubject;
+        const unique = mediaRole(sources);
+        const luma = unique && run.visual.initial.rendered && isDeepStrictEqual(subject?.viewportBox, source.viewportBox)
+          ? subject?.luma : null;
+        const value = luma === 'flat' ? 'flat' : structuredLuma(luma) ? 'structured' : null;
+        if (value) canvasSubjects[profile] = structuredClone(luma);
+        add(role, 'subjectPresence', value, 0, unique ? state : null);
+      }
       const variableCopy = role === 'headline' && lettering[profile] &&
         (source === headings[0] || run.typography.lettering.children?.includes(source?.node));
       if (!variableCopy) {
@@ -341,6 +355,7 @@ export function visualPlan(evidence, holdout) {
     }
   }
   const plan = { version: 1, contexts, checks };
+  if (Object.keys(canvasSubjects).length) plan.canvasSubjects = canvasSubjects;
   if (Object.keys(lettering).length) plan.lettering = lettering;
   if (Object.keys(media).length) plan.media = media;
   if (holdout) plan.journeys = reserveJourneys(evidence, holdout, contexts);
@@ -375,6 +390,10 @@ export function compareVisual(plan, candidateEvidence) {
     else if (!check.nodeState || !observation?.nodeState) reason = 'Missing or ambiguous role or state';
     else if (!isDeepStrictEqual(check.nodeState, observation.nodeState)) reason = 'Node state differs';
     else if (expected == null || actual == null) reason = 'Missing measurement';
+    else if (check.property === 'subjectPresence' &&
+        !comparableSubject(plan.canvasSubjects?.[profile], candidate.canvasSubjects?.[profile])) {
+      reason = 'Missing reference structure or unsupported canvas change';
+    }
     if (reason) {
       checks.push({ ...check, actual, status: 'unverified', reason });
       continue;
