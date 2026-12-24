@@ -88,6 +88,12 @@ test('private notes about a reversed entrance precede the automated verdict', as
     return JSON.parse(await readFile(join(cwd, path.trim())));
   };
   const plan = visualPlan(evidence('source'), evidence('holdout'));
+  plan.contexts.tablet = null;
+  plan.review = {
+    requiredProfiles: ['desktop', 'tablet', 'mobile'],
+    decisions: [{ id: 'wide', approved: true, profile: 'desktop', criterion: 'art-direction',
+      change: 'Use a wider crop.' }],
+  };
   const candidate = evidence('candidate', { text: 400, visual: 100 });
   const screenshot = join(cwd, 'desktop-initial.png');
   candidate.runs.desktop.checkpoints[0].screenshot = 'desktop-initial.png';
@@ -109,7 +115,9 @@ test('private notes about a reversed entrance precede the automated verdict', as
   Object.assign(draft.initial, { status: 'failed', note: 'The final view feels crowded.' });
   Object.assign(draft.controls, { status: 'passed', note: 'The menu closes.' });
   Object.assign(draft['keyboard-focus'], { status: 'passed', note: 'Tab reaches the menu.' });
-  Object.assign(draft['art-direction'], { status: 'brief-change', note: 'The brief requests a wider crop.' });
+  Object.assign(draft['art-direction'], { status: 'brief-change', note: 'Use a wider crop.' });
+  Object.assign(draft['scroll-back'], { status: 'failed', note: 'The panel never returns.' });
+  Object.assign(draft.focus, { status: 'failed', note: 'Focus is invisible.' });
   sheet.rows = Object.values(draft);
   await writeFile(join(cwd, notes[1]), JSON.stringify(sheet));
   const original = await run('visual-check');
@@ -124,14 +132,41 @@ test('private notes about a reversed entrance precede the automated verdict', as
   assert.equal(result.initial.machine.status, 'passed');
   assert.equal(result.controls.result, 'evidence-gap');
   assert.equal(result['keyboard-focus'].machine.status, 'unsupported');
-  assert.equal(result['art-direction'].result, 'brief-change');
+  assert.equal(result.focus.machine.status, 'unverified');
+  assert.equal(result.focus.result, 'human-failed');
+  assert.equal(result['scroll-back'].machine.status, 'unsupported');
+  assert.equal(result['scroll-back'].result, 'human-failed');
+  for (const row of [result.focus, result['scroll-back'], result.opening, result.initial])
+    assert.equal(row.blocking, true);
+  assert.equal(result['art-direction'].result, 'unauthorized-change');
+  assert.equal(result['art-direction'].blocking, true);
+  assert.ok(rows.some(row => row.profile === 'tablet' && row.result === 'pending' && !row.machine));
   assert.ok(rows.some(row => row.profile === 'mobile' && row.criterion === 'gestures'));
   assert.ok(rows.filter(row => row.profile === 'mobile').every(row => row.result === 'pending' && !row.machine));
   assert.equal(await readFile(report, 'utf8'), original);
   assert.equal(await run('visual-check'), original);
   Object.assign(draft.initial, { status: 'passed', note: 'Both backgrounds match.' });
+  draft['art-direction'].decisionId = 'wide';
+  Object.assign(draft.controls, { status: 'brief-change', decisionId: 'wide', note: 'Use a wider crop.' });
   await writeFile(join(cwd, notes[1]), JSON.stringify(sheet));
-  assert.equal(desktop((await review('matching', ...notes)).rows).initial.result, 'agreement');
+  const matching = desktop((await review('matching', ...notes)).rows);
+  assert.equal(matching.initial.result, 'agreement');
+  assert.equal(matching.initial.blocking, false);
+  assert.equal(matching['art-direction'].result, 'brief-change');
+  assert.equal(matching['art-direction'].blocking, false);
+  assert.equal(matching.controls.result, 'unauthorized-change');
+  draft['art-direction'].note = 'Remove the subject.';
+  await writeFile(join(cwd, notes[1]), JSON.stringify(sheet));
+  assert.equal(desktop((await review('other-change', ...notes)).rows)['art-direction'].blocking, true);
+  const limited = structuredClone(plan);
+  limited.review.requiredProfiles = ['desktop'];
+  await writeFile(planPath, JSON.stringify(limited));
+  await assert.rejects(review('changed-scope', ...notes), /stale/i);
+  assert.deepEqual((await review('limited')).requiredProfiles, ['desktop']);
+  delete limited.review;
+  await writeFile(planPath, JSON.stringify(limited));
+  assert.deepEqual((await review('implicit')).requiredProfiles, ['desktop', 'tablet']);
+  await writeFile(planPath, JSON.stringify(plan));
   await writeFile(screenshot, 'different pixels');
   await assert.rejects(review('changed-image', ...notes), /stale/i);
   await rm(screenshot);
