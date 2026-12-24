@@ -261,6 +261,10 @@ A different document must have no comparable opening. A route change,
 a fragment change, or a missing landmark must stop the comparison after
 the matching opening. Check `nextObservation` for the evidence still needed.
 
+The `late` case changes the headline before navigation. The earlier
+typography finding takes precedence over the route change. The `incomplete`
+case limits the capture to one gesture. Its report must show a gap.
+
 The synthetic publication supplies stable landmarks. Frame IDs and scroll
 percentages cannot identify an article across captures. The diagnostic
 does not infer motion from a change in position.

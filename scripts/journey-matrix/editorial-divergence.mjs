@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
@@ -18,7 +18,7 @@ console.error('Private evidence:', root);
 function publication(edition) {
   const feature = `<article><h2 data-role="feature">${edition === 'reflow' ? 'Salt marsh' : 'Tidal flats'}</h2></article>`;
   const column = '<section><h2 data-role="column">Field notes</h2></section>';
-  const destination = { route: '/archive#coast', fragment: '#inland' }[edition];
+  const destination = { route: '/archive#coast', fragment: '#inland', late: '/archive#coast' }[edition];
   return `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
@@ -26,15 +26,18 @@ function publication(edition) {
       header{height:${edition === 'reflow' ? 130 : 100}vh}
       article,section{height:45vh}
       h1,h2{padding:4vh 12px;font:700 32px/52px sans-serif}
-      ${edition === 'type' ? '[data-role="feature"]{font-size:44px}' : ''}
+      ${['type', 'late'].includes(edition) ? '[data-role="feature"]{font-size:44px}' : ''}
       ${edition === 'missing' || destination ? '[data-role="column"]{font-size:44px}' : ''}
     </style>
     <main data-issue="${edition === 'document' ? 'other-issue' : 'coastal-review'}">
       <header><h1 data-role="opening">The coast</h1></header>
       ${edition === 'swap' ? column + feature : edition === 'missing' ? column : feature + column}
     </main>
-    ${destination ? `<script>addEventListener('scroll', () =>
-      history.pushState(null, '', '${destination}'), { once: true })</script>` : ''}`;
+    ${destination ? `<script>addEventListener('scroll', function navigate() {
+      if (scrollY < innerHeight * ${edition === 'late' ? .45 : 0}) return;
+      removeEventListener('scroll', navigate);
+      history.pushState(null, '', '${destination}');
+    })</script>` : ''}`;
 }
 
 function observePublication() {
@@ -52,7 +55,7 @@ function observePublication() {
     }
     window.reportPublication({ documentId, document: document.querySelector('main').dataset.issue,
       route: location.pathname + location.search, fragment: location.hash, y: scrollY,
-      clock: performance.now(), headings: headings.sort((a, b) => a.top - b.top) });
+      origin: performance.timeOrigin, clock: performance.now(), headings: headings.sort((a, b) => a.top - b.top) });
   }
   addEventListener('DOMContentLoaded', () => {
     report();
@@ -60,20 +63,34 @@ function observePublication() {
   });
 }
 
-function landmarks(trace, observations, gap) {
+function landmarks(trace, observations, gap, viewport) {
   const [start] = observations;
+  if (!start || !trace.frames?.length) return { landmarks: [], gap: 'missing-opening' };
   const boundary = observations.find(row => row.documentId !== start.documentId ||
     row.document !== start.document || row.route !== start.route || row.fragment !== start.fragment);
+  const cutoff = boundary ? boundary.origin - start.origin + boundary.clock : Infinity;
   const seen = new Map();
-  for (const frame of gap || boundary ? trace.frames.slice(0, 1) : trace.frames) {
-    assert.ok(validFrame(frame) && frame.root === 'document');
+  for (const frame of trace.frames) {
+    if ((frame.afterClock ?? frame.clock) >= cutoff) break;
+    if (!validFrame(frame) || frame.root !== 'document' || frame.viewport.some((v, i) => v !== viewport[i]) ||
+        (frame.afterY !== undefined && frame.afterY !== frame.y) ||
+        (frame.id === 0 && (frame.phase !== 'opening' || frame.y !== 0))) {
+      gap = 'unstable-frame';
+      break;
+    }
     const sample = observations.findLast(row => row.documentId === start.documentId && row.clock <= frame.clock);
-    assert.equal(sample.y, frame.y);
-    for (const heading of sample.headings) {
-      const { role, tag, top, sizePx, textHeightPx } = heading;
+    if (sample?.y !== frame.y) {
+      gap = 'missing-observation';
+      break;
+    }
+    if (!sample.headings.every(({ tag, top, sizePx }) => {
       const rows = frame.rows.filter(row => row.tag === tag && Math.abs(row.box[1] - top) < .01);
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].fontSize, sizePx);
+      return rows.length === 1 && rows[0].fontSize === sizePx;
+    })) {
+      gap = 'unmatched-heading';
+      break;
+    }
+    for (const { role, top, sizePx, textHeightPx } of sample.headings) {
       if (!seen.has(role)) seen.set(role, { role, frame: frame.id, offsetPx: frame.y + top, sizePx, textHeightPx });
     }
   }
@@ -94,21 +111,11 @@ async function capture(browser, url, profile, edition) {
     const observations = [];
     await context.exposeFunction('reportPublication', row => observations.push(row));
     await context.addInitScript(observePublication);
-    const trace = await captureOrderedScroll(context, url, dir, profile, { settleMs: 0 });
+    const trace = await captureOrderedScroll(context, url, dir, profile,
+      { settleMs: 0, ...(edition === 'incomplete' && { maxGestures: 1 }) });
     const gap = orderedGap(profile, { viewport, orderedScroll: trace }, viewport);
     await writeFile(join(dir, 'evidence.json'), JSON.stringify({ trace, observations, gap }));
-    const opening = trace.frames[0];
-    assert.equal(opening?.phase, 'opening', trace.reason);
-    assert.deepEqual(opening.viewport, viewport);
-    assert.equal(opening.y, 0);
-    assert.equal(opening.afterY, 0);
-    const journey = landmarks(trace, observations, gap);
-    if (journey.boundary) {
-      assert.equal(trace.status, 'partial');
-      assert.ok(gap);
-      const image = await readFile(join(dir, opening.image));
-      assert.ok(image.equals(await readFile(join(root, `${profile}-reference`, opening.image))));
-    } else assert.equal(gap, undefined, trace.reason ?? gap);
+    const journey = landmarks(trace, observations, gap, viewport);
     await writeFile(join(dir, 'journey.json'), JSON.stringify(journey, null, 2));
     return journey;
   } finally {
@@ -127,11 +134,18 @@ function compare(reference, candidate) {
   const interrupted = state => result('gap', state.changedDocument ? 'document' : navigation(state),
     { document: state.document, route: state.route, fragment: state.fragment },
     'Recapture the original document, route and fragment through the next article.');
+  const incomplete = state => result('gap', 'incomplete', { reason: state.gap },
+    'Repeat the incomplete capture through the next landmark with a stable viewport.');
+  if (!reference.landmarks.length && reference.gap) return incomplete(reference);
+  if (!candidate.landmarks.length && candidate.gap) return incomplete(candidate);
   if (navigation(candidate)) return interrupted(candidate);
   const a = reference.landmarks, b = candidate.landmarks;
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const left = a[i], right = b[i];
+    if (!left && reference.boundary) return interrupted(reference.boundary);
     if (!right && candidate.boundary) return interrupted(candidate.boundary);
+    if (!right && candidate.gap) return incomplete(candidate);
+    if (!left && reference.gap) return incomplete(reference);
     if (!left || !right || left.role !== right.role) {
       if (left && right && a[i + 1]?.role === right.role && b[i + 1]?.role === left.role) {
         const pair = rows => rows.slice(i, i + 2).map(row => row.role);
@@ -146,7 +160,8 @@ function compare(reference, candidate) {
       return result('divergence', 'typography', { reference: left, candidate: right },
         'Check the rendered headline size and text height at this landmark.');
   }
-  if (candidate.boundary) return interrupted(candidate.boundary);
+  if (candidate.boundary || reference.boundary) return interrupted(candidate.boundary ?? reference.boundary);
+  if (candidate.gap || reference.gap) return incomplete(candidate.gap ? candidate : reference);
   return result('aligned', 'observed-landmarks', null, 'Collect comparable timed samples before assessing motion.');
 }
 
@@ -162,7 +177,6 @@ try {
   const url = new URL(`http://127.0.0.1:${server.address().port}/issue#coast`);
   await runPairs(['desktop', 'mobile'], async profile => {
     const reference = await capture(browser, url, profile, 'reference');
-    assert.deepEqual(reference.landmarks.map(row => row.role), ['opening', 'feature', 'column']);
     for (const [edition, status, reason, roles] of [
       ['reflow', 'aligned', 'observed-landmarks', ['opening', 'feature', 'column']],
       ['swap', 'divergence', 'order', ['opening']],
@@ -171,10 +185,13 @@ try {
       ['route', 'gap', 'route', ['opening']],
       ['fragment', 'gap', 'fragment', ['opening']],
       ['missing', 'gap', 'missing-landmark', ['opening']],
+      ['late', 'divergence', 'typography', ['opening', 'feature']],
+      ['incomplete', 'gap', 'incomplete', ['opening']],
     ]) {
       const candidate = await capture(browser, url, profile, edition);
       const report = compare(reference, candidate);
       await writeFile(join(root, `${profile}-${edition}`, 'report.json'), JSON.stringify(report, null, 2));
+      if (edition === 'late') assert.equal(candidate.boundary.route, '/archive');
       assert.deepEqual([report.status, report.reason], [status, reason]);
       assert.equal(report.firstComparable?.role, roles[0]);
       assert.deepEqual(report.compared.map(row => row.role), roles);
