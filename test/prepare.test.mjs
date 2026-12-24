@@ -515,6 +515,12 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   ]);
   assert.match(opposite, /- desktop: .*crop: crop left \(observed\), crop right \(observed\), crop bottom \(inferred\);/);
   assert.match(opposite, /- desktop: .*lighting: soft light \(observed\);/);
+  const lateral = await reuseArt('lateral', [
+    reading('desktop', 'light-from-left'), reading('desktop', 'side-light', 'inferred'),
+    reading('mobile', 'soft-light'), reading('mobile', 'side-light'), reading('mobile', 'light-from-right', 'inferred'),
+  ]);
+  assert.match(lateral, /- desktop: .*lighting: side light \(inferred\), light from left \(observed\);/);
+  assert.match(lateral, /- mobile: .*lighting: soft light \(observed\), side light \(observed\), light from right \(inferred\);/);
   for (const [field, value] of fineDetails) {
     assert.ok(manifest.roles.details.hostPrompt.includes(value));
     assert.ok(spec.interpretations.some(item => item.field === field && item.value === value && item.state === 'initial'));
