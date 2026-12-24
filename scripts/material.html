@@ -20,7 +20,7 @@ if (!gl) {
     [gl.VERTEX_SHADER, 'attribute vec2 xy; void main(){ gl_Position=vec4(xy,0.,1.); }'],
     [gl.FRAGMENT_SHADER, `
       precision highp float;
-      uniform float size, offset, gloss, shadow;
+      uniform float size, offset, gloss, shadow, sheen;
       void main(){
         vec2 p = gl_FragCoord.xy / size * 2. - 1.;
         vec2 q = abs(p) - vec2(.62,.48);
@@ -31,6 +31,8 @@ if (!gl) {
           vec2 slope = normalize(max(q,.0001))*sign(p);
           vec3 n = normalize(vec3(slope*(1.-z),z));
           c = vec3(.42,.62,.75)*(.58+.45*dot(n,normalize(vec3(-.5,.8,.6))));
+          float rim = 1.-smoothstep(.0,.008,abs(p.y-.56));
+          c += sheen*.08*rim*(1.-smoothstep(.2,.55,abs(p.x)));
           if(length(p)<.385){
             c = vec3(.08,.18,.25) + .10*p.y;
             float band = abs(p.x+.42*p.y+.11-offset);
@@ -61,13 +63,16 @@ if (!gl) {
   set('size', canvas.width);
   set('gloss', variant === 'matte' ? 0 : 1);
   set('shadow', variant === 'flat' ? 0 : 1);
+  set('sheen', variant === 'finish' ? 1 : 0);
   function draw(offset) {
     set('offset', offset);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   draw(0);
-  canvas.onpointerenter = () => draw(.2);
-  canvas.onpointerleave = () => draw(0);
+  if (variant !== 'frozen') {
+    canvas.onpointerenter = () => draw(.2);
+    canvas.onpointerleave = () => draw(0);
+  }
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   document.title = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'WebGL';
 }

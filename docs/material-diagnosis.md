@@ -40,6 +40,38 @@ The independent check compares the pattern inside the opening canvas.
 An unverified result requires review. A match does not establish object
 identity, material finish, or pointer response.
 
+## Separate the finish from the pointer response
+
+Read each profile in `summary.json` separately. Compare the opening with
+the reference at the same viewport size. Then compare the pixel changes
+after pointer entry, while the pointer stays inside, and after it leaves.
+Use each scene's own opening as the starting point. A static difference
+on the bevel should not count as a moving reflection.
+
+| Scene | Opening | Pointer response |
+| --- | --- | --- |
+| `same` | Matches the reference | The highlight shifts, stays in place, and returns. |
+| `finish` | The bevel differs | The highlight follows the reference. |
+| `frozen` | Matches the reference | The highlight never moves. |
+| `matte` | The highlight is absent | No highlight moves. |
+| `flat` | The cast shadow is absent | The highlight follows the reference. |
+
+A frozen picture can match the final frame without showing a return.
+Check the transition as well as the endpoint. Keep the CLI result for
+`subjectPresence` separate. The fixture controls use known changes in
+one synthetic scene. They cannot classify arbitrary materials or verify
+touch input. All three profiles use a mouse.
+
+`still` compares the entire opening. `outside` counts changed pixels
+outside each named region. Check the bevel for `finish`, the inset for
+`matte`, and the shadow for `flat`. No pixel outside the intended region
+should change. The CLI can still report `unverified` for `matte` and `flat`.
+
+`deltas` compares signed RGB changes at each pixel. The finish control
+must match exactly. The shadow control accounts for the strip's 42%
+light transmission. Grayscale allows one level of rounding error. The
+empty fallback leaves the still and response unverified.
+
 ## Original VIS-09 observations
 
 The fixture shades a beveled solid and a circular inset in WebGL. An orange
