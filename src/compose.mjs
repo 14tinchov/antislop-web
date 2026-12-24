@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -71,6 +72,20 @@ async function assess(role, packet, file) {
   return { status, accepted, rejected };
 }
 
+async function matchesPacket(directory, expected, supplied) {
+  if (!expected.binding) return isDeepStrictEqual(supplied, expected);
+  const path = join(directory, expected.sheet);
+  let bytes;
+  try {
+    if (!(await lstat(path)).isFile()) return false;
+    bytes = await readFile(path);
+  } catch {
+    return false;
+  }
+  const sheetSha256 = createHash('sha256').update(bytes).digest('hex');
+  return isDeepStrictEqual(supplied, { ...expected, binding: { ...expected.binding, sheetSha256 } });
+}
+
 export async function assessResponses(directory, capture, measured, { packets, responses }) {
   const prepared = JSON.parse(await readFile(join(packets, 'packets.json'), 'utf8'));
   if (prepared?.version !== specialistVersion || !record(prepared.roles)) throw new Error('Invalid packet manifest. Run prepare again to generate version 2 packets.');
@@ -82,7 +97,7 @@ export async function assessResponses(directory, capture, measured, { packets, r
   const roles = JSON.parse(JSON.stringify(expected.packets.roles));
   for (const [role, packet] of Object.entries(roles)) {
     const supplied = prepared.roles[role];
-    const matches = isDeepStrictEqual(supplied, packet);
+    const matches = await matchesPacket(packets, packet, supplied);
     const decision = plan.roles[role];
     const result = !matches ? { status: 'unverified', reason: 'packet-mismatch' }
       : decision.status === 'skipped' ? { status: 'skipped', reason: decision.reason }

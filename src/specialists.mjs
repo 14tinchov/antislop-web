@@ -1,4 +1,5 @@
 import { journeyGuidance } from './scroll-journey.mjs';
+import { createHash } from 'node:crypto';
 import { lstat, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,6 +15,7 @@ import { navigationObservation } from './navigation-observation.mjs';
 import { navigationInstructions } from './editorial-state.mjs';
 
 const { PNG } = pngjs;
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export const specialistVersion = 2;
 export const specialistConfidences = Object.freeze(['observed', 'inferred']);
 const views = ['desktop', 'tablet', 'mobile'];
@@ -258,8 +260,17 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
       continue;
     }
     const sheet = `${role}.png`;
-    if (out) await writeFile(join(out, sheet), PNG.sync.write(compose(ids.map(name => ({ name, image: images.get(name) })))),
-      { mode: 0o600 });
+    if (role === 'art') {
+      packet.binding = { sources: ids.map(id => {
+        const { width, height, data } = images.get(id);
+        return { id, width, height, pixelsSha256: sha256(data) };
+      }) };
+    }
+    if (out) {
+      const bytes = PNG.sync.write(compose(ids.map(name => ({ name, image: images.get(name) }))));
+      await writeFile(join(out, sheet), bytes, { mode: 0o600 });
+      if (packet.binding) packet.binding.sheetSha256 = sha256(bytes);
+    }
     const scenes = heroPhase ? sequence.map(frame => ({ ...frame, profile: 'desktop', viewport: desktop.viewport })) : ids.map(id => {
       const [profile, ...state] = id.split('-');
       return { id, profile, viewport: capture.runs[profile].viewport, state: state.join('-') };
