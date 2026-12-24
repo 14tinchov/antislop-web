@@ -484,6 +484,37 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   for (const token of [...desktopArt, ...mobileArt, 'side-light']) assert.ok(manifest.roles.art.hostPrompt.includes(token), token);
   assert.deepEqual(manifest.roles.art.fields, ['typography', 'palette', 'media', 'surfaces']);
   const spec = JSON.parse(exported);
+  const reading = (profile, value, confidence = 'observed') => ({ role: 'art', field: 'media', profile, value, confidence });
+  const readings = [
+    reading('desktop', 'crop-bottom', 'inferred'), reading('desktop', 'crop-right'),
+    reading('desktop', 'soft-light'), reading('desktop', 'light-from-left', 'inferred'),
+    reading('mobile', 'contained'), reading('mobile', 'crop-left'),
+    reading('mobile', 'soft-light'), reading('mobile', 'hard-light'),
+  ];
+  const reuseArt = async (name, interpretations, ...flags) => {
+    const input = join(directory, `${name}.json`);
+    const out = join(directory, name);
+    const saved = JSON.stringify({ ...spec, interpretations });
+    await writeFile(input, saved);
+    await run('reuse', input, '--brief', business, '--out', out, ...flags);
+    assert.equal(await readFile(input, 'utf8'), saved);
+    const [prose, json] = (await readFile(join(out, 'prompt.md'), 'utf8')).split('```json');
+    assert.deepEqual(JSON.parse(json.split('```')[0]), JSON.parse(saved));
+    return prose.split('## Original asset brief')[1].split('##')[0];
+  };
+  const original = await reuseArt('edges', readings);
+  assert.equal(await reuseArt('stacked', readings, '--stack', 'HTML'), original);
+  const reordered = [reading('desktop', 'soft-light', 'inferred'), ...readings.slice().reverse(), readings[0]];
+  assert.equal(await reuseArt('reordered', reordered), original);
+  assert.match(original, /- desktop: .*crop: crop right \(observed\), crop bottom \(inferred\);/);
+  assert.match(original, /- desktop: .*lighting: soft light \(observed\), light from left \(inferred\);/);
+  assert.match(original, /- tablet: .*crop: unverified; .*lighting: unverified;/);
+  assert.match(original, /- mobile: .*crop: unverified; .*lighting: unverified;/);
+  const opposite = await reuseArt('opposite', [
+    ...readings, reading('desktop', 'crop-left'), reading('desktop', 'light-from-right'),
+  ]);
+  assert.match(opposite, /- desktop: .*crop: crop left \(observed\), crop right \(observed\), crop bottom \(inferred\);/);
+  assert.match(opposite, /- desktop: .*lighting: soft light \(observed\);/);
   for (const [field, value] of fineDetails) {
     assert.ok(manifest.roles.details.hostPrompt.includes(value));
     assert.ok(spec.interpretations.some(item => item.field === field && item.value === value && item.state === 'initial'));
