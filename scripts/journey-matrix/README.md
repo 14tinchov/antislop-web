@@ -244,3 +244,23 @@ the same final image after 2.4 seconds. The last handler activates after
 
 The script prints probe counts and the private workspace location.
 Do not share the workspace or its visual plan with the builder.
+
+## Find the first editorial divergence
+
+Pass the installed package directory to the local research script:
+
+```sh
+node scripts/journey-matrix/editorial-divergence.mjs "$package"
+```
+
+Open `<profile>-<edition>/report.json` in the private directory printed by
+the script. Read the desktop and mobile results separately. Start with the reflow control.
+The same article must still match after it moves down the page. Then check
+that swapping articles and changing a headline's font produce different findings.
+A different document must have no comparable opening. A route change,
+a fragment change, or a missing landmark must stop the comparison after
+the matching opening. Check `nextObservation` for the evidence still needed.
+
+The synthetic publication supplies stable landmarks. Frame IDs and scroll
+percentages cannot identify an article across captures. The diagnostic
+does not infer motion from a change in position.
