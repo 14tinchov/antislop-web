@@ -535,14 +535,14 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     assert.deepEqual(JSON.parse(json.split('```')[0]), JSON.parse(saved));
     return prose.split('## Original asset brief')[1].split('##')[0];
   };
-  const original = await reuseArt('edges', readings);
-  assert.equal(await reuseArt('stacked', readings, '--stack', 'HTML'), original);
+  const edgeBrief = await reuseArt('edges', readings);
+  assert.equal(await reuseArt('stacked', readings, '--stack', 'HTML'), edgeBrief);
   const reordered = [reading('desktop', 'soft-light', 'inferred'), ...readings.slice().reverse(), readings[0]];
-  assert.equal(await reuseArt('reordered', reordered), original);
-  assert.match(original, /- desktop: .*crop: crop right \(observed\), crop bottom \(inferred\);/);
-  assert.match(original, /- desktop: .*lighting: soft light \(observed\), light from left \(inferred\);/);
-  assert.match(original, /- tablet: .*crop: unverified; .*lighting: unverified;/);
-  assert.match(original, /- mobile: .*crop: unverified; .*lighting: unverified;/);
+  assert.equal(await reuseArt('reordered', reordered), edgeBrief);
+  assert.match(edgeBrief, /- desktop: .*crop: crop right \(observed\), crop bottom \(inferred\);/);
+  assert.match(edgeBrief, /- desktop: .*lighting: soft light \(observed\), light from left \(inferred\);/);
+  assert.match(edgeBrief, /- tablet: .*crop: unverified; .*lighting: unverified;/);
+  assert.match(edgeBrief, /- mobile: .*crop: unverified; .*lighting: unverified;/);
   const opposite = await reuseArt('opposite', [
     ...readings, reading('desktop', 'crop-left'), reading('desktop', 'light-from-right'),
     reading('mobile', 'side-light'), reading('mobile', 'light-from-left'), reading('mobile', 'light-from-right'),
