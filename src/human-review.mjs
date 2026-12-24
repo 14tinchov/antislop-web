@@ -22,21 +22,50 @@ const outcomes = {
   passed: 'Describe the match.',
   failed: 'Describe what differed.',
   unverified: 'Explain what you could not observe.',
-  'brief-change': 'Name the brief requirement and the intentional change.',
+  'brief-change': 'Set decisionId to the approved decision for this profile and criterion. Copy its change into note.',
 };
 
-export function worksheet(plan, binding) {
+const profiles = ['desktop', 'tablet', 'mobile'];
+const nonblank = value => typeof value === 'string' && value.trim().length > 0;
+
+function prepareReview(plan, binding) {
   if (plan?.version !== 1 || !Array.isArray(plan.checks) || !plan.checks.length)
     throw new Error('Expected a version 1 visual plan with checks');
+  const { review = {} } = plan;
+  if (!review || typeof review !== 'object' || Array.isArray(review) ||
+      Object.keys(review).some(key => !['requiredProfiles', 'decisions'].includes(key)))
+    throw new Error('Invalid review policy');
+  const { decisions = [], requiredProfiles = [...new Set([
+    ...Object.keys(plan.contexts ?? {}), ...plan.checks.map(c => c.profile),
+  ])] } = review;
+  if (!Array.isArray(requiredProfiles) || !requiredProfiles.length ||
+      new Set(requiredProfiles).size !== requiredProfiles.length || requiredProfiles.some(p => !profiles.includes(p)))
+    throw new Error('Expected unique known review profiles in requiredProfiles');
+
+  if (!Array.isArray(decisions)) throw new Error('Expected an array of review decisions');
+  const byId = new Map();
+  for (const decision of decisions) {
+    if (!nonblank(decision?.id) || typeof decision.approved !== 'boolean' ||
+        !profiles.includes(decision.profile) || typeof decision.criterion !== 'string' ||
+        !Object.hasOwn(criteria, decision.criterion) || !nonblank(decision.change))
+      throw new Error('Invalid review decision');
+    if (byId.has(decision.id)) throw new Error('Duplicate review decision id');
+    byId.set(decision.id, decision);
+  }
+
   const rows = [];
-  for (const profile of ['desktop', 'mobile']) {
+  for (const profile of requiredProfiles) {
     for (const [criterion, rule] of Object.entries(criteria)) {
       if (rule.profile && rule.profile !== profile) continue;
       if (['wheelReveal', 'pointerFollow'].includes(rule.phase) && !Object.hasOwn(plan.journeys ?? {}, rule.phase)) continue;
       rows.push({ profile, criterion, prompt: rule.prompt, status: 'pending', note: '' });
     }
   }
-  return { version: 1, binding, outcomes, rows };
+  return { sheet: { version: 1, binding, requiredProfiles: [...requiredProfiles], outcomes, rows }, decisions: byId };
+}
+
+export function worksheet(plan, binding) {
+  return prepareReview(plan, binding).sheet;
 }
 
 function readNotes(sheet, notes) {
@@ -54,6 +83,7 @@ function readNotes(sheet, notes) {
       throw new Error(`Invalid status or note for ${row.profile}/${row.criterion}`);
     row.status = status;
     row.note = note;
+    if (status === 'brief-change' && typeof input.decisionId === 'string') row.decisionId = input.decisionId;
   }
   return sheet.rows;
 }
@@ -79,20 +109,30 @@ function machineResult(report, { profile, criterion }) {
   return { status, counts, findings, excluded };
 }
 
-function reconcileRow(report, { profile, criterion, status, note }) {
+function reconcileRow(report, { profile, criterion, status, note, decisionId }, decisions) {
   const row = { profile, criterion, human: { status, note } };
-  if (status === 'pending') return { ...row, result: 'pending' };
+  if (status === 'pending') return { ...row, result: 'pending', blocking: true };
   const machine = machineResult(report, row);
+  if (status === 'brief-change') {
+    if (decisionId !== undefined) row.human.decisionId = decisionId;
+    const decision = decisions.get(decisionId);
+    const authorized = decision?.approved === true && decision.profile === profile &&
+      decision.criterion === criterion && decision.change === note;
+    return { ...row, machine, result: authorized ? 'brief-change' : 'unauthorized-change', blocking: !authorized };
+  }
   let result;
-  if (status === 'brief-change') result = 'brief-change';
+  if (status === 'failed' && ['unsupported', 'unverified'].includes(machine.status)) result = 'human-failed';
   else if (status === 'unverified' || machine.status === 'unverified') result = 'evidence-gap';
   else if (machine.status === 'unsupported') result = 'human-only';
   else result = status === machine.status ? 'agreement' : 'disagreement';
-  return { ...row, machine, result };
+  const blocking = status !== 'passed' || !['passed', 'unsupported'].includes(machine.status);
+  return { ...row, machine, result, blocking };
 }
 
 export function reconcile(plan, candidate, binding, notes) {
-  const rows = readNotes(worksheet(plan, binding), notes);
-  const report = rows.some(row => row.status !== 'pending') ? compareVisual(plan, candidate) : null;
-  return { version: 1, binding, rows: rows.map(row => reconcileRow(report, row)) };
+  const { sheet, decisions } = prepareReview(plan, binding);
+  const claims = readNotes(sheet, notes);
+  const report = claims.some(row => row.status !== 'pending') ? compareVisual(plan, candidate) : null;
+  const rows = claims.map(row => reconcileRow(report, row, decisions));
+  return { version: 1, binding, requiredProfiles: sheet.requiredProfiles, rows, blocking: rows.some(row => row.blocking) };
 }

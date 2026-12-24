@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { compareEntry, entryPlan } from '../src/entry-checks.mjs';
+import { reconcile, worksheet } from '../src/human-review.mjs';
 import { visualPlan } from '../src/visual-checks.mjs';
 
 function capture({ text = 100, visual = 400, distance = 40, duration = 200, id = 1, curve = t => t } = {}) {
@@ -107,6 +108,7 @@ test('private notes about a reversed entrance precede the automated verdict', as
   assert.ok(sheet.rows.every(row => row.status === 'pending'));
   const notes = ['--notes', 'blind/worksheet.json'];
   const blank = await review('blank', ...notes);
+  assert.equal(blank.blocking, true);
   assert.ok(blank.rows.every(row => row.result === 'pending' && !row.machine));
   const desktop = rows => Object.fromEntries(rows.filter(row => row.profile === 'desktop')
     .map(row => [row.criterion, row]));
@@ -123,7 +125,9 @@ test('private notes about a reversed entrance precede the automated verdict', as
   const original = await run('visual-check');
   const report = join(cwd, 'report.json');
   await writeFile(report, original);
-  const { rows } = await review('result', ...notes);
+  const { rows, blocking, requiredProfiles } = await review('result', ...notes);
+  assert.equal(blocking, true);
+  assert.deepEqual(requiredProfiles, ['desktop', 'tablet', 'mobile']);
   const result = desktop(rows);
   assert.equal(result.opening.result, 'agreement');
   assert.ok(result.opening.machine.findings.some(row => row.property === 'order' && row.status === 'failed'));
@@ -162,7 +166,9 @@ test('private notes about a reversed entrance precede the automated verdict', as
   limited.review.requiredProfiles = ['desktop'];
   await writeFile(planPath, JSON.stringify(limited));
   await assert.rejects(review('changed-scope', ...notes), /stale/i);
-  assert.deepEqual((await review('limited')).requiredProfiles, ['desktop']);
+  const scoped = await review('limited');
+  assert.deepEqual(scoped.requiredProfiles, ['desktop']);
+  assert.ok(scoped.rows.every(row => row.profile === 'desktop'));
   delete limited.review;
   await writeFile(planPath, JSON.stringify(limited));
   assert.deepEqual((await review('implicit')).requiredProfiles, ['desktop', 'tablet']);
@@ -178,6 +184,32 @@ test('private notes about a reversed entrance precede the automated verdict', as
   candidate.runs.desktop.background[1] = 'black';
   await save();
   await assert.rejects(review('changed-candidate', ...notes), /stale/i);
+});
+
+test('one unsupported human failure blocks an otherwise resolved review', () => {
+  const candidate = evidence('candidate');
+  const plan = visualPlan(evidence('source'));
+  const decisions = worksheet(plan, {}).rows.map(({ profile, criterion }) => ({
+    profile, criterion, id: criterion, approved: true, change: `Replace ${criterion}.`,
+  }));
+  plan.review = { decisions };
+  const notes = worksheet(plan, {});
+  for (const row of notes.rows) {
+    Object.assign(row, { status: 'brief-change', decisionId: row.criterion, note: `Replace ${row.criterion}.` });
+  }
+  const keyboard = notes.rows.find(row => row.criterion === 'keyboard-focus');
+  const review = () => reconcile(plan, candidate, {}, notes);
+  keyboard.status = 'passed';
+  assert.equal(review().blocking, false);
+  keyboard.status = 'failed';
+  assert.equal(review().blocking, true);
+  keyboard.status = 'brief-change';
+  const decision = decisions.find(d => d.id === keyboard.decisionId);
+  decision.approved = false;
+  assert.equal(review().blocking, true);
+  decision.approved = true;
+  decision.profile = 'mobile';
+  assert.equal(review().blocking, true);
 });
 
 test('moving a fade to a static text with the same role fails on both targets', () => {
