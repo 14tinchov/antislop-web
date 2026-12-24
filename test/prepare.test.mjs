@@ -394,6 +394,11 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   const sources = [...desktop.checkpoints, ...mobile.checkpoints];
   for (const frame of sources) await writeFile(join(directory, frame.screenshot), changed);
   await checkArt('changed-sources', 'unverified');
+  const replacement = join(directory, 'replacement');
+  await run('prepare', directory, '--out', replacement);
+  await writeFile(sheetPath, await readFile(join(replacement, manifest.roles.art.sheet)));
+  await checkArt('changed-together', 'unverified');
+  await writeFile(sheetPath, original);
   for (const frame of sources) await writeFile(join(directory, frame.screenshot), png);
   const unbound = structuredClone(manifest);
   delete unbound.roles.art.binding;
@@ -486,7 +491,7 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   await run('export-spec', directory, '--packets', packets, '--responses', directory, '--out', design);
   const file = join(design, 'portable-spec.json');
   const exported = await readFile(file, 'utf8');
-  const privateData = /Twin circles|desktop-initial|mobile-initial|desktop-hero|\.png|Rejected|evidenceIds|roadster|\bcar\b|slogan|soft-light|low-contrast/i;
+  const privateData = /Twin circles|desktop-initial|mobile-initial|desktop-hero|\.png|Rejected|evidenceIds|[a-f0-9]{64}|roadster|\bcar\b|slogan|soft-light|low-contrast/i;
   assert.doesNotMatch(exported, privateData);
   assert.match(exported, /fineTypography/);
   assert.match(exported, /typographicExit/);
