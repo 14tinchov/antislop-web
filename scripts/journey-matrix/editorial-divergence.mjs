@@ -19,6 +19,9 @@ console.error('Private evidence:', root);
 function publication(edition) {
   const feature = `<article><h2 data-role="feature">${edition === 'reflow' ? 'Salt marsh' : 'Tidal flats'}</h2></article>`;
   const column = '<section><h2 data-role="column">Field notes</h2></section>';
+  const middle = edition.startsWith('distant') ? '<section><h2 data-role="brief">Low tide</h2></section>' : '';
+  const articles = edition === 'swap' || edition === 'distant' ? column + middle + feature
+    : edition === 'missing' ? column : feature + middle + column;
   const destination = { route: '/archive#coast', fragment: '#inland', late: '/archive#coast' }[edition];
   return `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -34,7 +37,7 @@ function publication(edition) {
     </style>
     <main data-issue="${edition === 'document' ? 'other-issue' : 'coastal-review'}">
       <header><h1 data-role="opening">The coast</h1></header>
-      ${edition === 'swap' ? column + feature : edition === 'missing' ? column : feature + column}
+      ${articles}
     </main>
     ${destination ? `<script>addEventListener('scroll', function navigate() {
       if (scrollY < innerHeight * ${edition === 'late' ? .45 : 0}) return;
@@ -167,9 +170,10 @@ function compare(reference, candidate) {
     if (!right && candidate.gap) return incomplete(candidate);
     if (!left && reference.gap) return incomplete(reference);
     if (!left || !right || left.role !== right.role) {
-      if (left && right && a[i + 1]?.role === right.role && b[i + 1]?.role === left.role) {
-        const pair = rows => rows.slice(i, i + 2).map(row => row.role);
-        return result('divergence', 'order', { reference: pair(a), candidate: pair(b) },
+      const expected = a.slice(i).map(row => row.role);
+      const observed = b.slice(i).map(row => row.role);
+      if (expected.includes(right?.role) && observed.includes(left?.role)) {
+        return result('divergence', 'order', { reference: expected, candidate: observed },
           'Check the order of the two observed sections before comparing type.');
       }
       return result('gap', 'missing-landmark', { reference: left?.role, candidate: right?.role },
@@ -200,6 +204,7 @@ try {
     for (const [edition, status, reason, roles] of [
       ['reflow', 'aligned', 'observed-landmarks', ['opening', 'feature', 'column']],
       ['swap', 'divergence', 'order', ['opening']],
+      ['distant', 'divergence', 'order', ['opening']],
       ['type', 'divergence', 'typography', ['opening', 'feature']],
       ['weight', 'divergence', 'typography', ['opening', 'feature']],
       ['document', 'gap', 'document', []],
@@ -211,8 +216,10 @@ try {
       ['incomplete', 'gap', 'incomplete', ['opening']],
     ]) {
       const candidate = await capture(browser, url, profile, edition);
-      const baseline = edition === 'unresolved' ? await capture(browser, url, profile, 'unresolved-reference') : reference;
+      const baseline = ['unresolved', 'distant'].includes(edition)
+        ? await capture(browser, url, profile, `${edition}-reference`) : reference;
       const report = compare(baseline, candidate);
+      if (edition === 'distant') assert.deepEqual(report.at.candidate, ['column', 'brief', 'feature']);
       if (edition === 'unresolved') assert.equal(report.at.role, 'feature');
       if (edition === 'weight') assert.deepEqual([report.at.reference.type.weight, report.at.candidate.type.weight], ['700', '400']);
       await writeFile(join(root, `${profile}-${edition}`, 'report.json'), JSON.stringify(report, null, 2));

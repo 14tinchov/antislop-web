@@ -257,6 +257,8 @@ Open `<profile>-<edition>/report.json` in the private directory printed by
 the script. Read the desktop and mobile results separately. Start with the reflow control.
 The same article must still match after it moves down the page. Then check
 that swapping articles and changing a headline's font produce different findings.
+The `distant` case swaps two articles around a third section. Both displaced
+roles must be observed before the diagnostic reports an order change.
 A different document must have no comparable opening. A route change,
 a fragment change, or a missing landmark must stop the comparison after
 the matching opening. Check `nextObservation` for the evidence still needed.
