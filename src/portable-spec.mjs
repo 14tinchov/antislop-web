@@ -2,6 +2,7 @@ import { scrollChecksum } from './capture-scope.mjs';
 import { validLayerPaths } from './layer-paths.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { portableReveal } from './wheel-reveal.mjs';
+import { portablePointer } from './pointer-follow.mjs';
 
 const profiles = ['desktop', 'tablet', 'mobile'];
 const typeRoles = ['display', 'heading', 'body', 'control'];
@@ -217,6 +218,8 @@ function projectProfile(run, architecture, name) {
   if (ambient) result.ambient = ambient;
   const reveal = name === 'desktop' && portableReveal(run.wheelReveal);
   if (reveal) result.wheelReveal = reveal;
+  const pointer = name === 'desktop' && portablePointer(run.pointerFollow);
+  if (pointer) result.pointerFollow = pointer;
   if (journey?.status === 'observed') {
     result.scroll = journey.tracks.map(({ role, intervals }) => ({
       role, state: 'scroll', input: journey.inputMethod, unit: 'px',
@@ -299,11 +302,13 @@ function validScroll(track) {
 
 function validProfile([name, run]) {
   if (run?.status === 'unavailable') return only(run, ['status']);
-  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'layerPaths', 'ambient', 'wheelReveal', 'lettering']) && run.status === 'observed' &&
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'layerPaths', 'ambient', 'wheelReveal', 'pointerFollow', 'lettering']) && run.status === 'observed' &&
     only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
     Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&
     (!('lettering' in run) || (record(run.lettering) && isDeepStrictEqual(run.lettering, portableLettering(run.lettering)))) &&
     (!('ambient' in run) || (name === 'desktop' && record(run.ambient) && isDeepStrictEqual(run.ambient, ambientRole(run.ambient)))) &&
+    (!('pointerFollow' in run) || (name === 'desktop' && record(run.pointerFollow) &&
+      isDeepStrictEqual(run.pointerFollow, portablePointer(run.pointerFollow)))) &&
     (!('wheelReveal' in run) || (name === 'desktop' && record(run.wheelReveal) &&
       isDeepStrictEqual(run.wheelReveal, portableReveal(run.wheelReveal)))) &&
     (!('scroll' in run) || (Array.isArray(run.scroll) && run.scroll.length > 0 &&

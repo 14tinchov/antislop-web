@@ -27,6 +27,7 @@ const usage = `Usage:
 
   extract and compare accept --screenshot-timeout-ms <8000-120000>, --gesture-frames, --wheel-reveal and --mobile-opening.
   --wheel-reveal permits three extra desktop visits to check a fixed opening panel.
+  --pointer-follow permits three extra desktop visits to compare parked and moving pointer paths over artwork.
   --mobile-opening permits one extra mobile visit for timed entry screenshots, without scroll, video or retries.
   This adds capture time and private PNG storage. It does not record a scroll journey.
   Up to seven fading targets get two in-memory screenshots each, hidden and restored.
@@ -254,6 +255,7 @@ async function main() {
       plan: { type: 'string' }, notes: { type: 'string' }, holdout: { type: 'string' }, checks: { type: 'string' }, agents: { type: 'boolean' }, 'media-layers': { type: 'boolean' },
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
       'wheel-reveal': { type: 'boolean' }, 'mobile-opening': { type: 'boolean' },
+      'pointer-follow': { type: 'boolean' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
       resume: { type: 'string' }, viewport: { type: 'string', multiple: true }, 'opening-attempts': { type: 'string', multiple: true },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
@@ -269,7 +271,7 @@ async function main() {
         tokens.filter(({ kind }) => kind === 'option').length !== (values.notes ? 3 : 2)) throw new Error(usage);
     return console.log(await humanReview(input, values));
   }
-  if ((values['full-scroll'] || values['wheel-reveal'] || values['mobile-opening']) && !['extract', 'compare'].includes(command)) throw new Error(usage);
+  if ((values['full-scroll'] || values['wheel-reveal'] || values['mobile-opening'] || values['pointer-follow']) && !['extract', 'compare'].includes(command)) throw new Error(usage);
   if (values.holdout !== undefined && (command !== 'visual-plan' || !values.holdout.trim())) throw new Error(usage);
   const handoff = values.stack !== undefined || values.asset !== undefined;
   if (handoff && command !== 'reuse') throw new Error(usage);
@@ -370,6 +372,7 @@ async function main() {
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
     ...(values['mobile-opening'] && { mobileOpening: true }),
     screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
+    pointerFollow: values['pointer-follow'] === true,
     gestureFrames: values['gesture-frames'] === true, wheelReveal: values['wheel-reveal'] === true };
   const attempt = reference ? null : await startAttempt(target.href, values.out, options, values.resume, values.viewport?.[0]);
   const evidence = await capture(target, values.out, attempt?.options ?? options, attempt);

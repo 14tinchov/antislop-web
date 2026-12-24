@@ -245,6 +245,25 @@ With an independent `--holdout`, `visual-check` reports the trigger,
 painted panel response, and document travel separately under `wheelReveal`
 in `journeys`. These checks do not establish a path or journey completion.
 
+### Check artwork that follows the pointer
+
+With permission for three extra desktop visits, add `--pointer-follow` to
+`extract` and each `compare`. Repeat the flag when you resume the capture.
+One visit parks the pointer. Two move it from the artwork center toward
+the right edge, pause, return to the center, pause again, and leave.
+The probe does not click or drag.
+
+Read `profiles.desktop.pointerFollow` in `coverage`. The probe measures
+horizontal movement of a visible artwork element at fixed scroll. It can
+miss motion drawn inside a stationary canvas. If the page scrolls or no
+artwork qualifies, the prompt omits the effect. Touch remains unverified.
+
+Reserve a separate capture with `visual-plan --holdout`. In `visual-check`,
+read the `pointerFollow` rows under `journeys`. Check the trigger, region,
+direction, and delay separately. Compare recovery and exit only when both
+reference captures show them. Delay means the artwork continued to move
+after the first sample. It does not establish an exact easing curve.
+
 ### Verify an ordered scroll
 
 In the development build, add `--full-scroll` only with permission for

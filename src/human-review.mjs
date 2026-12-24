@@ -14,6 +14,7 @@ const criteria = {
   gestures: { profile: 'mobile', prompt: 'Try permitted taps and swipes. Describe feedback and recovery.' },
   'art-direction': { state: 'initial', prompt: 'Compare framing, crop, lighting, perspective and visual weight. Only crop position is measured here.' },
   'wheel-reveal': { phase: 'wheelReveal', profile: 'desktop', prompt: 'If permitted, compare the opening at rest and after one wheel input.' },
+  'pointer-follow': { phase: 'pointerFollow', profile: 'desktop', prompt: 'Compare artwork at rest, on movement to the right edge, on return to center and after exit.' },
 };
 
 const outcomes = {
@@ -31,7 +32,7 @@ export function worksheet(plan, binding) {
   for (const profile of ['desktop', 'mobile']) {
     for (const [criterion, rule] of Object.entries(criteria)) {
       if (rule.profile && rule.profile !== profile) continue;
-      if (rule.phase === 'wheelReveal' && !Object.hasOwn(plan.journeys ?? {}, 'wheelReveal')) continue;
+      if (['wheelReveal', 'pointerFollow'].includes(rule.phase) && !Object.hasOwn(plan.journeys ?? {}, rule.phase)) continue;
       rows.push({ profile, criterion, prompt: rule.prompt, status: 'pending', note: '' });
     }
   }

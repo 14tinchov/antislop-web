@@ -52,6 +52,8 @@
     "src/ordered-scroll.mjs",
     "src/painted-text-contrast.mjs",
     "src/painted-trajectory.mjs",
+    "src/pointer-follow.mjs",
+    "src/pointer-follow-probe.mjs",
     "src/portable-detail-contract.mjs",
     "src/portable-role-trajectories.mjs",
     "src/portable-scroll-translation.mjs",

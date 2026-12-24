@@ -9,6 +9,7 @@ import { openingSequence } from './opening-sequence.mjs';
 import { journeyGuidance } from './scroll-journey.mjs';
 import { ambientObservation, ambientRole, portableLettering } from './portable-spec.mjs';
 import { classifyWheelReveal, portableReveal, revealInstructions } from './wheel-reveal.mjs';
+import { classifyPointer, portablePointer, pointerInstructions } from './pointer-follow.mjs';
 
 const profileNames = ['desktop', 'tablet', 'mobile'];
 const roles = ['display', 'heading', 'body', 'control'];
@@ -138,6 +139,8 @@ export function fingerprint(evidence) {
   const profiles = Object.fromEntries(profileNames.map(name => [name, profile(evidence.runs[name], name, identify)]));
   const reveal = portableReveal(classifyWheelReveal(evidence));
   if (reveal) profiles.desktop.motion.wheelReveal = reveal;
+  const pointer = portablePointer(classifyPointer(evidence));
+  if (pointer) profiles.desktop.motion.pointerFollow = pointer;
   for (const name of profileNames) {
     const { layout } = profiles[name];
     if (!layout) continue;
@@ -164,6 +167,7 @@ export function portableBrief(measured) {
     if (run.status !== 'observed') return [name, { status: 'unavailable' }];
     const ambient = name === 'desktop' && ambientRole(run.motion.ambient);
     const wheelReveal = name === 'desktop' && portableReveal(run.motion.wheelReveal);
+    const pointerFollow = name === 'desktop' && portablePointer(run.motion.pointerFollow);
     const typography = Object.fromEntries(Object.entries(run.typography).map(([role, { styles }]) =>
       [role, styles.flatMap(({ count, family, paints, ...style }) => {
         const safeFamily = /^[\p{L}\p{M}\p{N} _-]{1,80}$/u.test(family) ? family : 'unspecified';
@@ -182,6 +186,7 @@ export function portableBrief(measured) {
       ...(run.motion.openingSequence && { openingSequence: run.motion.openingSequence }),
       ...(ambient && { ambient }),
       ...(wheelReveal && { wheelReveal }),
+      ...(pointerFollow && { pointerFollow }),
       ...(run.motion.openingTiming?.length && { declaredOpeningTiming: run.motion.openingTiming }),
       ...(run.videos?.length && { videos: run.videos }),
       ...(run.videoScenes?.length && { videoScenes: run.videoScenes }),
@@ -313,6 +318,7 @@ export function promptFor(brief) {
     ...styleInstructions,
     ...openingInstructions(brief.profiles),
     ...revealInstructions(brief.profiles),
+    ...pointerInstructions(brief.profiles),
     ...journeyGuidance(Object.values(brief.orderedScroll ?? {})),
     ...(Object.values(brief.profiles).some(run => run.declaredOpeningTiming?.length) ? [
       'declaredOpeningTiming describes effects the browser exposed on arrival. Use the timings and curves as guidance, not as measurements of the visible start, end or duration of the opening. A duration in milliseconds cannot reproduce a scroll timeline.',

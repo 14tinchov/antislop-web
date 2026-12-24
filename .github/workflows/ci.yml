@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ['1/2', '2/2', tarball, automatic, ordered, wheel]
+        check: ['1/2', '2/2', tarball, automatic, ordered, wheel, pointer]
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
@@ -49,6 +49,9 @@ jobs:
       - name: Verify wheel reveals through the installed CLI
         if: matrix.check == 'wheel'
         run: node scripts/journey-matrix/wheel-reveal.mjs "$package"
+      - name: Verify pointer response through the installed CLI
+        if: matrix.check == 'pointer'
+        run: node scripts/journey-matrix/pointer-follow.mjs "$package"
       - name: Check the installed tarball and verify the example prompt
         if: matrix.check == 'tarball'
         run: |

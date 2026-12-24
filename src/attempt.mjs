@@ -13,7 +13,7 @@ import { fingerprint, portableBrief, promptFor } from './style.mjs';
 import { matchedTrials } from './wheel-reveal.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
-const optionalModes = ['wheelReveal', 'mobileOpening'];
+const optionalModes = ['wheelReveal', 'mobileOpening', 'pointerFollow'];
 const names = Object.keys(defaultProfiles);
 const derivedFiles = ['evidence.json.gz', 'style.json', 'motion-grammar.json', 'brief.json', 'prompt.md'];
 const privateFile = { mode: 0o600, flag: 'wx' };
@@ -101,6 +101,7 @@ function validate(manifest, target, requested) {
 function profileSettings(name, options) {
   const keys = ['channel', 'settleMs', 'screenshotTimeoutMs', ...(name === 'tablet' ? [] : modes)];
   if (name === 'mobile' && options.mobileOpening) keys.push('mobileOpening');
+  if (name === 'desktop' && options.pointerFollow) keys.push('pointerFollow');
   return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
 }
 
