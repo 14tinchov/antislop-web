@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { chromium } from 'playwright';
 import { workspace } from './packages.mjs';
 import { runPairs } from './run-pairs.mjs';
@@ -27,7 +28,9 @@ function publication(edition) {
       article,section{height:45vh}
       h1,h2{padding:4vh 12px;font:700 32px/52px sans-serif}
       ${['type', 'late'].includes(edition) ? '[data-role="feature"]{font-size:44px}' : ''}
-      ${edition === 'missing' || destination ? '[data-role="column"]{font-size:44px}' : ''}
+      ${edition === 'weight' ? '[data-role="feature"]{font-weight:400}' : ''}
+      ${edition.startsWith('unresolved') ? '[data-role="feature"]{pointer-events:none}' : ''}
+      ${['missing', 'unresolved'].includes(edition) || destination ? '[data-role="column"]{font-size:44px}' : ''}
     </style>
     <main data-issue="${edition === 'document' ? 'other-issue' : 'coastal-review'}">
       <header><h1 data-role="opening">The coast</h1></header>
@@ -43,17 +46,22 @@ function publication(edition) {
 function observePublication() {
   const documentId = crypto.randomUUID();
   function report() {
-    const headings = [];
+    const headings = [], expected = [];
     for (const el of document.querySelectorAll('h1,h2')) {
       const { top, bottom, x, width } = el.getBoundingClientRect();
+      expected.push({ role: el.dataset.role, top });
       if (top < 0 || bottom > innerHeight || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
           !el.contains(document.elementFromPoint(x + width / 2, (top + bottom) / 2))) continue;
       const text = document.createRange();
       text.selectNodeContents(el);
+      const style = getComputedStyle(el);
       headings.push({ role: el.dataset.role, tag: el.localName, top,
-        sizePx: parseFloat(getComputedStyle(el).fontSize), textHeightPx: text.getBoundingClientRect().height });
+        sizePx: parseFloat(style.fontSize), textHeightPx: text.getBoundingClientRect().height,
+        type: { weight: style.fontWeight, family: style.fontFamily, style: style.fontStyle,
+          tracking: style.letterSpacing, lineHeight: style.lineHeight } });
     }
     window.reportPublication({ documentId, document: document.querySelector('main').dataset.issue,
+      roles: expected.sort((a, b) => a.top - b.top).map(row => row.role),
       route: location.pathname + location.search, fragment: location.hash, y: scrollY,
       origin: performance.timeOrigin, clock: performance.now(), headings: headings.sort((a, b) => a.top - b.top) });
   }
@@ -90,12 +98,22 @@ function landmarks(trace, observations, gap, viewport) {
       gap = 'unmatched-heading';
       break;
     }
-    for (const { role, top, sizePx, textHeightPx } of sample.headings) {
-      if (!seen.has(role)) seen.set(role, { role, frame: frame.id, offsetPx: frame.y + top, sizePx, textHeightPx });
+    for (const { role, top, sizePx, textHeightPx, type } of sample.headings) {
+      if (!seen.has(role)) seen.set(role, { role, frame: frame.id, offsetPx: frame.y + top, sizePx, textHeightPx, type });
     }
   }
-  const { document, route, fragment } = start;
-  return { document, route, fragment, landmarks: [...seen.values()], gap,
+  const { document, route, fragment, roles } = start;
+  const landmarks = [];
+  let unresolved;
+  for (const role of roles) {
+    if (!role || !seen.has(role) || roles.indexOf(role) !== roles.lastIndexOf(role)) {
+      gap ??= 'unresolved-landmark';
+      unresolved = role;
+      break;
+    }
+    landmarks.push(seen.get(role));
+  }
+  return { document, route, fragment, landmarks, gap, unresolved,
     boundary: boundary && { document: boundary.document, route: boundary.route, fragment: boundary.fragment,
       changedDocument: boundary.documentId !== start.documentId } };
 }
@@ -134,8 +152,10 @@ function compare(reference, candidate) {
   const interrupted = state => result('gap', state.changedDocument ? 'document' : navigation(state),
     { document: state.document, route: state.route, fragment: state.fragment },
     'Recapture the original document, route and fragment through the next article.');
-  const incomplete = state => result('gap', 'incomplete', { reason: state.gap },
-    'Repeat the incomplete capture through the next landmark with a stable viewport.');
+  const incomplete = state => state.gap === 'unresolved-landmark'
+    ? result('gap', state.gap, { role: state.unresolved }, 'Verify the next unique heading before comparing later sections.')
+    : result('gap', 'incomplete', { reason: state.gap },
+      'Repeat the incomplete capture through the next landmark with a stable viewport.');
   if (!reference.landmarks.length && reference.gap) return incomplete(reference);
   if (!candidate.landmarks.length && candidate.gap) return incomplete(candidate);
   if (navigation(candidate)) return interrupted(candidate);
@@ -156,9 +176,9 @@ function compare(reference, candidate) {
         'Observe the missing landmark before comparing later sections.');
     }
     compared.push({ role: left.role, frames: [left.frame, right.frame], offsetsPx: [left.offsetPx, right.offsetPx] });
-    if (left.sizePx !== right.sizePx || left.textHeightPx !== right.textHeightPx)
+    if (left.sizePx !== right.sizePx || left.textHeightPx !== right.textHeightPx || !isDeepStrictEqual(left.type, right.type))
       return result('divergence', 'typography', { reference: left, candidate: right },
-        'Check the rendered headline size and text height at this landmark.');
+        'Check the computed headline styles and measured text height at this landmark.');
   }
   if (candidate.boundary || reference.boundary) return interrupted(candidate.boundary ?? reference.boundary);
   if (candidate.gap || reference.gap) return incomplete(candidate.gap ? candidate : reference);
@@ -181,15 +201,20 @@ try {
       ['reflow', 'aligned', 'observed-landmarks', ['opening', 'feature', 'column']],
       ['swap', 'divergence', 'order', ['opening']],
       ['type', 'divergence', 'typography', ['opening', 'feature']],
+      ['weight', 'divergence', 'typography', ['opening', 'feature']],
       ['document', 'gap', 'document', []],
       ['route', 'gap', 'route', ['opening']],
       ['fragment', 'gap', 'fragment', ['opening']],
       ['missing', 'gap', 'missing-landmark', ['opening']],
+      ['unresolved', 'gap', 'unresolved-landmark', ['opening']],
       ['late', 'divergence', 'typography', ['opening', 'feature']],
       ['incomplete', 'gap', 'incomplete', ['opening']],
     ]) {
       const candidate = await capture(browser, url, profile, edition);
-      const report = compare(reference, candidate);
+      const baseline = edition === 'unresolved' ? await capture(browser, url, profile, 'unresolved-reference') : reference;
+      const report = compare(baseline, candidate);
+      if (edition === 'unresolved') assert.equal(report.at.role, 'feature');
+      if (edition === 'weight') assert.deepEqual([report.at.reference.type.weight, report.at.candidate.type.weight], ['700', '400']);
       await writeFile(join(root, `${profile}-${edition}`, 'report.json'), JSON.stringify(report, null, 2));
       if (edition === 'late') assert.equal(candidate.boundary.route, '/archive');
       assert.deepEqual([report.status, report.reason], [status, reason]);

@@ -264,6 +264,8 @@ the matching opening. Check `nextObservation` for the evidence still needed.
 The `late` case changes the headline before navigation. The earlier
 typography finding takes precedence over the route change. The `incomplete`
 case limits the capture to one gesture. Its report must show a gap.
+In `unresolved`, both visits lack a confirmed middle heading. The report
+must stop there before it reaches a later change in type.
 
 The synthetic publication supplies stable landmarks. Frame IDs and scroll
 percentages cannot identify an article across captures. The diagnostic
