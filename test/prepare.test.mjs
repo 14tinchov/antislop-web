@@ -609,6 +609,49 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   await assert.rejects(run('reuse', bad, '--brief', business, '--out', join(directory, 'unsafe')), /Invalid portable spec/);
 });
 
+test('reuse briefs the builder only for measured opening media when art readings are missing', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'opening-art-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const desktop = { viewport: [800, 600], layout: { roles: { media: { box: [400, 0, 400, 300] } } } };
+  const profiles = { desktop, tablet: { status: 'unavailable' },
+    mobile: { viewport: [360, 640], layout: { roles: { headline: { box: [0, 0, 360, 80] } } } } };
+  const reuse = async (name, brief, ...flags) => {
+    const spec = buildSpec({ version: 1, profiles });
+    await writeFile(join(directory, 'design.json'), JSON.stringify(spec));
+    await writeFile(join(directory, 'brief.txt'), brief);
+    await promisify(execFile)(process.execPath, [cli, 'reuse', 'design.json', '--brief', 'brief.txt', '--out', name, ...flags],
+      { cwd: directory, env: { PATH: directory } });
+    const [instructions, design, business] = (await readFile(join(directory, name, 'prompt.md'), 'utf8')).split('```json');
+    assert.deepEqual(JSON.parse(design.split('```')[0]), spec);
+    assert.deepEqual(JSON.parse(business.split('```')[0]), { brief });
+    return instructions;
+  };
+  const task = await reuse('prompt', 'Launch a fictional watch.');
+  assert.match(task, /## Original asset brief/);
+  assert.match(task, /no .*file.*create original artwork.*fictional subject.*business brief/i);
+  assert.match(task, /measured.*box.*text/i);
+  const desktopTask = task.split('\n').find(line => line.startsWith('- desktop:'));
+  for (const trait of ['framing', 'crop', 'perspective', 'lighting', 'painted scale', 'contrast', 'text clearance']) {
+    assert.ok(desktopTask?.includes(`${trait}: unverified`), trait);
+  }
+  assert.doesNotMatch(task, /- (mobile|tablet):|## Opening video/);
+  const stacked = await reuse('build', 'Require a real photo or a clip of our watch.', '--stack', 'HTML');
+  assert.equal(stacked, task);
+  assert.match(stacked, /real photo or .*clip.*request.*authorized/i);
+  assert.match(stacked, /do not .*substitute a still/i);
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'build/build.json'))), { stack: 'HTML', prompt: 'prompt.md', assets: [] });
+  const supplied = await reuse('supplied', 'Show our watch.', '--stack', 'HTML', '--asset', 'watch.png');
+  assert.match(supplied, /use supplied.*authorized media first/i);
+  desktop.layout.roles.media.kind = 'video';
+  const clip = await reuse('video', 'Launch a fictional watch.');
+  assert.match(clip, /request an authorized local clip/i);
+  assert.doesNotMatch(clip, /## Original asset brief|create original artwork/i);
+  desktop.layout.roles.media = { candidates: 2 };
+  assert.doesNotMatch(await reuse('no-box', 'Launch a fictional watch.'), /## Original asset brief/);
+  delete desktop.layout.roles.media;
+  assert.doesNotMatch(await reuse('text', 'Launch a fictional watch.', '--stack', 'HTML'), /## Original asset brief|create original artwork/i);
+});
+
 test('only a unique, independent opening video requests a clip in basic and enriched handoffs', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'video-handoff-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

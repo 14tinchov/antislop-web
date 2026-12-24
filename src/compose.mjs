@@ -218,7 +218,19 @@ function artTrace(findings, blocked, result, profiles) {
 
 function assetBrief(spec) {
   const media = resolveMedia(spec);
-  if (!media.length) return [];
+  if (!media.length) {
+    const profiles = Object.keys(spec.profiles).filter(profile => spec.profiles[profile].measurements?.some(
+      row => row.role === 'media' && row.state === 'initial' && row.properties.box && row.properties.kind?.value !== 'video'));
+    if (!profiles.length) return [];
+    const unknowns = Object.keys(mediaTraits).map(trait => `${trait}: unverified`).join('; ');
+    return [
+      '', '## Original asset brief', '',
+      'Use supplied, authorized media first. If a required real photo or clip is missing, request an authorized file of the subject in the business brief for the measured opening sizes. Do not fabricate it or substitute a still.',
+      'If no file is supplied and no real photo or clip is required, create original artwork for the fictional subject or illustration requested in the business brief. Choose a distinctive silhouette and focal point. Fit the composition to the measured opening media box in each listed profile. Check the crop, contrast and text legibility at each size.',
+      'The box does not establish the medium or the appearance of the subject. Report your art choices separately from the measurements.', '',
+      ...profiles.map(profile => `- ${profile}: ${unknowns}.`),
+    ];
+  }
   return [
     '', '## Original asset brief', '',
     'Use the subject from the new business brief for the main opening artwork. Create original artwork or select authorized media. Match the scale of the painted subject, not its container. Leave the indicated space clear for text.',
