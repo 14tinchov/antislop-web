@@ -529,7 +529,25 @@ Missing channels do not establish that the page was static.
 The export keeps generic font categories and supported CSS measurements.
 It converts recognized findings such as "Fine strokes" to fixed labels.
 It omits other prose, custom font names, citations, source copy and assets.
-Use the private audit from `compose` to inspect the original findings.
+To trace an art finding, run `compose` with the same extraction, packets,
+and responses. Open `roles.art.trace` in the private `audit.json`. Match
+each row's zero-based `index` to `findings` in `art.json`. Compare `counts`
+with the number of proposals. If the response is unreadable, check the
+role's `reason` instead.
+
+The trace predicts what the same inputs produce with this engine. It cannot
+verify a later edit to the exported design. Check `stage` and `reason`:
+
+- `withheld` means the engine could not assess the proposal. For
+  `packet-mismatch`, prepare the evidence again and review the new sheet.
+- `rejected` means the proposal failed a check such as citation or profile.
+- `unsupported` means the direct prompt accepts the observation but the
+  portable format cannot express it. This includes surface and palette prose.
+- `retained` means the observation reaches the reused prompt.
+- `merged` points to the duplicate that supplies the asset brief via `into`.
+- `disputed` marks a possible measurement conflict or conflicting media
+  labels. At the reuse stage, the labels remain in the embedded specification
+  but the asset brief omits them.
 
 For fine details, use a label from the `details` host packet. For example,
 use `smallControls` with `thin-progress-indicator-below-header` only when
