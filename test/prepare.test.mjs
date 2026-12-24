@@ -512,9 +512,11 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.match(original, /- mobile: .*crop: unverified; .*lighting: unverified;/);
   const opposite = await reuseArt('opposite', [
     ...readings, reading('desktop', 'crop-left'), reading('desktop', 'light-from-right'),
+    reading('mobile', 'side-light'), reading('mobile', 'light-from-left'), reading('mobile', 'light-from-right'),
   ]);
   assert.match(opposite, /- desktop: .*crop: crop left \(observed\), crop right \(observed\), crop bottom \(inferred\);/);
   assert.match(opposite, /- desktop: .*lighting: soft light \(observed\);/);
+  assert.match(opposite, /- mobile: .*lighting: side light \(observed\);/);
   const lateral = await reuseArt('lateral', [
     reading('desktop', 'light-from-left'), reading('desktop', 'side-light', 'inferred'),
     reading('mobile', 'soft-light'), reading('mobile', 'side-light'), reading('mobile', 'light-from-right', 'inferred'),

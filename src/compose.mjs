@@ -138,7 +138,11 @@ function assetBrief({ profiles, interpretations }) {
           const softness = ['soft-light', 'hard-light'];
           const quality = matches.filter(label => softness.includes(label));
           const direction = matches.filter(label => !softness.includes(label));
-          values = [quality, direction].filter(group => group.length === 1).flat();
+          const lateral = direction.every(label => ['side-light', 'light-from-left', 'light-from-right'].includes(label));
+          const groups = lateral && direction.includes('side-light')
+            ? [quality, ['side-light'], direction.filter(label => label !== 'side-light')]
+            : [quality, direction];
+          values = groups.filter(group => group.length === 1).flat();
         } else if (matches.length > 1 && (trait !== 'crop' || matches.includes('contained'))) {
           values = [];
         }
