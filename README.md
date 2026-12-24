@@ -706,21 +706,46 @@ Use the saved plan and candidate from the previous section. Keep the automated
 report out of the reviewer's session. Both commands run offline without a
 browser or model. Choose a new private directory for each output.
 
+Before you freeze the plan, check the review scope. By default the worksheet
+uses the profiles in the plan's contexts and checks, even when a context is
+missing its measurements. To specify a different scope or record an approved
+change, have the plan owner add a `review` field to the private plan. For example:
+
+```json
+{
+  "review": {
+    "requiredProfiles": ["desktop", "tablet", "mobile"],
+    "decisions": [
+      { "id": "wide", "approved": true, "profile": "desktop",
+        "criterion": "art-direction", "change": "Use a wider crop." }
+    ]
+  }
+}
+```
+
+Keep the frozen plan under the owner's control. The digest detects changes
+after the worksheet was created. It cannot identify who approved the plan.
+
 ```sh
 npm run --silent style -- human-review runs/candidate --plan runs/journeys.json --out runs/blind
 ```
 
-Edit `runs/blind/worksheet.json`. For each desktop and mobile row, set `status`
+Edit `runs/blind/worksheet.json`. For each required row, set `status`
 to `passed`, `failed`, `unverified`, or `brief-change`. In `note`, describe
 what you saw, what prevented observation, or which requirement explains the
 change. For example, record a reversed entrance even if the final frame matches.
 Leave unfinished rows `pending` to keep their results hidden.
+For `brief-change`, add the approved `decisionId` and copy the exact change
+into `note`. In the example, only the desktop art direction row can cite
+`"decisionId": "wide"` with `"note": "Use a wider crop."`.
 
 ```sh
 npm run --silent style -- human-review runs/candidate --plan runs/journeys.json --notes runs/blind/worksheet.json --out runs/compared
 ```
 
-Read `runs/compared/reconciliation.json` by profile and criterion. A match
+Check `blocking` in `runs/compared/reconciliation.json`, then inspect each
+required profile and criterion. Agreement can mean both reviews failed.
+A human failure blocks even when there is no automated check. A match
 covers only the measured checks. For example, a visible focus treatment does
 not verify keyboard navigation. Unsupported checks retain the human note.
 Neither file grants approval. Keep both out of exports and generator inputs.
