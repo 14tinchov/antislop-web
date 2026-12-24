@@ -378,6 +378,18 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     await compose(out);
     const audit = JSON.parse(await readFile(join(directory, out, 'audit.json')));
     assert.equal(audit.roles.art.status, status);
+    const { rows } = audit.roles.art.trace;
+    assert.equal(rows.length, 1);
+    if (status === 'accepted') {
+      assert.equal(rows[0].status, 'unsupported');
+      assert.equal(rows[0].stage, 'export');
+      assert.deepEqual(rows[0].evidence, palette.evidence);
+    } else {
+      assert.equal(rows[0].status, 'withheld');
+      assert.equal(rows[0].stage, 'packet');
+      assert.equal(rows[0].reason, 'packet-mismatch');
+      assert.deepEqual(rows[0].evidence, []);
+    }
     const prompt = await readFile(join(directory, out, 'prompt.md'), 'utf8');
     assert.doesNotMatch(prompt, /[a-f0-9]{64}|art\.png/);
     if (status === 'accepted') assert.ok(prompt.includes(palette.detail));
@@ -465,7 +477,12 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   });
   const desktopArt = ['wide-shot', 'contained', 'three-quarter-view', 'dominant', 'high-contrast', 'clear-left'];
   const mobileArt = ['close-up', 'crop-right', 'front-view', 'partial', 'clear-above'];
-  await respond('art', [
+  const proposals = [
+    { ...valid, field: 'surfaces', detail: 'Pearl sheen' },
+    { ...media('desktop', 'crop-left'), evidence: ['invented'] },
+    { ...media('desktop', 'crop-left'), evidence: ['mobile-initial'] },
+    media('mobile', 'crop-right', 'inferred'),
+    media('mobile', 'light-from-left'), media('mobile', 'light-from-right'),
     ...desktopArt.map(detail => media('desktop', detail)),
     media('desktop', 'Side light.', 'inferred'),
     ...mobileArt.map(detail => media('mobile', detail)),
@@ -473,11 +490,30 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     { ...media('mobile', 'low-contrast'), evidence: ['desktop-initial'] },
     media('desktop', 'Red Roadster car with private slogan'),
     media('desktop', 'https://roadster.example/car.jpg'),
-  ]);
+  ];
+  await respond('art', proposals);
   await compose('art');
   const art = await readFile(join(directory, 'art/prompt.md'), 'utf8');
   assert.match(art, /three-quarter-view/);
-  assert.doesNotMatch(art, /roadster|soft-light|low-contrast/i);
+  assert.match(art, /Pearl sheen/);
+  assert.doesNotMatch(art, /roadster|invented|soft-light|low-contrast/i);
+  const { rows, counts } = JSON.parse(await readFile(join(directory, 'art/audit.json'))).roles.art.trace;
+  assert.deepEqual(rows.map(row => row.index), proposals.map((_, index) => index));
+  assert.equal(Object.values(counts).reduce((a, b) => a + b, 0), proposals.length);
+  assert.equal(counts.retained, desktopArt.length + mobileArt.length + 1);
+  assert.deepEqual(rows.slice(0, 6).map(row => [row.stage, row.status]), [
+    ['export', 'unsupported'], ['assessment', 'rejected'], ['assessment', 'rejected'],
+    ['reuse', 'merged'], ['reuse', 'disputed'], ['reuse', 'disputed'],
+  ]);
+  assert.equal(rows[1].reason, 'unknown-citation');
+  assert.equal(rows[2].reason, 'wrong-profile');
+  assert.deepEqual(rows[1].evidence, []);
+  assert.deepEqual(rows[2].evidence, []);
+  const winner = rows[rows[3].into];
+  assert.equal(winner.status, 'retained');
+  assert.deepEqual(proposals[winner.index], media('mobile', 'crop-right'));
+  assert.deepEqual(winner.evidence, ['mobile-initial']);
+  assert.doesNotMatch(JSON.stringify(rows), /Pearl sheen|invented|roadster|[a-f0-9]{64}/i);
   const fineDetails = [
     ['rulesAndBorders', 'vertical-rule-between-columns'], ['rulesAndBorders', 'thin-border-around-media'],
     ['localTreatments', 'soft-shadow-under-card'], ['localTreatments', 'fine-grain-on-background'],
@@ -491,18 +527,22 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   await run('export-spec', directory, '--packets', packets, '--responses', directory, '--out', design);
   const file = join(design, 'portable-spec.json');
   const exported = await readFile(file, 'utf8');
-  const privateData = /Twin circles|desktop-initial|mobile-initial|desktop-hero|\.png|Rejected|evidenceIds|[a-f0-9]{64}|roadster|\bcar\b|slogan|soft-light|low-contrast/i;
+  const privateData = /Twin circles|desktop-initial|mobile-initial|desktop-hero|\.png|Rejected|evidenceIds|[a-f0-9]{64}|roadster|\bcar\b|slogan|Pearl sheen|invented|wrong-profile|disputed|soft-light|low-contrast/i;
   assert.doesNotMatch(exported, privateData);
   assert.match(exported, /fineTypography/);
   assert.match(exported, /typographicExit/);
 
   const business = join(directory, 'brief.txt');
   await writeFile(business, 'Launch a new mechanical watch for Meridian.');
-  await run('reuse', file, '--brief', business, '--out', join(directory, 'watch'));
+  await run('reuse', file, '--brief', business, '--out', join(directory, 'watch'), '--stack', 'HTML');
+  assert.deepEqual((await readdir(join(directory, 'watch'))).sort(), ['build.json', 'prompt.md']);
+  assert.doesNotMatch(await readFile(join(directory, 'watch/build.json'), 'utf8'), privateData);
   const watch = await readFile(join(directory, 'watch/prompt.md'), 'utf8');
   assert.doesNotMatch(watch, privateData);
   assert.match(watch, /mechanical watch for Meridian/);
   const [instructions] = watch.split('```json');
+  assert.match(exported, /light-from-left/);
+  assert.match(instructions, /- mobile: .*lighting: unverified;/);
   assert.match(instructions, /original asset brief/i);
   assert.match(instructions, /subject.*business brief/i);
   for (const [profile, expected] of [
