@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import { compositionSources, firstViewComposition, renderedTone } from './visual.mjs';
+import { compositionSources, firstViewComposition, renderedFrame, renderedTone } from './visual.mjs';
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
 import { captureHeroVisual, captureReducedAmbient } from './hero-visual.mjs';
@@ -479,10 +479,15 @@ export async function capture(target, out, options = {}, attempt) {
           const png = await page.screenshot({ path: join(out, screenshot), timeout: screenshotTimeoutMs });
           if (label === 'initial') await confirmOpening();
           if (label === 'initial' || (label === 'after-one-screen' && late.scrollY > 0)) {
-            const composition = label === 'initial' ? firstViewComposition(evidence) : null;
+            const sources = label === 'initial' ? compositionSources(evidence) : null;
+            const composition = sources && firstViewComposition(evidence, sources);
             let rendered = null;
             if (label !== 'initial' || evidence.scrollOffset.every(offset => offset === 0)) {
-              try { rendered = renderedTone(png); } catch (error) { captureWarnings.add(`Visual PNG: ${error.message}`); }
+              try {
+                const frame = renderedFrame(png, evidence.viewport, sources);
+                rendered = frame.rendered;
+                if (frame.canvasSubject) evidence.canvasSubject = frame.canvasSubject;
+              } catch (error) { captureWarnings.add(`Visual PNG: ${error.message}`); }
             }
             visual[label] = { composition, rendered };
           }

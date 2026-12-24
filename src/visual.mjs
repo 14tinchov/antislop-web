@@ -8,7 +8,12 @@ const linear = Array.from({ length: 256 }, (_, i) => {
 });
 
 export function renderedTone(buffer) {
-  const { data, width, height } = pngjs.PNG.sync.read(buffer);
+  return renderedFrame(buffer).rendered;
+}
+
+export function renderedFrame(buffer, viewport, sources) {
+  const image = pngjs.PNG.sync.read(buffer);
+  const { data, width, height } = image;
   const buckets = new Map();
   const tonePct = { dark: 0, mid: 0, light: 0 };
   for (let i = 0; i < data.length; i += 4) {
@@ -26,7 +31,11 @@ export function renderedTone(buffer) {
     .filter(([n]) => n / pixels >= 0.01)
     .map(([n, ...sums]) => ({ rgb: sums.map(sum => Math.round(sum / n)), areaPct: pct(n / pixels) }));
   const focal = swatches[0]?.areaPct >= 75 ? contrastAgainstGround(data, width, height, swatches[0].rgb) : null;
-  return { tonePct, swatches, ...(focal && { contrastAgainstGround: focal }) };
+  const rendered = { tonePct, swatches, ...(focal && { contrastAgainstGround: focal }) };
+  const role = mediaRole(sources);
+  const canvasSubject = role?.kind === 'canvas' && width === viewport[0] && height === viewport[1]
+    ? canvasStructure(image, role.sample.viewportBox) : null;
+  return { rendered, canvasSubject };
 }
 
 function contrastAgainstGround(data, width, height, [r, g, b]) {
@@ -100,6 +109,47 @@ export function compositionSources({ viewport, samples }) {
 const round = value => Math.round(value * 100) / 100;
 const validBox = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0;
 const pixels = value => /^\d+(?:\.\d+)?px$/.test(value) ? parseFloat(value) : null;
+
+export function mediaRole(sources) {
+  return sources?.counts.media === 1 && !sources.sharedWith && sources.dominant.sample.inViewport
+    ? sources.dominant : null;
+}
+
+const gridSide = 16;
+
+function canvasStructure({ data, width, height }, viewportBox) {
+  if (!validBox(viewportBox)) return null;
+  const [x, y, w, h] = viewportBox;
+  const left = Math.ceil(x), top = Math.ceil(y);
+  const right = Math.floor(x + w), bottom = Math.floor(y + h);
+  if (left < 0 || top < 0 || right > width || bottom > height ||
+      right - left < gridSide || bottom - top < gridSide) return null;
+  const sums = new Float64Array(gridSide ** 2);
+  const counts = new Uint32Array(sums.length);
+  let min = Infinity, max = -Infinity;
+  for (let py = top; py < bottom; py++) {
+    const row = Math.floor((py - top) * gridSide / (bottom - top));
+    for (let px = left; px < right; px++) {
+      const i = (py * width + px) * 4;
+      // CSS grayscale operates on encoded sRGB channels, unlike the linear tone bands.
+      const luma = data[i] * luminance[0] + data[i + 1] * luminance[1] + data[i + 2] * luminance[2];
+      min = Math.min(min, luma);
+      max = Math.max(max, luma);
+      const index = row * gridSide + Math.floor((px - left) * gridSide / (right - left));
+      sums[index] += luma;
+      counts[index]++;
+    }
+  }
+  const luma = min === max ? 'flat' : Array.from(sums, (sum, i) => Math.round(sum / counts[i]));
+  return { viewportBox: [...viewportBox], luma };
+}
+
+export function structuredLuma(grid) {
+  if (!Array.isArray(grid) || grid.length !== gridSide ** 2 ||
+      !grid.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return false;
+  const sorted = grid.toSorted((a, b) => a - b);
+  return sorted[Math.floor(grid.length * .9)] - sorted[Math.floor(grid.length * .1)] >= 12;
+}
 
 export function openingImageCrop(sources) {
   if (sources?.counts.media !== 1 || sources.sharedWith || sources.dominant.kind !== 'img') return;

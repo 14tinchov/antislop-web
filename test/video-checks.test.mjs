@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { PNG } from 'pngjs';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
 import { reconcile, worksheet } from '../src/human-review.mjs';
-import { firstViewComposition } from '../src/visual.mjs';
+import { compositionSources, firstViewComposition, renderedFrame } from '../src/visual.mjs';
 
 function capture(tag = 'video', profile = 'desktop') {
   const viewport = [800, 600];
@@ -38,6 +39,71 @@ function image(position, intrinsic = [1600, 800]) {
   run.visual.initial.composition = firstViewComposition(run);
   return evidence;
 }
+
+function canvas(variant = 'same') {
+  const evidence = capture('canvas');
+  const run = evidence.runs.desktop;
+  run.viewport = evidence.settings.profiles.desktop = [160, 120];
+  run.samples[0].box = run.samples[0].viewportBox = [40, 20, 80, 80];
+  const png = new PNG({ width: 160, height: 120 });
+  for (let y = 0; y < png.height; y++) {
+    for (let x = 0; x < png.width; x++) {
+      const inside = x >= 40 && x < 120 && y >= 20 && y < 100;
+      const stripe = variant === 'rotated' ? y < 60 : x < 80;
+      let rgb = x < 80 ? [255, 255, 255] : [0, 0, 0];
+      if (inside) {
+        rgb = [30, 30, 30];
+        if (variant === 'checker') rgb = (x + y) % 2 ? [20, 20, 20] : [40, 40, 40];
+        else if (stripe && variant !== 'empty') rgb = variant === 'gray' ? [143, 143, 143] : [0, 200, 0];
+      } else if (variant === 'gray') rgb = [30, 30, 30];
+      png.data.set([...rgb, 255], (y * png.width + x) * 4);
+    }
+  }
+  const sources = compositionSources(run);
+  const { rendered, canvasSubject } = renderedFrame(PNG.sync.write(png), run.viewport, sources);
+  run.visual.initial = { composition: firstViewComposition(run, sources), rendered };
+  run.canvasSubject = canvasSubject;
+  return evidence;
+}
+
+test('opening canvas checks compare spatial structure independently of color, surroundings and box size', () => {
+  const plan = JSON.parse(JSON.stringify(visualPlan(canvas())));
+  for (const [variant, status] of [['same', 'passed'], ['gray', 'passed'], ['empty', 'failed'],
+    ['rotated', 'unverified'], ['checker', 'unverified']]) {
+    const rows = compareVisual(plan, canvas(variant)).checks.filter(row => row.role === 'dominantMediaBox');
+    const subject = rows.find(row => row.property === 'subjectPresence');
+    assert.equal(subject.state, 'initial');
+    assert.equal(subject.status, status, variant);
+    assert.ok(rows.filter(row => row !== subject).every(row => row.status === 'passed'));
+    if (variant === 'empty') assert.deepEqual([subject.expected, subject.actual], ['structured', 'flat']);
+  }
+});
+
+test('canvas presence needs a structured reference, comparable state and evidence for one media role', () => {
+  const reference = canvas();
+  const verdict = (left, right) => compareVisual(visualPlan(left), right).checks
+    .find(row => row.property === 'subjectPresence')?.status;
+  assert.equal(verdict(canvas('empty'), canvas('empty')), 'unverified');
+  const substitute = canvas();
+  substitute.runs.desktop.samples[0].tag = 'img';
+  assert.equal(verdict(reference, substitute), 'unverified');
+  assert.equal(verdict(substitute, reference), undefined);
+  for (const change of [
+    run => { delete run.canvasSubject; },
+    run => { delete run.visual.initial.rendered; },
+    run => { run.canvasSubject.luma.pop(); },
+    run => { run.samples.push(structuredClone(run.samples[0])); },
+    run => { run.samples[0].role = 'button'; },
+    run => { run.samples[0].state.disabled = ''; },
+    run => { run.samples[0].viewportBox[0]++; },
+    run => { run.fontsReady = false; },
+  ]) {
+    const other = canvas();
+    change(other.runs.desktop);
+    assert.equal(verdict(reference, other), 'unverified');
+    assert.equal(verdict(other, reference), 'unverified');
+  }
+});
 
 test('cover checks only the axis that crops the decoded image', () => {
   for (const [size, same, reversed, property] of [
