@@ -5,10 +5,11 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import pngjs from 'pngjs';
+import { chromium } from 'playwright';
 import { legacyLanguage } from '../scripts/audit-language.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { specialistFacts } from '../src/specialist-facts.mjs';
@@ -30,6 +31,80 @@ test('the CLI explains usage and invalid arguments in English', async () => {
   await assert.rejects(run(process.execPath, [
     cli, 'extract', 'http://127.0.0.1', '--out', 'unused', '--settle-ms', 'invalid',
   ]), { code: 1, stderr: /--settle-ms must be an integer.*0.*30000/ });
+});
+
+test('offline staging checks the listed model dependencies independently of visible use', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'antislop-assets-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const handoff = join(root, 'build');
+  const dir = join(handoff, 'assets');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(handoff, 'prompt.md'), 'Use the supplied portrait.');
+  const manifest = assets => writeFile(join(handoff, 'build.json'),
+    JSON.stringify({ stack: 'HTML', prompt: 'prompt.md', assets }));
+  const check = () => promisify(execFile)(process.execPath, [cli, 'check-assets', handoff]);
+  const portrait = join(dir, 'portrait.png');
+  const texture = join(dir, 'paint.png');
+  const model = uri => writeFile(join(dir, 'case.gltf'), JSON.stringify({
+    asset: { version: '2.0' }, buffers: [{ uri: 'case.bin', byteLength: 4 }],
+    images: [{ uri }], textures: [{ source: 0 }],
+  }));
+  const image = pngjs.PNG.sync.write({ width: 1, height: 1, data: Buffer.from([20, 60, 120, 255]) });
+  await manifest(['portrait.png', 'case.gltf', 'case.bin', 'paint.png']);
+  await model('paint.png');
+  await writeFile(join(dir, 'case.bin'), Buffer.alloc(4));
+  await writeFile(texture, image);
+  await assert.rejects(check(), { code: 1, stderr: /request.*portrait\.png|portrait\.png.*request/i });
+  await writeFile(portrait, image);
+  const ready = { staging: 'ready', visibleUse: 'unverified' };
+  assert.deepEqual(JSON.parse((await check()).stdout), ready);
+
+  await writeFile(join(root, 'index.html'), '<style>body{margin:0}</style><img src="build/assets/portrait.png">');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, viewport: { width: 40, height: 40 } });
+  await page.goto(pathToFileURL(join(root, 'index.html')).href);
+  const pixel = async () => [...pngjs.PNG.sync.read(await page.screenshot()).data.subarray(0, 3)];
+  assert.deepEqual(await pixel(), [20, 60, 120]);
+  await page.addStyleTag({ content: 'img { opacity: 0 }' });
+  assert.deepEqual(await pixel(), [255, 255, 255]);
+  assert.deepEqual(JSON.parse((await check()).stdout), ready);
+
+  await rm(texture);
+  await assert.rejects(check(), { code: 1, stderr: /paint\.png/ });
+  await symlink(portrait, texture);
+  await assert.rejects(check(), { code: 1 });
+  await rm(texture);
+  await writeFile(texture, 'not a PNG');
+  await assert.rejects(check(), { code: 1, stderr: /paint\.png/ });
+  await writeFile(texture, image);
+  for (const uri of ['https://example.invalid/paint.png', '../portrait.png', 'unknown.png', 'case.bin']) {
+    await model(uri);
+    await assert.rejects(check(), { code: 1 });
+  }
+  await model('paint.png');
+  await writeFile(join(dir, 'case.bin'), Buffer.alloc(2));
+  await assert.rejects(check(), { code: 1 });
+  await writeFile(join(dir, 'case.bin'), Buffer.alloc(4));
+  await rename(dir, join(root, 'outside'));
+  await symlink(join(root, 'outside'), dir, 'dir');
+  await assert.rejects(check(), { code: 1 });
+  await rm(dir);
+  await mkdir(dir);
+  await writeFile(join(root, 'private.png'), image);
+  await manifest(['../../private.png']);
+  await assert.rejects(check(), { code: 1 });
+
+  await manifest(['photo.jpg']);
+  const photo = join(dir, 'photo.jpg');
+  await writeFile(photo, image);
+  await assert.rejects(check(), { code: 1, stderr: /Invalid JPEG/ });
+  await writeFile(photo, await page.screenshot({ type: 'jpeg' }));
+  assert.deepEqual(JSON.parse((await check()).stdout), ready);
+  await rename(photo, join(dir, 'art.bin'));
+  await manifest(['art.bin']);
+  assert.deepEqual(JSON.parse((await check()).stdout),
+    { staging: 'unverified', visibleUse: 'unverified', unsupported: ['art.bin'] });
 });
 
 test('reuse rejects a portable profile with legacy scroll intervals', async t => {
@@ -548,6 +623,10 @@ test('the local example preserves responsive heading sizes without exporting sou
       assert.deepEqual((await readdir(handoff)).sort(), ['build.json', 'prompt.md']);
       assert.deepEqual(JSON.parse(await readFile(join(handoff, 'build.json'), 'utf8')),
         { stack: 'Astro', prompt: 'prompt.md', assets });
+      if (!assets.length) {
+        assert.deepEqual(JSON.parse((await run('check-assets', handoff)).stdout),
+          { staging: 'empty', visibleUse: 'unverified' });
+      }
       const prompt = await readFile(join(handoff, 'prompt.md'), 'utf8');
       assert.equal(prompt, text);
       assert.doesNotMatch(prompt, /SentinelFND01|127\.0\.0\.1|private-line|evidence\.json|validation-plan\.json/);

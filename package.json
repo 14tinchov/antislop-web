@@ -15,6 +15,7 @@
     "src/animation-architecture.mjs",
     "src/animation-css-hints.mjs",
     "src/animation-painted-probe.mjs",
+    "src/assets.mjs",
     "src/attempt.mjs",
     "src/brief-agent-evidence.mjs",
     "src/brief-agents.mjs",
