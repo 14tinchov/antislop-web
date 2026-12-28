@@ -18,6 +18,7 @@ const usage = `Usage:
   npm run style -- compose <extraction> --packets <directory> --responses <directory> --out <new directory>
   npm run style -- export-spec <extraction> [--packets <directory> --responses <directory>] --out <new directory>
   npm run style -- reuse <portable-spec.json> --brief <text file> --out <new directory> [--stack <name> [--asset <basename> ...]]
+  npm run style -- check-assets <handoff directory>
   npm run style -- prepare <extraction> --out <new private directory> [--roles <id,id>] [--max-calls <n>] [--no-model]
   npm run style -- extract <public URL> --out <new directory> [--resume <previous extraction>] [--viewport mobile=400x860] [--settle-ms <0-30000>] [--opening-attempts <1-3>]
   npm run style -- compare <URL or local HTML file> --reference <extraction> --out <new directory> [--settle-ms <0-30000>]
@@ -93,10 +94,8 @@ async function exportSpec(directory, options) {
 }
 
 async function reuse(input, { brief, out, stack, asset: assets = [] }) {
-  if (new Set(assets).size !== assets.length ||
-      assets.some(name => !/^[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_.@ -]*$/u.test(name) || name.endsWith(' '))) {
-    throw new Error('--asset requires unique local filenames, not paths or URLs.');
-  }
+  const { validateAssetNames } = await import('./assets.mjs');
+  validateAssetNames(assets);
   const { validateSpec } = await import('./portable-spec.mjs');
   const { openingVideoRequest, reusePrompt } = await import('./compose.mjs');
   const spec = JSON.parse(await readFile(input, 'utf8'));
@@ -263,6 +262,11 @@ async function main() {
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  if (command === 'check-assets') {
+    if (positionals.length !== 2 || !input.trim() || Object.keys(values).length) throw new Error(usage);
+    const { checkAssets } = await import('./assets.mjs');
+    return console.log(JSON.stringify(await checkAssets(input)));
+  }
   const motionVideo = values['motion-video'] === true;
   if (motionVideo && !['extract', 'compare'].includes(command)) throw new Error(usage);
   if (values.notes !== undefined && (command !== 'human-review' || !values.notes.trim())) throw new Error(usage);

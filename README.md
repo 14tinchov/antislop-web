@@ -582,6 +582,21 @@ or run a model. Review both files for private information, including the
 brief embedded in the prompt. Copy your approved `dial.jpg` into a new
 `runs/build/assets/` directory. Omit `--asset` if you need no files.
 
+After copying the files, run `npm run style -- check-assets runs/build`.
+For a glTF 2 JSON model, list and copy each external texture and binary
+buffer alongside the model. Use plain filenames for references. The check
+never downloads dependencies. If a required image is missing, request it
+before you build.
+
+`ready` means the local staging checks passed. The command decodes PNG
+and JPEG images (JPEG requires Playwright Chromium). It checks external
+`.bin` lengths and image references in `.gltf` files. It does not render
+the model or support embedded resources or glTF extensions.
+
+`empty` means no files were declared. Check `unverified` formats such as
+SVG and video separately. Inspect the rendered page to confirm the artwork
+is visible, even when staging succeeds.
+
 If the opening calls for video, list an approved local clip with `--asset`
 and supply it in `assets/`. A filename proves neither availability nor
 permission. Provide a poster and a still for reduced motion. If the brief
