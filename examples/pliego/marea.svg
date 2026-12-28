@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 750 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Marea</title>
+  <desc id="desc">Un pez plateado salta sobre olas turquesas. Un sol rojo se recorta contra el cielo azul.</desc>
+  <defs>
+    <filter id="paper">
+      <feTurbulence type="fractalNoise" baseFrequency=".59" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <pattern id="scales" width="36" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(-25)">
+      <path fill="#192c78" d="M0 0Q34 14 0 28Q22 14 0 0M18-14Q52 0 18 14Q40 0 18-14M18 14Q52 28 18 42Q40 28 18 14"/>
+    </pattern>
+    <pattern id="foam" width="104" height="58" patternUnits="userSpaceOnUse" patternTransform="rotate(-8)">
+      <path fill="none" stroke="#85dace" stroke-width="3" d="M0 58Q52-58 104 58M8 58Q52-37 96 58M17 58Q52-16 87 58M26 58Q52 5 78 58M36 58Q52 26 68 58"/>
+    </pattern>
+    <pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(22)">
+      <path stroke="#142567" stroke-width="3" d="M1 0V7"/>
+    </pattern>
+    <path id="star" d="M0-30Q1-1 21 0Q1 1 0 30Q-1 1-21 0Q-1-1 0-30"/>
+    <path id="a" fill-rule="evenodd" d="M108 0 87 86Q82 111 113 80L117 85Q96 121 68 120Q50 120 54 95Q32 123 12 120C-31 114 1-4 61 1Q74 1 79 10ZM74 25C77 5 55 0 39 44C16 109 38 119 57 80Z"/>
+  </defs>
+  <path fill="#122c83" d="M0 0H750V1000H0Z"/>
+  <g fill="#fff6cf" id="masthead">
+    <g font-family="Arial, sans-serif" font-weight="bold" font-size="14" letter-spacing="3">
+      <text x="41" y="42">PLIEGO</text>
+      <text x="711" y="42" text-anchor="end">EL MAR</text>
+    </g>
+    <path d="M345 36q10-10 20 0t20 0t20 0" stroke="#fff6cf" stroke-width="3" fill="none"/>
+    <path d="M24 136C10 67 82 50 141 68L148 174 214 66Q239 69 272 62L269 70Q253 70 247 99L218 211Q214 230 247 207L250 214C203 253 161 244 173 201L202 98 118 237H107L96 95 70 196Q49 276 123 259C211 239 244 252 281 268C321 284 346 278 379 265C340 301 294 292 263 282C186 259 141 289 85 286C32 284 20 245 49 191L86 77Q30 76 35 111C72 106 62 155 36 145Z"/>
+    <use xlink:href="#a" x="254" y="114"/>
+    <path d="M376 147Q396 109 426 114Q444 118 435 150C446 127 460 111 479 115C510 118 491 172 465 157Q456 153 462 138Q442 142 427 191L417 232 375 237 400 144Q401 132 380 151Z"/>
+    <path fill-rule="evenodd" d="M578 194C522 275 437 232 478 155C501 110 571 99 580 135C586 166 540 180 511 184C507 221 544 224 574 190ZM513 175C554 163 558 117 543 123Q525 125 513 175Z"/>
+    <use xlink:href="#a" x="592" y="114"/>
+  </g>
+  <g id="illustration">
+    <circle cx="477" cy="503" r="232" fill="#ff4f2e"/>
+    <g fill="#fff6cf">
+      <use xlink:href="#star" x="151" y="418"/>
+      <use xlink:href="#star" transform="translate(222 340) scale(.43)"/>
+      <use xlink:href="#star" transform="translate(76 504) scale(.55)"/>
+      <use xlink:href="#star" transform="translate(667 290) scale(.64)"/>
+      <use xlink:href="#star" transform="translate(60 350) scale(.33)"/>
+      <circle cx="166" cy="344" r="3"/><circle cx="210" cy="456" r="4"/>
+      <circle cx="98" cy="391" r="3"/><circle cx="705" cy="321" r="3"/>
+    </g>
+    <path fill="#85dace" d="M0 624C95 587 161 742 303 701C458 657 510 567 620 590C674 601 723 579 750 555V1000H0Z"/>
+    <path fill="#122c83" d="M0 656C131 609 168 854 417 677C580 561 628 710 750 580V1000H0Z"/>
+    <g transform="rotate(-26 375 542)" stroke="#0f276f" stroke-width="5" fill="#fff6cf">
+      <path d="M272 474Q294 411 284 369Q392 360 470 451Z"/>
+      <path fill="url(#hatch)" d="M280 467Q307 407 296 377Q388 371 468 455Z"/>
+      <path d="M299 614Q368 668 451 656L432 592Z"/>
+      <path fill="#85dace" d="M168 565Q84 525 23 414Q4 535 101 571Q28 604 18 721Q75 649 171 594Z"/>
+      <path fill="none" stroke-width="3" d="M136 570Q54 534 33 448M127 571Q50 553 35 477M113 581Q34 627 30 692M137 582Q62 626 41 667M149 588Q83 623 50 654"/>
+      <path d="M120 588C227 555 250 441 440 428C553 420 674 474 711 538L679 545 705 555C639 639 488 658 356 616Q207 569 120 615Z"/>
+      <path fill="#85dace" stroke="none" d="M144 583C232 551 286 441 453 435C557 429 644 472 688 516C510 442 310 503 144 583Z"/>
+      <path stroke="none" fill="url(#scales)" d="M169 586C275 516 317 433 539 461Q495 525 531 612Q308 577 169 586Z"/>
+      <path d="M553 469Q455 568 570 633M542 487Q527 529 547 570Q528 523 565 490M690 545Q632 557 623 540" fill="none"/>
+      <circle cx="609" cy="506" r="24" fill="#122c83"/>
+      <circle cx="609" cy="506" r="15" stroke="none"/>
+      <circle cx="614" cy="504" r="9" stroke="none" fill="#122c83"/>
+      <path d="M511 566Q443 578 336 713Q473 701 511 566Z" fill="#85dace"/>
+      <path d="M501 577Q407 651 352 702M499 583Q442 655 376 694M492 602Q444 669 403 686" stroke-width="3" fill="none"/>
+      <path d="M186 587Q355 550 489 601Q363 574 186 587" stroke="none" fill="#122c83"/>
+    </g>
+    <path fill="#85dace" d="M0 772C144 718 241 850 408 737S692 620 776 709V1000H0Z"/>
+    <path fill="#122c83" d="M0 795C164 752 256 883 423 765S685 663 756 719V1000H0Z"/>
+    <path fill="url(#foam)" d="M0 821C157 776 242 906 438 783S693 698 755 746V1000H0Z"/>
+    <g fill="none" stroke="#fff6cf" stroke-width="5">
+      <path d="M-20 735C151 647 203 880 418 705S695 713 797 584"/>
+      <path d="M-20 748C158 665 203 894 432 710S696 735 798 598"/>
+      <path d="M-20 763C160 685 206 905 444 718S692 758 800 614"/>
+    </g>
+    <path fill="#122c83" d="M0 939H750V1000H0Z"/>
+    <text x="375" y="975" text-anchor="middle" fill="#fff6cf" font-family="Georgia,serif" font-style="italic" font-size="24" letter-spacing="2">Entre dos aguas</text>
+  </g>
+  <path filter="url(#paper)" opacity=".21" style="mix-blend-mode:overlay" d="M0 0H750V1000H0Z"/>
+</svg>
