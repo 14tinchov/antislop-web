@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 750 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Surco</title>
+  <desc id="desc">Una amapola roja con el corazón negro sobre un campo amarillo surcado por líneas oscuras.</desc>
+  <defs>
+    <filter id="paper">
+      <feTurbulence type="fractalNoise" baseFrequency=".43" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <pattern id="dots" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(32)">
+      <circle cx="3" cy="3" r="1.8" fill="#171f16"/>
+    </pattern>
+    <pattern id="lines" patternUnits="userSpaceOnUse" width="11" height="11" patternTransform="rotate(-32)">
+      <path d="M2 0V11" stroke="#f6d788" stroke-width="4"/>
+    </pattern>
+    <path id="petal" d="M0 8C-52-11-176-76-157-164L-146-161Q-164-201-128-213L-126-208Q-106-246-72-223Q-34-250-9-231L-5-238Q17-244 38-224L46-230Q82-253 104-213Q154-224 147-166C183-78 87-54 0 8Z"/>
+    <path id="veins" d="M-141-155Q-127-79-24-26Q-125-99-141-155M-125-193Q-112-107-24-31Q-103-108-125-193M-105-158Q-88-98-51-69Q-91-122-105-158M-96-205Q-88-111-15-23Q-75-125-96-205M-66-209Q-58-86-9-26Q-51-110-66-209M-38-172Q-36-80-6-28Q-29-109-38-172M-17-209Q-20-102 0-29Q-11-131-17-209M8-187Q13-116 2-21Q22-128 8-187M35-210Q38-136 8-35Q45-126 35-210M62-184Q59-115 18-32Q71-115 62-184M98-203Q86-98 23-25Q97-106 98-203M110-165Q100-92 41-49Q112-89 110-165M137-156Q120-80 42-40Q125-72 137-156"/>
+    <g id="stamen" stroke="#141d13" stroke-width="3">
+      <path d="M0 0Q-20-39 0-87M0 0Q-3-46 21-79M0 0Q-7-44-18-73" fill="none"/>
+      <ellipse cy="-87" rx="4" ry="9"/>
+      <ellipse cx="21" cy="-79" rx="4" ry="7"/>
+      <circle cx="-18" cy="-73" r="5"/>
+    </g>
+    <g id="grain">
+      <path d="M0 0Q-37-16-31-51Q-3-35 0 0M4-8Q38-35 36-67Q5-43 4-8"/>
+    </g>
+  </defs>
+  <path fill="#f6d788" d="M0 0H750V1000H0Z"/>
+  <g id="masthead" fill="#14261c" fill-rule="evenodd">
+    <path d="M162 119H109V92Q109 76 98 76T87 93C87 115 161 134 161 186V204Q161 261 97 261T32 208V183H86V207Q86 224 97 224T108 209C108 180 33 164 33 109V92Q33 38 98 38T162 90Z"/>
+    <path d="M170 42H225V201Q225 220 236 220T247 201V42H302V202Q302 261 236 261T170 202Z"/>
+    <path d="M311 42H381Q445 42 445 95V108Q445 142 417 148Q445 155 445 183V237L449 257H392Q388 253 388 233V183Q388 167 366 167V257H311ZM366 82V127Q390 127 390 110V99Q390 82 366 82Z"/>
+    <path d="M585 129H530V94Q530 79 519 79T508 94V204Q508 221 519 221T530 204V164H585V204Q585 261 519 261T453 204V94Q453 38 519 38T585 94Z"/>
+    <path d="M594 94Q594 38 658 38T722 94V204Q722 261 658 261T594 204ZM646 94V204Q646 220 658 220T670 204V94Q670 79 658 79T646 94Z"/>
+    <path d="M34 276H722V280H34ZM34 311H722V315H34Z"/>
+    <g font-family="Arial,sans-serif" font-weight="bold" font-size="15" letter-spacing="2">
+      <text x="34" y="301">PLIEGO</text>
+      <text x="722" y="301" text-anchor="end">LA TIERRA</text>
+    </g>
+  </g>
+  <g id="illustration">
+    <path fill="url(#dots)" d="M0 536Q174 644 327 597T750 383V791H0Z"/>
+    <path fill="#14261c" d="M0 696Q225 552 541 761Q680 803 750 777V1000H0Z"/>
+    <path fill="url(#lines)" d="M0 710Q213 577 550 779Q685 827 750 796V1000H0Z"/>
+    <path fill="#f6d788" d="M0 911Q363 686 750 635V1000H0Z"/>
+    <path fill="#14261c" d="M0 911Q363 686 750 635V651Q365 696 0 944ZM0 955Q333 723 750 666V680Q312 756 0 993ZM56 1000Q349 759 750 694V713Q364 789 106 1000ZM156 1000Q390 791 750 730V748Q415 827 216 1000ZM281 1000Q468 825 750 771V791Q490 854 336 1000ZM400 1000Q544 856 750 817V844Q560 881 453 1000ZM512 1000Q623 900 750 873V897Q650 916 559 1000ZM618 1000Q686 942 750 932V1000Z"/>
+    <g fill="#14261c">
+      <path d="M312 581C402 699 207 878 285 1011H320C239 875 419 710 333 573Z"/>
+      <path d="M308 799Q391 681 541 711L500 727 528 733 465 746 488 755 391 770 416 780 338 787Z"/>
+      <path d="M296 855Q180 811 128 693L171 718 168 692 200 728 204 708 235 751 241 733 254 778 266 762Z"/>
+      <g transform="translate(626 625) rotate(19)">
+        <path d="M0-208Q26 12-11 294L-22 307Q17 54 0-208"/>
+        <use xlink:href="#grain"/><use xlink:href="#grain" y="-38"/>
+        <use xlink:href="#grain" y="-77"/><use xlink:href="#grain" y="-114"/>
+        <use xlink:href="#grain" y="-147"/>
+      </g>
+    </g>
+    <g transform="translate(319 582) rotate(-14)">
+      <use xlink:href="#petal" fill="#d83416" transform="rotate(-76) scale(.94 1.1)"/>
+      <use xlink:href="#veins" fill="#801e11" transform="rotate(-76) scale(.94 1.1)"/>
+      <use xlink:href="#petal" fill="#f54218" transform="rotate(-10)"/>
+      <use xlink:href="#veins" fill="#9c2213" transform="rotate(-10)"/>
+      <use xlink:href="#petal" fill="#e93611" transform="rotate(57) scale(1 1.15)"/>
+      <use xlink:href="#veins" fill="#9c2213" transform="rotate(57) scale(1 1.15)"/>
+      <use xlink:href="#petal" fill="#fa4917" transform="rotate(113) scale(.77 .97)"/>
+      <use xlink:href="#veins" fill="#a22210" transform="rotate(113) scale(.77 .97)"/>
+      <use xlink:href="#petal" fill="#e93313" transform="rotate(204) scale(1 .69)"/>
+      <use xlink:href="#veins" fill="#7c180d" transform="rotate(204) scale(1 .69)"/>
+      <g fill="#111d14">
+        <use xlink:href="#stamen"/><use xlink:href="#stamen" transform="rotate(30)"/>
+        <use xlink:href="#stamen" transform="rotate(60)"/><use xlink:href="#stamen" transform="rotate(90)"/>
+        <use xlink:href="#stamen" transform="rotate(120)"/><use xlink:href="#stamen" transform="rotate(150)"/>
+        <use xlink:href="#stamen" transform="rotate(180)"/><use xlink:href="#stamen" transform="rotate(210)"/>
+        <use xlink:href="#stamen" transform="rotate(240)"/><use xlink:href="#stamen" transform="rotate(270)"/>
+        <use xlink:href="#stamen" transform="rotate(300)"/><use xlink:href="#stamen" transform="rotate(330)"/>
+        <circle r="55"/>
+      </g>
+      <circle r="36" stroke="#f6d788" stroke-width="9" stroke-dasharray="3 11" fill="none"/>
+      <circle r="20" fill="#f6d788"/>
+      <circle r="16" fill="url(#dots)"/>
+    </g>
+  </g>
+  <path filter="url(#paper)" opacity=".28" style="mix-blend-mode:multiply" d="M0 0H750V1000H0Z"/>
+</svg>

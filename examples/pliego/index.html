@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pliego · Catálogo editorial</title>
+    <link rel="stylesheet" href="pliego.css">
+    <script defer src="pliego.js"></script>
+  </head>
+  <body>
+    <main data-publication="marea" data-view="cover">
+      <header>
+        <h1>
+          <svg width="38" height="38" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true">
+            <path d="M1 11 17 2v26L1 37zm19-9 8 5v26l-8-5zm11 5 8-5v26l-8 5z"/>
+          </svg>
+          Pliego
+        </h1>
+        <span>Catálogo editorial</span>
+      </header>
+      <section aria-label="Publicaciones">
+        <nav aria-label="Elegir publicación">
+          <button data-issue="marea">Marea</button>
+          <button data-issue="surco">Surco</button>
+        </nav>
+        <div aria-live="polite" aria-atomic="true">
+          <h2></h2>
+          <p id="caption"></p>
+        </div>
+        <div class="parts">
+          <button data-part="masthead">Cabecera <span aria-hidden="true">↗</span></button>
+          <button data-part="illustration">Ilustración <span aria-hidden="true">↗</span></button>
+        </div>
+        <button id="back" hidden><span aria-hidden="true">←</span> Volver</button>
+      </section>
+      <figure aria-describedby="caption">
+        <div class="print">
+          <img id="master" width="750" height="1000" alt="" draggable="false">
+        </div>
+        <div id="light"></div>
+        <img id="overview" width="750" height="1000" alt="" hidden>
+      </figure>
+      <footer>
+        <a target="_blank" rel="noopener">Ver lámina <span aria-hidden="true">↗</span></a>
+        <label><input type="checkbox"> Reducir movimiento</label>
+      </footer>
+    </main>
+  </body>
+</html>
