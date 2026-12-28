@@ -169,8 +169,9 @@ first. Expect only `build.json`, `prompt.md`, and optional `assets/` in the
 input directory. Reject other entries without opening them. In particular,
 `manifest.json` belongs to a private extraction.
 
-Set `HANDOFF` to the approved input directory. Check the staged files before
-you build:
+[Find the engine](#find-the-engine) to set and verify `ENGINE` in this
+session. Set `HANDOFF` to the approved input directory. Check the staged
+files before you build:
 
 ```sh
 node "$ENGINE/src/cli.mjs" check-assets "$HANDOFF"
