@@ -43,8 +43,8 @@ const isIndex = (index, list) => Number.isInteger(index) && index >= 0 && index 
 
 function checkModel(name, model, files, usedBuffers) {
   if (model?.asset?.version !== '2.0') throw new Error(`${name} must be a glTF 2.0 model.`);
-  const { images = [], buffers = [], textures = [], bufferViews = [] } = model;
-  for (const list of [images, buffers, textures, bufferViews]) {
+  const { images = [], buffers = [], textures = [], materials = [], bufferViews = [] } = model;
+  for (const list of [images, buffers, textures, materials, bufferViews]) {
     if (!Array.isArray(list) || list.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
       throw new Error(`Invalid glTF dependency list in ${name}.`);
     }
@@ -79,6 +79,14 @@ function checkModel(name, model, files, usedBuffers) {
   }
   for (const { source } of textures) {
     if (!isIndex(source, images)) throw new Error(`Invalid texture source in ${name}.`);
+  }
+  for (const material of materials) {
+    const pbr = material.pbrMetallicRoughness;
+    const references = [pbr?.baseColorTexture, pbr?.metallicRoughnessTexture,
+      material.normalTexture, material.occlusionTexture, material.emissiveTexture];
+    if (references.some(ref => ref !== undefined && !isIndex(ref?.index, textures))) {
+      throw new Error(`Invalid material texture in ${name}.`);
+    }
   }
   for (const { buffer, byteOffset = 0, byteLength } of bufferViews) {
     if (!isIndex(buffer, buffers) || !Number.isSafeInteger(byteOffset) || byteOffset < 0 ||

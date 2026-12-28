@@ -45,9 +45,10 @@ test('offline staging checks the listed model dependencies independently of visi
   const check = () => promisify(execFile)(process.execPath, [cli, 'check-assets', handoff]);
   const portrait = join(dir, 'portrait.png');
   const texture = join(dir, 'paint.png');
-  const model = uri => writeFile(join(dir, 'case.gltf'), JSON.stringify({
+  const model = (uri, index = 0) => writeFile(join(dir, 'case.gltf'), JSON.stringify({
     asset: { version: '2.0' }, buffers: [{ uri: 'case.bin', byteLength: 4 }],
     images: [{ uri }], textures: [{ source: 0 }],
+    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index } } }],
   }));
   const image = pngjs.PNG.sync.write({ width: 1, height: 1, data: Buffer.from([20, 60, 120, 255]) });
   await manifest(['portrait.png', 'case.gltf', 'case.bin', 'paint.png']);
@@ -78,6 +79,8 @@ test('offline staging checks the listed model dependencies independently of visi
   await writeFile(texture, 'not a PNG');
   await assert.rejects(check(), { code: 1, stderr: /paint\.png/ });
   await writeFile(texture, image);
+  await model('paint.png', 1);
+  await assert.rejects(check(), { code: 1, stderr: /material texture/i });
   for (const uri of ['https://example.invalid/paint.png', '../portrait.png', 'unknown.png', 'case.bin']) {
     await model(uri);
     await assert.rejects(check(), { code: 1 });
