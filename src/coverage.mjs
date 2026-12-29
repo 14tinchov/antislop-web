@@ -2,7 +2,7 @@ import { navigationFact } from './editorial-state.mjs';
 import { paintedDrag } from './animation-architecture.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { traversalGap } from './scroll-journey.mjs';
-import { orderedGap } from './capture-scope.mjs';
+import { documentFailure, orderedGap } from './capture-scope.mjs';
 import { motionGap, narrativeGap } from './video-evidence.mjs';
 import { journeyRunStats } from './journey-video.mjs';
 import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
@@ -97,12 +97,23 @@ function videoTiming(recording) {
     limitations: 'First screenshot on the page clock, not first paint. Gaps between samples and repeated frames cannot verify intervening content.' };
 }
 
+function openingNavigation(run) {
+  const { outcome, scheme, status } = run?.documentNavigation ?? {};
+  const subresourceFailures = run?.subresourceFailures;
+  if (!['http', 'https'].includes(scheme) || !Number.isSafeInteger(subresourceFailures) || subresourceFailures < 0) return;
+  if (outcome === 'response' && Number.isInteger(status) && status >= 100 && status <= 599)
+    return { outcome, scheme, status, subresourceFailures };
+  if (['certificate', 'timeout', 'other'].includes(outcome)) return { outcome, scheme, subresourceFailures };
+}
+
 function assessProfile(name, run, settings, reveal, pointer) {
   const desktop = name === 'desktop', mobile = name === 'mobile';
   const size = settings.profiles?.[name];
   const scheduled = Object.hasOwn(settings.profiles ?? {}, name);
   const ordered = (settings.fullScroll === true || settings.motionVideo === true) && (desktop || mobile);
   const viewportGap = profileViewportGap(run, size);
+  const documentNavigation = scheduled && openingNavigation(run);
+  const navigationGap = run?.status === 'failed' && documentFailure(documentNavigation);
   function state(inScope, reason, gap) {
     if (!scheduled || !inScope) return { status: 'not-applicable', reason: 'Outside the capture schedule.' };
     if (gap) return { status: 'unverified', reason: gap };
@@ -127,7 +138,7 @@ function assessProfile(name, run, settings, reveal, pointer) {
   const focus = control(controls?.focus, 'focused');
   const menu = navigationFact(run?.navigation) || control(controls?.menu, 'expanded') || control(controls?.menu, 'controlledVisible');
   const phases = {
-    opening: state(true, 'Comparable content selected at the top.', openingGap(run, size, viewportGap)),
+    opening: state(true, 'Comparable content selected at the top.', navigationGap || openingGap(run, size, viewportGap)),
     viewport: state(true, 'Visible samples match the requested viewport.', viewportGap),
     scroll: phase(true, paired(checkpoints, c => c?.late?.scrollY),
       'Checkpoints show scroll displacement.', 'No confirmed displacement between checkpoints.'),
@@ -171,6 +182,7 @@ function assessProfile(name, run, settings, reveal, pointer) {
       (mobile ? touch : wheel) && probe.beforeScreenshot && probe.screenshot && probe.beforeScreenshot !== probe.screenshot,
       'Gesture has before and after frames.', 'Missing paired frames for a trusted gesture.'),
   };
+  if (documentNavigation) phases.opening.documentNavigation = documentNavigation;
   if (scheduled && video) phases.motionVideo.videoTiming = videoTiming(traversal?.motionVideo);
   if (scheduled && narrative) phases.narrativeVideo.videoTiming = videoTiming(run?.narrativeVideo);
   return phases;
