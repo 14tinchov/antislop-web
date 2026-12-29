@@ -1,4 +1,5 @@
 import { measuredJourneys } from './capture-scope.mjs';
+import { generationGap } from './coverage.mjs';
 import { comparePaintedInteractions } from './animation-architecture.mjs';
 import { portablePaintedContrast } from './painted-text-contrast.mjs';
 import { consentFact, controlResponses, navigationFact, navigationInstructions, singleScreenFact } from './editorial-state.mjs';
@@ -161,6 +162,23 @@ export function fingerprint(evidence) {
         checkpoints: run.checkpoints.map(c => c.action), hover: run.hover.status, reducedMotionReload: !!run.reduced }
         : { status: 'failed', reason: run.reason }])),
   };
+}
+
+export function generationInput(evidence) {
+  const runs = { ...evidence.runs };
+  const requested = evidence.settings?.profiles;
+  for (const name of profileNames) {
+    const run = runs[name];
+    if (run?.status !== 'captured') continue;
+    const viewport = requested ? requested[name] : run.viewport;
+    const gap = generationGap(run, viewport);
+    if (gap) runs[name] = { status: 'failed', reason: gap };
+  }
+  const capture = { ...evidence, runs };
+  const measured = fingerprint(capture);
+  const diagnosis = Object.values(measured.profiles).some(profile => profile.status === 'observed')
+    ? null : 'No requested profile was observed. Recapture the page when its opening content is visible.\n';
+  return { capture, measured, diagnosis };
 }
 
 export function portableBrief(measured) {

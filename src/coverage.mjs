@@ -46,13 +46,25 @@ function profileViewportGap(run, size) {
   return list(run.samples).some(s => s?.inViewport === true) ? null : 'No visible sample in this viewport.';
 }
 
+export function generationGap(run, size) {
+  const failure = documentFailure(run.documentNavigation);
+  if (failure) return failure;
+  if (run.entryAvailability !== undefined) return openingGap(run, size);
+  return profileViewportGap(run, size) ?? (run.scrollOffset === undefined ? null : openingPositionGap(run));
+}
+
+function openingPositionGap(run) {
+  return matches(run.scrollOffset, [0, 0]) ? null : 'The opening position is not confirmed at the top.';
+}
+
 export function openingGap(run, size, viewportGap = profileViewportGap(run, size)) {
   const entry = run?.entryAvailability;
   if (entry?.status === 'unresolved' && (entry.sawCover || list(entry.samples).some(s => s?.phase === 'loading-candidate')))
     return 'A loading cover was observed without a confirmed content opening.';
   if (viewportGap) return viewportGap;
   const sample = list(entry?.samples)[entry?.selected];
-  if (!matches(run.scrollOffset, [0, 0])) return 'The opening position is not confirmed at the top.';
+  const positionGap = openingPositionGap(run);
+  if (positionGap) return positionGap;
   if (entry?.status !== 'available-candidate' || !Number.isInteger(entry.selected) ||
       sample?.id !== entry.selected || sample.phase !== 'content-candidate' || sample.comparable !== true)
     return 'No comparable content sample was selected.';

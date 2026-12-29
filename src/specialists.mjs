@@ -427,7 +427,7 @@ export function specialistPrompt(brief, report) {
         `${finding.confidence === 'inferred' ? 'Inference: ' : ''}${finding.detail}`]))]));
   const measurements = Object.fromEntries(Object.entries(brief.profiles).flatMap(([name, style]) => {
     const profile = report.facts.profiles[name];
-    if (profile?.status !== 'captured' || !style?.viewport) return [];
+    if (profile?.status !== 'captured' || !style?.viewport) return [[name, { status: 'unavailable' }]];
     const { visual, typography, colors, openingTypography } = style;
     const tone = Object.fromEntries(Object.entries(visual ?? {}).map(([key, scene]) => [key, {
       tone: scene.rendered?.tonePct, swatches: scene.rendered?.swatches?.slice(0, 3),

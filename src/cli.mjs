@@ -9,7 +9,7 @@ import { capture } from './capture.mjs';
 import { filterUnverifiedJourneys, validateProjection } from './capture-scope.mjs';
 import { captureGaps, privateOpeningReviews, profilesFor, screenshotDigests, startAttempt } from './attempt.mjs';
 import { readRegular } from './video-evidence.mjs';
-import { compare, fingerprint, portableBrief } from './style.mjs';
+import { compare, fingerprint, generationInput, portableBrief } from './style.mjs';
 
 const usage = `Usage:
   npm run --silent style -- visual-plan <reference extraction> [--holdout <independent reference capture>]
@@ -92,8 +92,8 @@ async function humanReview(directory, options) {
 
 async function exportSpec(directory, options) {
   const { buildSpec } = await import('./portable-spec.mjs');
-  const capture = await readEvidence(directory);
-  const measured = fingerprint(capture);
+  const { capture, measured, diagnosis } = generationInput(await readEvidence(directory));
+  if (diagnosis) throw new Error(`Invalid portable spec. ${diagnosis.trim()}`);
   const brief = portableBrief(measured);
   let interpretations = [];
   if (options.packets) {
@@ -153,14 +153,20 @@ async function reportCoverage(directory) {
   console.log(JSON.stringify(assessCoverage(evidence, reviews), null, 2));
 }
 
-async function analyze(capture, directory, out, model, { agents, 'media-layers': mediaLayers, 'opening-map': openingMap, 'skill-library': skillLibrary }, policy) {
+async function analyze(evidence, directory, out, model, { agents, 'media-layers': mediaLayers, 'opening-map': openingMap, 'skill-library': skillLibrary }, policy) {
   const { runSpecialists, specialistPrompt } = await import('./specialists.mjs');
-  const measured = fingerprint(capture);
+  const { capture, measured, diagnosis } = generationInput(evidence);
   const skills = skillLibrary ? await (await import('./skill-library.mjs')).loadSkillLibrary(skillLibrary) : undefined;
   const report = await runSpecialists({ capture, measured, directory, model, skills, policy,
     onPlan: plan => writeFile(join(out, 'specialist-plan.json'), JSON.stringify(plan, null, 2) + '\n', { mode: 0o600 }) });
   let agentFailures = [];
   await writeFile(join(out, 'specialists.json'), JSON.stringify(report, null, 2) + '\n');
+  if (diagnosis) {
+    const file = join(out, 'prompt.md');
+    await writeFile(file, diagnosis);
+    process.exitCode = 2;
+    return console.log(file);
+  }
   const baseline = specialistPrompt(portableBrief(measured), report);
   let prompt = baseline;
   if (agents) {
@@ -336,7 +342,9 @@ async function main() {
     if (command === 'reuse') return console.log(await reuse(input, values));
     if (command === 'export-spec') return console.log(await exportSpec(input, values));
     const { compose } = await import('./compose.mjs');
-    return console.log(await compose(input, await readEvidence(input), values));
+    const { file, diagnosis } = await compose(input, await readEvidence(input), values);
+    if (diagnosis) process.exitCode = 2;
+    return console.log(file);
   }
   if (values.packets !== undefined || values.responses !== undefined || values.brief !== undefined) throw new Error(usage);
   if (command === 'coverage') {
@@ -346,8 +354,7 @@ async function main() {
   if (command === 'prepare') {
     if (positionals.length !== 2 || !values.out || Object.keys(values).length !== 1 + policyFlags.length) throw new Error(usage);
     const { prepareSpecialists } = await import('./specialists.mjs');
-    const capture = await readEvidence(input);
-    const measured = fingerprint(capture);
+    const { capture, measured } = generationInput(await readEvidence(input));
     await mkdir(resolve(values.out, '..'), { recursive: true });
     await mkdir(values.out, { mode: 0o700 });
     const { packets } = await prepareSpecialists({ capture, measured, directory: input, out: values.out, policy });
@@ -423,7 +430,7 @@ async function main() {
     }
     await writeFile(join(values.out, output), JSON.stringify(comparison, null, 2) + '\n');
   } else {
-    await attempt.finish(evidence);
+    if (await attempt.finish(evidence)) process.exitCode = 2;
   }
   const runs = Object.entries(evidence.runs);
   let complete = 0;

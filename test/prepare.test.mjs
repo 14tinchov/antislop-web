@@ -367,6 +367,40 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   await respond('behavior', [], { version: 1 });
   await compose('empty');
   assert.deepEqual(await readFile(join(directory, 'empty/prompt.md')), baseline);
+
+  await t.test('offline prompts diagnose failed profiles even with a stale successful prompt and brief', async () => {
+    const failed = join(directory, 'failed');
+    await mkdir(failed);
+    const runs = { desktop: { status: 'failed', reason: 'private-canary' }, mobile: { status: 'failed' } };
+    await writeFile(join(failed, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...capture, runs })));
+    await writeFile(join(failed, 'prompt.md'), baseline);
+    await writeFile(join(failed, 'brief.json'), JSON.stringify(brief));
+    const plan = join(failed, 'packets');
+    await run('prepare', failed, '--out', plan, '--no-model');
+    for (const [command, ...args] of [['analyze', '--no-model'], ['compose', '--packets', plan, '--responses', failed]]) {
+      const out = join(failed, command);
+      await assert.rejects(run(command, failed, '--out', out, ...args), { code: 2 });
+      const diagnosis = await readFile(join(out, 'prompt.md'), 'utf8');
+      assert.match(diagnosis, /no .*observ/i);
+      assert.match(diagnosis, /recapture|retry|extract again/i);
+      assert.doesNotMatch(diagnosis, /HTML|private-canary|#F2EFE8|host interpretations/i);
+    }
+    await assert.rejects(run('export-spec', failed, '--out', join(failed, 'export')), { code: 1 });
+
+    const scrolled = { ...runs, desktop: { ...desktop, scrollOffset: [0, 950] } };
+    await writeFile(join(failed, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...capture, runs: scrolled })));
+    await assert.rejects(run('export-spec', failed, '--out', join(failed, 'scrolled')), { code: 1 });
+
+    const mixed = join(failed, 'mixed');
+    const mixedPackets = join(failed, 'mixed-packets');
+    await writeFile(join(failed, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...capture, runs: { ...runs, desktop } })));
+    await run('prepare', failed, '--out', mixedPackets, '--no-model');
+    await run('compose', failed, '--packets', mixedPackets, '--responses', failed, '--out', mixed);
+    const prompt = await readFile(join(mixed, 'prompt.md'), 'utf8');
+    const { profiles } = JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]);
+    assert.deepEqual(profiles.desktop.viewport, desktop.viewport);
+    assert.deepEqual(profiles.mobile, { status: 'unavailable' });
+  });
   const empty = JSON.parse(await readFile(join(directory, 'empty/audit.json')));
   assert.equal(empty.version, 2);
   assert.equal(empty.roles.details.reason, 'abstained');
