@@ -12,6 +12,41 @@ import { cases } from '../scripts/journey-matrix/cases.mjs';
 import { captureGaps } from '../src/attempt.mjs';
 import { videoGap } from '../src/capture-scope.mjs';
 import { startMotionRecording } from '../src/motion-recording.mjs';
+import { comparePaintedInteractions } from '../src/animation-architecture.mjs';
+
+test('pressed drag survives recording without painting over the journey', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pressed-drag-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const target = new URL('https://scene.test/');
+  for (const profile of ['desktop', 'mobile']) {
+    const mobile = profile === 'mobile';
+    const context = await browser.newContext({ viewport: { width: 600, height: 400 }, isMobile: mobile, hasTouch: mobile });
+    t.after(() => context.close());
+    await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <style>body{margin:0}section{height:80vh}canvas{display:block;width:100%;height:70vh;touch-action:pan-y}</style>
+      <main><section>Drag to turn the painted dial<canvas></canvas></section><section>End of the journey</section></main>
+      <script>
+        const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
+        let start;
+        function paint(color) { ctx.fillStyle = color; ctx.fillRect(0,0,300,150); }
+        paint('blue');
+        canvas.onpointerdown = e => { start = e.clientX; canvas.setPointerCapture(e.pointerId); };
+        canvas.onpointermove = e => {
+          if (e.buttons && Math.abs(e.clientX - start) > 60) paint(e.clientX > start ? 'red' : 'blue');
+        };
+      </script>` }));
+    const run = async recordMotion => captureOrderedScroll(context, target,
+      await mkdtemp(join(dir, profile)), profile, { settleMs: 0, recordMotion });
+    const plain = await run(false);
+    const recorded = await run(true);
+    assert.equal(plain.paintedInteractions[0]?.status, 'measured', `${profile} ordered drag`);
+    assert.equal(recorded.paintedInteractions[0]?.status, 'measured', `${profile} recorded drag`);
+    assert.equal(comparePaintedInteractions(plain, recorded).status, 'observed');
+    assert.equal(recorded.motionVideo.status, 'captured');
+  }
+});
 
 test('concurrent motion thumbnails preserve the live viewport and document travel', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'motion-viewport-'));
