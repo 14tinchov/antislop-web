@@ -61,7 +61,8 @@ assert.doesNotMatch(failure.stderr, /127\.0\.0\.1/);
 let visits = 0;
 const partial = createServer((req, res) => {
   if (req.url === '/missing') return res.writeHead(404).end();
-  if (++visits === 1) return res.writeHead(503).end();
+  if (++visits === 1) return res.writeHead(503, { 'Content-Type': 'text/html' })
+    .end(`<script>location.replace("https://127.0.0.1:${partial.address().port}/")</script>`);
   res.setHeader('Cache-Control', 'no-store');
   res.end(`${html}<img src="/missing">`);
 });

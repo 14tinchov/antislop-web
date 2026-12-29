@@ -342,16 +342,19 @@ async function navigateDocument(page, target) {
       scheme = new URL(request.url()).protocol.slice(0, -1);
   }
   let failedResponse;
+  function documentResponse(response) {
+    return { outcome: 'response', scheme: new URL(response.url()).protocol.slice(0, -1), status: response.status() };
+  }
   function observeStatus(response) {
     const request = response.request();
     if (response.status() >= 400 && request.isNavigationRequest() && request.frame() === page.mainFrame())
-      failedResponse = { outcome: 'response', scheme, status: response.status() };
+      failedResponse = documentResponse(response);
   }
   page.on('request', observeRequest);
   page.on('response', observeStatus);
   try {
     const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 25000 });
-    if (response) return { outcome: 'response', scheme, status: response.status() };
+    if (response) return documentResponse(response);
     return { outcome: 'other', scheme };
   } catch (error) {
     if (target.protocol === 'file:') throw error;
