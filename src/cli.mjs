@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
-import { capture } from './capture.mjs';
+import { browserChannel, capture } from './capture.mjs';
 import { filterUnverifiedJourneys, validateProjection } from './capture-scope.mjs';
 import { captureGaps, profilesFor, screenshotDigests, startAttempt } from './attempt.mjs';
 import { compare, fingerprint, portableBrief } from './style.mjs';
@@ -27,6 +27,8 @@ const usage = `Usage:
   npm run style -- review <candidate capture> --reference <extraction> --plan <validation-plan.json> --out <new directory> [--model <provider/model>]
 
   extract and compare accept --screenshot-timeout-ms <8000-120000>, --gesture-frames, --wheel-reveal and --mobile-opening.
+  New Chromium extractions only: --retry-origin https://host[:port] permits one isolated
+  retry per profile after an unknown certificate authority error at that exact origin.
   --wheel-reveal permits three extra desktop visits to check a fixed opening panel.
   --pointer-follow permits three extra desktop visits to compare parked and moving pointer paths over artwork.
   --mobile-opening permits one extra mobile visit for timed entry screenshots, without scroll, video or retries.
@@ -257,11 +259,16 @@ async function main() {
       'pointer-follow': { type: 'boolean' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
       resume: { type: 'string' }, viewport: { type: 'string', multiple: true }, 'opening-attempts': { type: 'string', multiple: true },
+      'retry-origin': { type: 'string', multiple: true },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' } },
   });
   if (values.help || !positionals.length) return console.log(usage);
   const [command, input] = positionals;
+  const grants = values['retry-origin'];
+  if (grants && (command !== 'extract' || values.resume !== undefined || grants.length !== 1 || browserChannel !== 'chromium')) {
+    throw new Error('--retry-origin requires a new Chromium extraction and a single HTTPS origin.');
+  }
   if (command === 'check-assets') {
     if (positionals.length !== 2 || !input.trim() || Object.keys(values).length) throw new Error(usage);
     const { checkAssets } = await import('./assets.mjs');
@@ -357,6 +364,9 @@ async function main() {
     throw new Error('--screenshot-timeout-ms must be an integer between 8000 and 120000.');
   }
   const target = captures ? await location(input, command === 'compare') : null;
+  if (grants && (target.protocol !== 'https:' || grants[0] !== target.origin)) {
+    throw new Error('--retry-origin must match the canonical HTTPS origin exactly, without a path or trailing slash.');
+  }
   const reference = referenceRequired
     ? await readEvidence(values.reference, command === 'compare' ? { motionVideo } : undefined) : null;
   const captured = captures ? null : await readEvidence(input);
@@ -379,7 +389,7 @@ async function main() {
     pointerFollow: values['pointer-follow'] === true,
     gestureFrames: values['gesture-frames'] === true, wheelReveal: values['wheel-reveal'] === true };
   const attempt = reference ? null : await startAttempt(target.href, values.out, options, values.resume, values.viewport?.[0]);
-  const evidence = await capture(target, values.out, attempt?.options ?? options, attempt);
+  const evidence = await capture(target, values.out, attempt?.options ?? options, attempt, grants?.[0]);
   const output = reference ? 'comparison.json' : 'prompt.md';
   if (reference) {
     const measured = fingerprint(evidence);

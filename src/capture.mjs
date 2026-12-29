@@ -16,6 +16,7 @@ import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewp
 import { captureWheelReveal, openingProbeBudget } from './wheel-reveal-probe.mjs';
 import { capturePointerFollow } from './pointer-follow-probe.mjs';
 import { watchArtwork } from './artwork.mjs';
+import { canRetryCertificate, certificateRetry } from './certificate-retry.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
@@ -374,7 +375,7 @@ async function navigateDocument(page, target) {
   }
 }
 
-export async function capture(target, out, options = {}, attempt) {
+export async function capture(target, out, options = {}, attempt, retryOrigin) {
   const motionVideo = options.motionVideo === true;
   rejectVideo(options, motionVideo ? new Map([[options, ['motionVideo']]]) : undefined);
   const fullScroll = motionVideo || options.fullScroll === true;
@@ -417,21 +418,20 @@ export async function capture(target, out, options = {}, attempt) {
       const checkpoints = [];
       const visual = {};
       let entryAvailability;
+      let retry;
       try {
         await isolateLocal(context);
-        const page = await context.newPage();
-        const artwork = watchArtwork(page, artworkVisits, 'checkpoints');
+        let page = await context.newPage();
+        let artwork, failedDocument;
         let opening = true;
-        function recordFailure(request, reason) {
+        function recordFailure(page, request, reason) {
           failures.add(`${reason}: ${request.url()}`);
           if (opening && request.resourceType() !== 'document' && request.frame() === page.mainFrame())
             failedSubresources.add(request);
         }
-        page.on('requestfailed', r => recordFailure(r, r.failure()?.errorText));
-        page.on('pageerror', e => pageErrors.add(e.message));
-        page.on('response', response => {
+        function recordResponse(page, response) {
           const type = response.request().resourceType();
-          if (response.status() >= 400) recordFailure(response.request(), response.status());
+          if (response.status() >= 400) recordFailure(page, response.request(), response.status());
           if (!['font', 'script', 'image', 'stylesheet', 'media'].includes(type) || !response.ok()) return;
           const url = response.url();
           if (assets.has(url)) return;
@@ -443,9 +443,28 @@ export async function capture(target, out, options = {}, attempt) {
               asset.sha256 = createHash('sha256').update(body).digest('hex');
             }).catch(() => {}));
           }
-        });
-        const navigationResult = await navigateDocument(page, target);
-        if (target.protocol !== 'file:') documentNavigation = navigationResult;
+        }
+        async function openDocument(page) {
+          artwork = watchArtwork(page, artworkVisits, 'checkpoints');
+          page.on('requestfailed', request => {
+            if (request.isNavigationRequest() && request.frame() === page.mainFrame()) failedDocument = request;
+            recordFailure(page, request, request.failure()?.errorText);
+          });
+          page.on('pageerror', e => pageErrors.add(e.message));
+          page.on('response', response => recordResponse(page, response));
+          const result = await navigateDocument(page, target);
+          if (target.protocol !== 'file:') documentNavigation = result;
+        }
+        await openDocument(page);
+        if (documentNavigation?.outcome === 'certificate' && canRetryCertificate(target, retryOrigin, failedDocument)) {
+          await page.close();
+          retry = await certificateRetry(channel, contextOptions, retryOrigin);
+          page = retry.page;
+          artworkVisits.length = 0;
+          failures.clear();
+          await openDocument(page);
+          if (!await retry.verified()) documentNavigation = { outcome: 'certificate', scheme: 'https' };
+        }
         const failure = documentFailure(documentNavigation);
         if (failure) throw new Error(failure);
         const openingUrl = page.url();
@@ -626,6 +645,7 @@ export async function capture(target, out, options = {}, attempt) {
         let reduced = null;
         if (name === 'desktop') {
           try {
+            if (retry) page = await context.newPage();
             await page.emulateMedia({ reducedMotion: 'reduce' });
             const options = { waitUntil: 'domcontentloaded', timeout: 15000 };
             let reducedArtwork;
@@ -689,6 +709,13 @@ export async function capture(target, out, options = {}, attempt) {
         runs[name] = { status: 'failed', reason: e.message, entryAvailability, checkpoints, failures: [...failures],
           pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } finally {
+        if (retry) {
+          await retry.close();
+          if (!await retry.verified()) {
+            documentNavigation = { outcome: 'certificate', scheme: 'https' };
+            runs[name] = { status: 'failed', reason: documentFailure(documentNavigation), checkpoints: [] };
+          }
+        }
         runs[name].artworkVisits = artworkVisits;
         if (documentNavigation) {
           runs[name].documentNavigation = documentNavigation;

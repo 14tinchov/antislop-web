@@ -22,6 +22,7 @@
     "src/brief-agents.mjs",
     "src/capture.mjs",
     "src/capture-scope.mjs",
+    "src/certificate-retry.mjs",
     "src/cli.mjs",
     "src/compose.mjs",
     "src/control-checks.mjs",

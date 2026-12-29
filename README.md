@@ -322,6 +322,23 @@ Repeat `--motion-video` for comparison and `--resume`. Saved settings do
 not authorize recording. If a file is missing, check the affected profile
 before you reuse the result. Keep the original run for diagnosis.
 
+## Retry an unknown certificate authority
+
+If you trust the site despite an unknown certificate authority, explicitly
+approve its exact HTTPS origin for a new Chromium extraction. The browser
+cannot verify the site's identity on that retry. Use only public content.
+
+```sh
+npm run style -- extract https://example.org:8443/page --retry-origin https://example.org:8443 --out runs/retry-tls
+```
+
+Use the canonical origin without a trailing slash. Omit the default port
+443. Each profile starts with strict validation. Only an unknown authority
+at that origin allows one retry in a disposable browser. Another port
+does not share approval. Separate visits can still fail strict validation.
+The permission expires with the command. `compare` and `--resume` reject
+the flag. A resume can reuse saved captures without visiting the site.
+
 ## Resume a private extraction
 
 Set `URL` to the authorized page. If the first command stops, run the

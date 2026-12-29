@@ -43,9 +43,10 @@ async function check(server, name, scheme, partial) {
 }
 
 await exec('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-  '-subj', '/CN=localhost', '-keyout', 'key.pem', '-out', 'cert.pem'], { cwd });
+  '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', 'key.pem', '-out', 'cert.pem'], { cwd });
 const credentials = async (cert, key) => ({ cert: await readFile(cert), key: await readFile(key) });
-const invalid = secureServer(await credentials(resolve(cwd, 'cert.pem'), resolve(cwd, 'key.pem')));
+const untrusted = await credentials(resolve(cwd, 'cert.pem'), resolve(cwd, 'key.pem'));
+const invalid = secureServer(untrusted);
 let rejected = 0;
 invalid.on('tlsClientError', () => rejected++);
 invalid.on('request', () => assert.fail('Untrusted certificate accepted'));
@@ -57,6 +58,64 @@ for (const [name, profile] of Object.entries(failure.profiles)) {
   assert.ok(failure.stderr.includes(`${name}:`));
 }
 assert.doesNotMatch(failure.stderr, /127\.0\.0\.1/);
+
+const denied = secureServer(untrusted, () => assert.fail('Another port received HTTP'));
+const approved = secureServer(untrusted);
+for (const server of [denied, approved]) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+}
+try {
+  const origin = `https://127.0.0.1:${approved.address().port}`;
+  const other = `https://127.0.0.1:${denied.address().port}`;
+  const url = `${origin}/page`;
+  const grant = ['--retry-origin', origin];
+  const visits = [];
+  let deniedTLS = 0;
+  denied.on('tlsClientError', () => deniedTLS++);
+  approved.on('request', (req, res) => {
+    assert.ok(!req.headers.cookie && !req.headers.authorization);
+    visits.push(req.url);
+    if (req.url === '/jump') return res.writeHead(302, { Location: `${other}/destination` }).end();
+    res.end(`${html}<img src="${other}/image"><iframe src="${other}/frame"></iframe>`);
+  });
+  for (const args of [['--retry-origin', other], [...grant, ...grant], [...grant, '--resume', 'untrusted']]) {
+    await assert.rejects(run('extract', url, '--out', 'invalid', ...args), { code: 1, stderr: /--retry-origin/ });
+  }
+  await run('extract', url, '--out', 'recovered', '--settle-ms', '0', ...grant);
+  const recovered = JSON.parse((await run('coverage', 'recovered')).stdout);
+  for (const name of ['desktop', 'tablet', 'mobile']) {
+    const { opening } = recovered.profiles[name];
+    assert.equal(opening.status, 'measured');
+    assert.equal(opening.documentNavigation.status, 200);
+    assert.ok(opening.documentNavigation.subresourceFailures > 0);
+  }
+  assert.ok(deniedTLS > 0);
+  await run('export-spec', 'recovered', '--out', 'design');
+  const spec = await readFile(resolve(cwd, 'design/portable-spec.json'), 'utf8');
+  assert.doesNotMatch(spec, /127\.0\.0\.1|retry-origin/);
+  const { profiles } = JSON.parse(spec);
+  for (const name of ['desktop', 'tablet', 'mobile']) assert.equal(profiles[name].status, 'observed');
+  const before = deniedTLS;
+  await assert.rejects(run('extract', `${origin}/jump`, '--out', 'redirect', ...grant), { code: 2 });
+  assert.ok(visits.includes('/jump') && deniedTLS > before);
+  const count = visits.length;
+  await assert.rejects(run('compare', url, '--out', 'invalid', '--reference', 'recovered', ...grant), { code: 1, stderr: /--retry-origin/ });
+  await assert.rejects(run('compare', url, '--out', 'compared', '--reference', 'recovered'), { code: 2 });
+  await assert.rejects(run('extract', url, '--out', 'resumed', '--resume', 'recovered', '--viewport', 'mobile=400x860'), { code: 2 });
+  await assert.rejects(run('extract', url, '--out', 'fresh'), { code: 2 });
+  for (const name of ['compared', 'resumed', 'fresh']) {
+    const { profiles } = JSON.parse((await run('coverage', name)).stdout);
+    assert.equal(profiles.mobile.opening.documentNavigation.outcome, 'certificate');
+  }
+  assert.equal(visits.length, count);
+  console.log('Recovered profiles exported. Other port and subsequent commands remained strict.');
+} finally {
+  for (const server of [approved, denied]) {
+    server.close();
+    server.closeAllConnections();
+  }
+}
 
 let visits = 0;
 const partial = createServer((req, res) => {
