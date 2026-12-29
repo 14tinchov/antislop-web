@@ -1,9 +1,128 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
+import { chromium } from 'playwright';
+import { registry } from 'playwright-core/lib/server/registry/index';
 import { PNG } from 'pngjs';
+import { startJourneyVideo } from '../src/journey-video.mjs';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
 import { reconcile, worksheet } from '../src/human-review.mjs';
 import { compositionSources, firstViewComposition, renderedFrame } from '../src/visual.mjs';
+
+test('a delayed encoder can drain a small queue but cannot publish an overfull pipe',
+  { skip: process.platform === 'win32' }, async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'pipe-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const executable = join(directory, 'delayed-encoder');
+    await writeFile(executable, `#!/usr/bin/env node
+      const output = process.argv.at(-1);
+      setTimeout(() => process.stdin.resume(), 500);
+      process.stdin.on('end', () => require('node:fs').writeFileSync(output, 'drained'));
+    `, { mode: 0o700 });
+    t.mock.method(registry.findExecutable('ffmpeg'), 'executablePath', () => executable);
+    const session = new EventEmitter();
+    session.send = session.detach = async () => {};
+    async function encode(size, filename) {
+      const buffer = Buffer.alloc(size);
+      const video = await startJourneyVideo({
+        context: () => ({ newCDPSession: async () => session }),
+        evaluate: async () => 1000,
+        screenshot: async () => buffer,
+      }, join(directory, filename));
+      return video.stop();
+    }
+    assert.equal((await encode(1024, 'small.webm')).encoder, 'saved');
+    const blocked = await encode(9 * 1024 * 1024, 'blocked.webm');
+    assert.equal(blocked.encoder, 'failed');
+    assert.equal(blocked.bytes, 0);
+    assert.deepEqual(blocked.samples, []);
+    assert.deepEqual((await readdir(directory)).sort(), ['delayed-encoder', 'small.webm']);
+  });
+
+test('journey video reports encoded runs, not overwritten arrivals or repeated observations', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'journey-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 160, height: 120 } });
+  const session = new EventEmitter();
+  session.send = session.detach = async () => {};
+  const recordingPage = {
+    context: () => ({ newCDPSession: async () => session }),
+    evaluate: callback => page.evaluate(callback),
+    screenshot: options => page.screenshot(options),
+  };
+  const data = (await page.screenshot({ type: 'jpeg' })).toString('base64');
+  const file = join(directory, 'desktop-motion.webm');
+  const before = await page.evaluate(() => performance.now());
+  const recording = await startJourneyVideo(recordingPage, file);
+  const after = await page.evaluate(() => performance.now());
+  await delay(130);
+  for (let sessionId = 0; sessionId < 10; sessionId++) session.emit('Page.screencastFrame', { data, sessionId });
+  await delay(90);
+  const timing = await recording.stop();
+  assert.equal(timing.encoder, 'saved');
+  assert.equal(timing.bytes, (await stat(file)).size);
+  assert.ok(timing.firstPageMs + timing.uncertaintyMs >= before);
+  assert.ok(timing.firstPageMs - timing.uncertaintyMs <= after);
+  assert.ok(timing.overwritten > 0);
+  assert.equal(timing.samples.length + timing.overwritten, 12);
+  assert.equal(timing.samples[0].source, 'initial');
+  assert.equal(timing.samples.at(-1).source, 'final');
+  assert.equal(timing.finalPaddingMs, 80);
+  assert.ok(timing.maxGapMs >= 120);
+  let frames = 0;
+  for (const sample of timing.samples) {
+    assert.equal(sample.ptsMs, frames * 40);
+    frames += sample.frames;
+  }
+  assert.equal(timing.repeatedFrames, frames - timing.samples.length);
+
+  const failed = await startJourneyVideo(recordingPage, join(directory, 'missing', 'output.webm'));
+  const failure = await failed.stop();
+  assert.equal(failure.encoder, 'failed');
+  assert.equal(failure.bytes, 0);
+  assert.deepEqual(failure.samples, []);
+  assert.deepEqual(await readdir(directory), ['desktop-motion.webm']);
+
+  const evidence = capture();
+  Object.assign(evidence.settings, { fullScroll: true, motionVideo: true, narrativeVideo: true });
+  const run = evidence.runs.desktop;
+  run.orderedScroll = { status: 'partial', termination: 'error',
+    motionVideo: { status: 'partial', videoTiming: { ...timing, secret: 'private-value' } } };
+  run.narrativeVideo = { status: 'unavailable', videoTiming: failure };
+  async function coverage() {
+    await writeFile(join(directory, 'evidence.json.gz'), gzipSync(JSON.stringify(evidence)));
+    const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, [cli, 'coverage', directory]);
+    assert.doesNotMatch(stdout, /private-value|"samples"/);
+    return JSON.parse(stdout).profiles.desktop;
+  }
+  const report = await coverage();
+  assert.equal(report.motionVideo.status, 'unverified');
+  assert.equal(report.motionVideo.videoTiming.independentSamples, timing.samples.length);
+  assert.equal(report.narrativeVideo.videoTiming.encoder, 'failed');
+  run.orderedScroll.motionVideo.videoTiming = failure;
+  delete run.narrativeVideo.videoTiming;
+  const legacy = await coverage();
+  assert.equal(legacy.motionVideo.videoTiming.encoder, 'failed');
+  assert.deepEqual(legacy.narrativeVideo.videoTiming, { status: 'unverified' });
+  run.narrativeVideo.videoTiming = { ...timing, maxGapMs: 'private-value' };
+  assert.deepEqual((await coverage()).narrativeVideo.videoTiming, { status: 'unverified' });
+  const impossible = structuredClone(timing);
+  impossible.samples.at(-1).receivedMs = impossible.samples.at(-1).ptsMs + 1000;
+  impossible.elapsedMs = impossible.samples.at(-1).receivedMs + 5;
+  run.narrativeVideo.videoTiming = impossible;
+  assert.equal((await coverage()).narrativeVideo.videoTiming.status, 'unverified');
+});
 
 function capture(tag = 'video', profile = 'desktop') {
   const viewport = [800, 600];

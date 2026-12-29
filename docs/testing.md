@@ -24,6 +24,33 @@ Use doubles to test transport errors. Verify real host behavior separately
 with permission and a budget. Capture success does not establish coverage,
 and a screenshot cannot establish motion.
 
+## Check the video clock
+
+Use a clean installation of the packed archive. Set `PACKAGE` to the installed
+`antislop-web` directory. Run these checks from the checkout:
+
+```sh
+node scripts/journey-matrix/video-clock.mjs "$PACKAGE"
+node scripts/journey-matrix/video-cli.mjs "$PACKAGE"
+```
+
+Compare the decoded flash with the page events from the same visit. Check
+both ordered profiles and the separate desktop recording. Matching endpoints
+cannot establish that the flash survived. Use the second check to verify
+scroll ownership, comparison and recovery.
+
+Run `node src/cli.mjs coverage <directory>` on an extraction made with
+`--motion-video`. Check the video timing separately from scroll coverage.
+The recorder starts after target selection. Time zero in the WebM identifies
+the first saved image. It does not identify the page's first paint.
+`videoTiming.initialBlindMs` is the lower bound on the time before that
+image, relative to the page clock. `firstPageMs` is the midpoint of the
+capture interval. Add and subtract `uncertaintyMs` to get its bounds.
+`maxGapMs` is the largest gap between source images on the video timeline.
+For each interval, inspect `videoTiming.samples` in private evidence.
+At 25 frames per second, the encoder can repeat an image every 40 ms.
+Those copies cannot establish what appeared between observations.
+
 ## Check mobile entrance timing
 
 Run `node scripts/journey-matrix/mobile-opening.mjs "$PACKAGE"` from the
