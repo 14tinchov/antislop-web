@@ -15,6 +15,7 @@ import { measureHeading } from './painted-text-contrast.mjs';
 import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
 import { captureWheelReveal, openingProbeBudget } from './wheel-reveal-probe.mjs';
 import { capturePointerFollow } from './pointer-follow-probe.mjs';
+import { watchArtwork } from './artwork.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
@@ -290,6 +291,8 @@ async function observeOpening(context, target, settleMs) {
     await context.route(/^(https?|ftp):/i, route => route.abort());
   }
   const page = await context.newPage();
+  const artworkVisits = [];
+  const artwork = watchArtwork(page, artworkVisits, 'opening');
   const pageErrors = new Set();
   page.on('pageerror', error => pageErrors.add(error.message));
   const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 15000 });
@@ -310,6 +313,7 @@ async function observeOpening(context, target, settleMs) {
   const blocked = /^(?:preparing renderer[.…]*$|module failed to load:|this browser can.t show the 3d experience|graphics not supported$|page not found$|404 page not found$)/i;
   if (visible.some(sample => blocked.test(sample.text.trim()))) throw new Error('Opening shows a loading or error screen');
   const screenshot = await page.screenshot({ timeout: 8000 });
+  await artwork.observe('desktop-initial.png');
   const rendered = renderedTone(screenshot);
   if (Object.values(rendered.tonePct).some(value => value === 100) &&
       rendered.swatches[0]?.areaPct === 100 && !rendered.contrastAgainstGround) {
@@ -320,7 +324,7 @@ async function observeOpening(context, target, settleMs) {
     consent: { status: await panels.evaluate(roots => roots.length) ? 'changed-or-inconclusive' : 'not-observed' },
     ...evidence, status: 'captured', finalUrl: page.url(), title, fontsReady, visual, entryAvailability,
     checkpoints: [{ action: 'initial', screenshot: 'desktop-initial.png', changes: [] }],
-    hover: { status: 'not-requested' }, assets: [], failures: [], pageErrors: [...pageErrors],
+    hover: { status: 'not-requested' }, artworkVisits, assets: [], failures: [], pageErrors: [...pageErrors],
   };
   return { desktop, screenshot };
 }
@@ -368,6 +372,7 @@ export async function capture(target, out, options = {}, attempt) {
         } else await ctx.route(/^(https?|ftp):/i, route => route.abort());
       };
       const assets = new Map();
+      const artworkVisits = [];
       const failures = new Set();
       const pageErrors = new Set();
       const captureWarnings = new Set();
@@ -378,6 +383,7 @@ export async function capture(target, out, options = {}, attempt) {
       try {
         await isolateLocal(context);
         const page = await context.newPage();
+        const artwork = watchArtwork(page, artworkVisits, 'checkpoints');
         page.on('requestfailed', r => failures.add(`${r.failure()?.errorText}: ${r.url()}`));
         page.on('pageerror', e => pageErrors.add(e.message));
         page.on('response', response => {
@@ -401,6 +407,7 @@ export async function capture(target, out, options = {}, attempt) {
         const arrival = await readFrame(page, true);
         const intro = `${name}-arrival.png`;
         await page.screenshot({ path: join(out, intro), timeout: screenshotTimeoutMs });
+        await artwork.observe(intro);
         const openedAt = Date.now();
         const fontsReady = await settle(page);
         await page.waitForTimeout(Math.max(0, settleMs - (Date.now() - openedAt)));
@@ -477,6 +484,7 @@ export async function capture(target, out, options = {}, attempt) {
           }
           const scene = scenes ? await page.evaluate(sceneGeometry, panels).catch(() => null) : null;
           const png = await page.screenshot({ path: join(out, screenshot), timeout: screenshotTimeoutMs });
+          await artwork.observe(screenshot);
           if (label === 'initial') await confirmOpening();
           if (label === 'initial' || (label === 'after-one-screen' && late.scrollY > 0)) {
             const sources = label === 'initial' ? compositionSources(evidence) : null;
@@ -503,10 +511,11 @@ export async function capture(target, out, options = {}, attempt) {
           await tab.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
           await tab.waitForTimeout(120);
         };
-        const shot = async (label, tab = page) => {
+        const shot = async (label, tab = page, visit = artwork) => {
           const screenshot = `${name}-${label}.png`;
           try {
             await tab.screenshot({ path: join(out, screenshot), timeout: 2500 });
+            await visit.observe(screenshot);
             return screenshot;
           } catch {
             return null;
@@ -520,10 +529,10 @@ export async function capture(target, out, options = {}, attempt) {
         const wheel = await reset().then(() => wheelProbe(page, viewport, shot, { recordBefore: gestureFrames && name === 'desktop', budget }))
           .catch(() => unavailable);
         const reveal = budget && await captureWheelReveal({
-          context, contextOptions, isolateLocal, budget, captureId, channel, viewport, url: finalUrl,
+          context, contextOptions, isolateLocal, budget, captureId, channel, viewport, url: finalUrl, artworkVisits,
         });
         const pointerFollow = options.pointerFollow && desktopOpening && await capturePointerFollow({
-          context, contextOptions, isolateLocal, captureId, viewport, url: finalUrl,
+          context, contextOptions, isolateLocal, captureId, viewport, url: finalUrl, artworkVisits,
         });
         const { interactions, legacyHover: hover } = await reset()
           .then(() => interactionProbes(page, name, viewport, label => shot(label), () => readFrame(page)))
@@ -537,6 +546,7 @@ export async function capture(target, out, options = {}, attempt) {
           let tab;
           try {
             tab = await context.newPage();
+            const touchArtwork = watchArtwork(tab, artworkVisits, 'touch');
             const response = await tab.goto(finalUrl, { waitUntil: 'domcontentloaded', timeout: 8000 });
             if (response && !response.ok()) throw new Error('Touch probe navigation failed');
             if (gestureFrames) {
@@ -547,7 +557,7 @@ export async function capture(target, out, options = {}, attempt) {
             }
             await observeConsent(tab).catch(() => {});
             await reset(tab);
-            touch = await touchProbe(tab, viewport, label => shot(label, tab), { recordBefore: gestureFrames });
+            touch = await touchProbe(tab, viewport, label => shot(label, tab, touchArtwork), { recordBefore: gestureFrames });
           } catch {
             touch = unavailable;
           } finally {
@@ -555,22 +565,24 @@ export async function capture(target, out, options = {}, attempt) {
           }
         }
         const heroVisual = name === 'desktop' || (name === 'mobile' && mobileOpening)
-          ? await captureHeroVisual(context, target, out, name) : undefined;
+          ? await captureHeroVisual(context, target, out, name, artworkVisits) : undefined;
         let orderedScroll, narrativeVideo;
         if (fullScroll && (name === 'desktop' || name === 'mobile')) {
           const ordered = ctx => captureOrderedScroll(ctx, target, out, name, {
-            settleMs, screenshotTimeoutMs, recordMotion: motionVideo,
+            settleMs, screenshotTimeoutMs, recordMotion: motionVideo, artworkVisits,
           });
           orderedScroll = motionVideo
             ? await recordJourney(browser, contextOptions, isolateLocal, ordered) : await ordered(context);
           if (motionVideo && name === 'desktop')
             narrativeVideo = await recordJourney(browser, contextOptions, isolateLocal,
-              ctx => captureNarrativeVideo(ctx, target, out, { settleMs }));
+              ctx => captureNarrativeVideo(ctx, target, out, { settleMs, artworkVisits }));
         }
         let reduced = null;
         if (name === 'desktop') {
           try {
             await page.emulateMedia({ reducedMotion: 'reduce' });
+            artwork.stop();
+            const reducedArtwork = watchArtwork(page, artworkVisits, 'reduced-motion');
             const options = { waitUntil: 'domcontentloaded', timeout: 15000 };
             if (page.url() === finalUrl) await page.reload(options);
             else await page.goto(finalUrl, options);
@@ -579,6 +591,7 @@ export async function capture(target, out, options = {}, attempt) {
             if ((await observeEntry(page)).status !== 'available-candidate') throw new Error('Entry availability unresolved');
             const reducedConsent = await observeConsent(page).catch(() => null);
             await page.screenshot({ path: join(out, 'desktop-reduced-motion.png'), timeout: screenshotTimeoutMs });
+            await reducedArtwork.observe('desktop-reduced-motion.png');
             reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await readFrame(page), ...ambient };
             if (visual.initial.composition?.dominantMediaBox?.kind === 'video' && reducedFontsReady &&
                 page.url() === finalUrl && reducedConsent?.status === consent.status) {
@@ -624,6 +637,7 @@ export async function capture(target, out, options = {}, attempt) {
         runs[name] = { status: 'failed', reason: e.message, entryAvailability, checkpoints, failures: [...failures],
           pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } finally {
+        runs[name].artworkVisits = artworkVisits;
         await attempt?.checkpoint(name, runs[name], browser.version());
         await context.close();
       }

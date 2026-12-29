@@ -12,6 +12,7 @@ import { sceneSession, trackNavigation } from './scene-session.mjs';
 import { journeyTiming } from './scroll-journey.mjs';
 import { startMotionRecording } from './motion-recording.mjs';
 import { observeEntry } from './entry-availability.mjs';
+import { watchArtwork } from './artwork.mjs';
 const { PNG } = pngjs;
 
 export function sampleChoreography(surface, { panels = [], read } = {}) {
@@ -213,8 +214,9 @@ function paintedTarget(frame, [width, height]) {
     y + h * .15 >= 0 && y + h * .85 <= height);
 }
 
-export async function captureOrderedScroll(context, target, out, profile, { settleMs = 2900, screenshotTimeoutMs = 8000, maxGestures = 64, gestureWaitMs = journeyTiming.gestureMs, recordMotion = false, bindRoot } = {}) {
+export async function captureOrderedScroll(context, target, out, profile, { settleMs = 2900, screenshotTimeoutMs = 8000, maxGestures = 64, gestureWaitMs = journeyTiming.gestureMs, recordMotion = false, bindRoot, artworkVisits } = {}) {
   const page = await context.newPage();
+  const artwork = watchArtwork(page, artworkVisits, 'ordered-scroll');
   const recording = recordMotion ? startMotionRecording(page, out, profile) : null;
   const frames = [];
   const paintedInteractions = [];
@@ -259,6 +261,7 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
         const after = await surface.root.evaluate(sampleChoreography, { panels, read: surface.read });
         session.observe(after.observation);
         frame.afterY = after.y; frame.afterClock = after.clock;
+        await artwork?.observe(name);
       }
       frames.push(frame); recording?.event('ordered-sample',{frame:frame.id,phase,y:frame.y,max:frame.max}); return frame;
     };
