@@ -6,6 +6,7 @@ import { startJourneyVideo } from './journey-video.mjs';
 import { sceneTarget, stalledInput } from './scene-input.mjs';
 import { finishOwnership } from './scene-ownership.mjs';
 import { sceneSession, trackNavigation } from './scene-session.mjs';
+import { watchArtwork } from './artwork.mjs';
 
 const stationaryRoot = sample => sample.max === 0 && sample.y === 0;
 
@@ -30,12 +31,14 @@ export function narrativeCoverage(samples, inputs, viewport, termination) {
 }
 
 export async function captureNarrativeVideo(context, target, out, {
-  settleMs = 0, maxDurationMs = 90000, targetDurationMs = 60000, intervalMs = 25, bindRoot,
+  settleMs = 0, maxDurationMs = 90000, targetDurationMs = 60000, intervalMs = 25, bindRoot, artworkVisits,
 } = {}) {
   const page = await context.newPage();
+  const artwork = watchArtwork(page, artworkVisits, 'narrative');
   let video, start = performance.now();
   const { width, height } = page.viewportSize(), viewport = [width, height];
   const samples = [], inputs = [];
+  let lastArtworkMs = -Infinity;
   let termination = 'limit', reason, videoTiming, timer, pending, surface, session, navigated;
   const errors = [];
   page.on('pageerror', error => errors.push(String(error.message).slice(0, 300)));
@@ -59,6 +62,10 @@ export async function captureNarrativeVideo(context, target, out, {
     session?.observe(observation);
     const row = { ms: Math.round(performance.now() - start), ...data };
     samples.push(row);
+    if (row.ms - lastArtworkMs >= 1000 || termination !== 'limit') {
+      lastArtworkMs = row.ms;
+      await artwork?.observe(samples.length - 1);
+    }
     return row;
   };
   const filename = 'desktop-narrative.webm';

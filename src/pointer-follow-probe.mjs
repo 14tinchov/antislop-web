@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PNG } from 'pngjs';
 import { paintedFraction } from './animation-painted-probe.mjs';
 import { covered, entryGeometry } from './entry-availability.mjs';
+import { watchArtwork } from './artwork.mjs';
 
 const phases = [
   ['center', 'center', 400],
@@ -83,8 +84,9 @@ function paintedDirection(before, after, displacement) {
   return left < right ? 'left' : 'right';
 }
 
-async function visit(ctx, { url, viewport }, stimulus) {
+async function visit(ctx, { url, viewport, artworkVisits }, stimulus, index) {
   const page = await ctx.newPage();
+  const visitArtwork = watchArtwork(page, artworkVisits, `pointer-${index}-${stimulus}`);
   const key = randomUUID();
   await page.addInitScript(monitor, key);
   let navigations = 0;
@@ -112,6 +114,7 @@ async function visit(ctx, { url, viewport }, stimulus) {
     const frame = await read();
     const bytes = await page.screenshot({ clip: { x, y, width, height }, timeout: 1800 });
     await read();
+    await visitArtwork?.observe(phase);
     const png = PNG.sync.read(bytes);
     start ??= frame.clock;
     const paint = baseline ? paintedFraction(baseline, png) : 0;
@@ -128,16 +131,16 @@ async function visit(ctx, { url, viewport }, stimulus) {
   return { trial: { stimulus, box, samples }, tag, sample };
 }
 
-export async function capturePointerFollow({ context, contextOptions, isolateLocal, url, viewport, captureId }) {
+export async function capturePointerFollow({ context, contextOptions, isolateLocal, url, viewport, captureId, artworkVisits }) {
   const trace = { version: 1, captureId, viewport, trials: [] };
   const contexts = [];
   let closed = false, timer;
-  async function open(stimulus) {
+  async function open(stimulus, index) {
     const ctx = await context.browser().newContext(contextOptions);
     if (closed) return ctx.close();
     contexts.push(ctx);
     await isolateLocal(ctx);
-    return visit(ctx, { url, viewport }, stimulus);
+    return visit(ctx, { url, viewport, artworkVisits }, stimulus, index);
   }
   async function measure() {
     const opened = await Promise.allSettled(['idle', 'path', 'path'].map(open));

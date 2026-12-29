@@ -4,6 +4,7 @@ import { paintedDifference } from './animation-painted-probe.mjs';
 import { covered, entryGeometry, observeEntry } from './entry-availability.mjs';
 import { wheelProbe } from './probe.mjs';
 import { inputAtMs, probeLimits, revealVersion, sampleAtMs } from './wheel-reveal.mjs';
+import { watchArtwork } from './artwork.mjs';
 
 export function openingProbeBudget() {
   const started = performance.now();
@@ -73,13 +74,14 @@ function monitor(key) {
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 
-async function frame(page, recorder, at, baseline) {
+async function frame(page, recorder, at, artwork, baseline) {
   await recorder.evaluate((r, at) => r.wait(at), at);
   const first = await recorder.evaluate(r => r.read());
   if (covered(await page.evaluate(entryGeometry))) throw Error('Covered panel');
   const bytes = await page.screenshot({ timeout: 1800 });
   if (covered(await page.evaluate(entryGeometry))) throw Error('Covered panel');
   const last = await recorder.evaluate(r => r.read());
+  await artwork?.observe(baseline ? 'after' : 'before');
   if (!first || !last || first.panel !== last.panel || first.y !== last.y || !last.stable ||
       JSON.stringify(first.landmark) !== JSON.stringify(last.landmark)) throw Error('Unstable panel');
   const { landmark, ...sample } = first;
@@ -112,7 +114,7 @@ async function frame(page, recorder, at, baseline) {
   return { sample, png, bounds };
 }
 
-async function trial(page, trace, stimulus, budget) {
+async function trial(page, trace, stimulus, budget, artwork) {
   const key = randomUUID();
   await page.addInitScript(monitor, key);
   const response = await page.goto(trace.url, { waitUntil: 'domcontentloaded', timeout: 8000 });
@@ -128,11 +130,11 @@ async function trial(page, trace, stimulus, budget) {
   if (opening.status !== 'available-candidate') throw Error('No comparable opening');
   const { timeOrigin, viewport, scroll } = opening.samples[opening.selected].after;
   await page.mouse.move(...viewport.map(n => Math.floor(n / 2)));
-  const before = await frame(page, recorder, inputAtMs);
+  const before = await frame(page, recorder, inputAtMs, artwork);
   if (!before.sample.stable || page.url() !== trace.url || before.sample.y !== 0 ||
       before.sample.ms > inputAtMs + 300) throw Error('No matching reset');
   const probe = stimulus === 'wheel' ? await wheelProbe(page, viewport, () => null, { budget, positioned: true }) : null;
-  const after = await frame(page, recorder, sampleAtMs, before);
+  const after = await frame(page, recorder, sampleAtMs, artwork, before);
   const { events, readyMs, loadMs, changedBeforeInput } = await recorder.evaluate(r => {
     const navigation = performance.getEntriesByType('navigation')[0];
     return { events: r.events, changedBeforeInput: r.changedBeforeInput,
@@ -143,7 +145,7 @@ async function trial(page, trace, stimulus, budget) {
     reset: { status: opening.status, timeOrigin, readyMs, loadMs, viewport, scroll }, before: before.sample, after: after.sample, events, probe };
 }
 
-export async function captureWheelReveal({ context, contextOptions, isolateLocal, budget, ...metadata }) {
+export async function captureWheelReveal({ context, contextOptions, isolateLocal, budget, artworkVisits, ...metadata }) {
   const browser = context.browser();
   const trace = { version: revealVersion, profile: 'desktop', browser: browser.version(), ...metadata };
   const { signal } = budget;
@@ -159,7 +161,8 @@ export async function captureWheelReveal({ context, contextOptions, isolateLocal
       if (fresh) await isolateLocal(ctx);
       page = await ctx.newPage();
       signal.throwIfAborted();
-      return await trial(page, trace, stimulus, budget);
+      const artwork = watchArtwork(page, artworkVisits, `reveal-${fresh ? 'fresh' : 'shared'}-${stimulus}`);
+      return await trial(page, trace, stimulus, budget, artwork);
     } finally {
       signal.removeEventListener('abort', close);
       await close();

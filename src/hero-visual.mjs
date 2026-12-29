@@ -8,6 +8,7 @@ import { ambientMotion } from './ambient-motion.mjs';
 import { covered, entryGeometry } from './entry-availability.mjs';
 import { paintedDifference } from './animation-painted-probe.mjs';
 import { openingSequence } from './opening-sequence.mjs';
+import { watchArtwork } from './artwork.mjs';
 
 const entryOffsets = [...openingOffsets, 5000, 6500, 8000, 10000, 12000];
 
@@ -143,8 +144,9 @@ function mobileEntry(frames, shots, opening, viewport) {
   return trace;
 }
 
-export async function captureHeroVisual(context, target, out, profile) {
+export async function captureHeroVisual(context, target, out, profile, artworkVisits) {
   const page = await context.newPage();
+  const artwork = watchArtwork(page, artworkVisits, 'hero');
   const entryOnly = profile === 'mobile';
   const probed = new Set();
   const frames = [], paints = [], ambientFrames = [];
@@ -159,6 +161,7 @@ export async function captureHeroVisual(context, target, out, profile) {
       const frame = await timedShot(page, { path: join(out, screenshot), timeout: 2500 }, entryOnly);
       const { before, after, png } = frame;
       frames.push({ phase, requestedY, screenshot, before, after });
+      await artwork?.observe(screenshot);
       if (phase === 'entry') {
         ambientFrames.push(frame);
         if (entryOnly) {
