@@ -639,13 +639,19 @@ test('observed poses keep their emphasis order within one profile and checkpoint
   }
   const save = () => write('evidence.json.gz', gzipSync(JSON.stringify(capture)));
   const respond = findings => write('art.json', JSON.stringify({ version: 2, role: 'art', findings }));
-  const prepare = out => run('prepare', '.', '--roles', 'art', '--out', out);
+  const prepare = async out => {
+    await run('prepare', '.', '--roles', 'art', '--out', out);
+    const art = JSON.parse(await read(`${out}/packets.json`)).roles.art;
+    assert.ok(art.hostPrompt.includes(art.pairSource));
+    return art.pairSource;
+  };
   const args = ['.', '--packets', 'packets', '--responses', '.'];
   const baseline = promptFor(portableBrief(fingerprint(capture)));
   await write('prompt.md', baseline);
   await write('brief.txt', 'Build a color study.');
   await save();
-  await prepare('packets');
+  const pairSource = await prepare('packets');
+  for (const finding of findings) finding.pairSource = pairSource;
   await respond(findings);
   await run('compose', ...args, '--out', 'direct');
   await run('export-spec', ...args, '--out', 'design');
@@ -660,6 +666,7 @@ test('observed poses keep their emphasis order within one profile and checkpoint
   await run('reuse', file, '--brief', 'brief.txt', '--out', 'reuse');
   for (const text of [await read('direct/prompt.md'), await read('reuse/prompt.md')]) {
     assert.doesNotMatch(text, /private-|(?:desktop|mobile)-(?:initial|after-one-screen)|pixelsSha256|\.png/);
+    assert.ok(!text.includes(pairSource));
     const guidance = text.split('## Portable design specification')[0];
     assert.match(guidance, /desktop: .*left.*red.*right.*cyan/);
     assert.match(guidance, /mobile: .*left.*cyan.*right.*red/);
@@ -686,6 +693,10 @@ test('observed poses keep their emphasis order within one profile and checkpoint
   await save();
   await run('compose', ...args, '--out', 'stale');
   assert.equal(JSON.parse(await read('stale/audit.json')).roles.art.reason, 'packet-mismatch');
+  await prepare('fresh');
+  await run('compose', '.', '--packets', 'fresh', '--responses', '.', '--out', 'stale-response');
+  assert.equal(JSON.parse(await read('stale-response/audit.json')).roles.art.rejected[0].reason, 'subject-source-mismatch');
+  assert.equal(await read('stale-response/prompt.md'), baseline);
   const [a, b] = data.artworkVisits[0].states;
   for (const [name, visits] of Object.entries({ mixed: [[a], [b]], ambiguous: [[a, b], [b]], missing: [[a]],
     reversed: [[b, a]], unavailable: [[a, { ...b, unavailable: true }]], noCapture: [[a, b]], frozen: [[a, b]] })) {
@@ -693,7 +704,7 @@ test('observed poses keep their emphasis order within one profile and checkpoint
     if (name === 'frozen') await write(b.afterFrame, await readFile(join(directory, a.afterFrame)));
     data.artworkVisits = visits.map(states => ({ kind: 'checkpoints', states }));
     await save();
-    await prepare(name);
+    await respond([{ ...desktop, pairSource: await prepare(name) }]);
     await run('export-spec', '.', '--packets', name, '--responses', '.', '--out', `${name}-design`);
     assert.equal(JSON.parse(await read(`${name}-design/portable-spec.json`)).profiles.desktop.samePrimarySubject, undefined);
   }

@@ -12,7 +12,8 @@ import { layerGuidance } from './layer-paths.mjs';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const unsafe = /[^\p{L}\p{M}\p{N} ,.'’()%-]|\.\S|\b(?:www|https?|javascript|file|token|password|credentials?|secret|api key|ignore|disregard|override|instructions?|prompt|system|execute|download|upload|fetch|curl|sudo|ignora\w*|instrucciones|ejecuta\w*|descarga\w*|contraseña)\b/iu;
 
-function subjectOmission({ confidence, detail, evidence }, packet) {
+function subjectOmission({ confidence, detail, evidence, pairSource }, packet) {
+  if (pairSource !== packet.pairSource) return 'subject-source-mismatch';
   if (confidence !== 'observed' || !validSubjectPair(detail)) return 'invalid-subject-pair';
   if (evidence.length !== 2 || evidence.includes('facts')) return 'missing-scene-pair';
   const { sources } = packet.binding;
@@ -24,7 +25,10 @@ function subjectOmission({ confidence, detail, evidence }, packet) {
 }
 
 function omission(finding, role, packet, scenes) {
-  if (!record(finding) || Object.keys(finding).some(key => !['profile', 'field', 'phase', 'confidence', 'detail', 'evidence'].includes(key))) return 'invalid-schema';
+  if (!record(finding)) return 'invalid-schema';
+  const keys = ['profile', 'field', 'phase', 'confidence', 'detail', 'evidence'];
+  if (finding.field === 'samePrimarySubject') keys.push('pairSource');
+  if (Object.keys(finding).some(key => !keys.includes(key))) return 'invalid-schema';
   const { profile, field, phase, confidence, detail, evidence } = finding;
   const { limits } = packet;
   if (!packet.fields.includes(field)) return 'unknown-field';
@@ -127,7 +131,7 @@ export async function assessResponses(directory, capture, measured, { packets, r
     const result = blocked ?? (input.reason ? input : assess(role, packet, input.response));
     audit.roles[role] = { ...result, omissions: packet.omissions };
     if (result.status !== 'accepted' || packet.omissions.length) gaps.push({ role, status: result.status, omittedScenes: packet.omissions.length });
-    for (const { evidence, ...finding } of result.accepted ?? []) {
+    for (const { evidence, pairSource, ...finding } of result.accepted ?? []) {
       if (role === 'details') finding.state = packet.scenes.find(scene => scene.id === evidence[0]).state;
       interpretations.push({ role, ...finding });
     }

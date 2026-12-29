@@ -287,6 +287,7 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
         const frame = artFrame(capture, id);
         return { id, width, height, pixelsSha256: sha256(data), ...(frame && { frame }) };
       }) };
+      packet.pairSource = sha256(JSON.stringify(packet.binding.sources));
     }
     if (out) {
       const bytes = PNG.sync.write(compose(ids.map(name => ({ name, image: images.get(name) }))));
@@ -305,7 +306,11 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
       ...(measurements ? [`facts: ${JSON.stringify(measurements)}`] : []),
     ];
     const prompt = [instructions, ...context].join('\n');
-    const hostPrompt = [roleInstructions(role, question, facts, ids, packet.fields), JSON.stringify(scenes), ...context].join('\n');
+    const hostPrompt = [
+      roleInstructions(role, question, facts, ids, packet.fields),
+      ...(packet.pairSource ? [`In each samePrimarySubject finding include "pairSource":"${packet.pairSource}". Omit this key for other fields.`] : []),
+      JSON.stringify(scenes), ...context,
+    ].join('\n');
     packets.roles[role] = { ...packet, status: 'ready', scenes, evidenceIds, sheet, instructions, prompt, hostPrompt, measurements };
     consider(role, packets.roles[role], images);
   }
