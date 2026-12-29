@@ -80,3 +80,26 @@ test('artwork belongs to the visit and state that displayed it, not every succes
   const brief = portableBrief(fingerprint(evidence));
   assert.doesNotMatch(JSON.stringify([brief, promptFor(brief)]), /127\.0\.0\.1|artworkVisits|\/texture/);
 });
+
+test('reduced motion preserves tab state but excludes outgoing requests', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'artwork-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const server = createServer(({ url }, res) => {
+    if (url !== '/') return res.writeHead(200).end('ok');
+    res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html><h1>Gallery</h1>
+      <script>
+        if (!sessionStorage.visited) fetch('/first');
+        sessionStorage.visited = 'yes';
+        addEventListener('pagehide', () => fetch('/leaving', { keepalive: true }));
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) fetch('/reduced');
+      </script>`);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const url = new URL(`http://127.0.0.1:${server.address().port}/`);
+  const { runs } = await capture(url, dir, { profiles: { desktop: [1024, 768] }, settleMs: 0 });
+  const paths = kind => runs.desktop.artworkVisits.find(v => v.kind === kind).resources.map(r => new URL(r.url).pathname);
+  assert.deepEqual(paths('checkpoints'), ['/first', '/leaving']);
+  assert.deepEqual(paths('reduced-motion'), ['/reduced']);
+});

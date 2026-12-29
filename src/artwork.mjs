@@ -77,6 +77,7 @@ export function watchArtwork(page, visits, kind) {
   page.on('requestfinished', finish);
   page.on('requestfailed', finish);
   return {
+    stop: () => page.off('request', start),
     async observe(afterFrame) {
       const { preloads, ...observation } = await page.evaluate(artworkState)
         .catch(() => ({ unavailable: true, subjects: [], preloads: [] }));
