@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import pngjs from 'pngjs';
+import { journeyTiming } from './scroll-journey.mjs';
 const { PNG } = pngjs;
 
 // Compare painted output, not a WebGL buffer or inferred angle.
@@ -22,29 +23,43 @@ export function paintedFraction(a,b,[x0,y0,x1,y1]=[0,0,a.width,a.height],without
   }
   return count?Math.round(changed/count*10000)/10000:null;
 }
-export async function probePaintedInteraction(page,cdp,id,profile,out,expected) {
+export async function probePaintedInteraction(page,cdp,id,profile,out,expected,replay) {
   const samples=[];
   let baseline;
   const initialUrl=page.url();
-  const state=()=>page.evaluate(node=>{
+  const state=()=>page.evaluate(({node,replay})=>{
     const s=window.__antislopOrderedScroll;
     const el=[...document.querySelectorAll('canvas,[data-motion-role="interactive-sphere"]')].find(e=>s?.ids.get(e)===node);
     if(!el)return null;
     const r=el.getBoundingClientRect();
-    return {box:[r.x,r.y,r.width,r.height],y:s.root.scrollTop,viewport:[innerWidth,innerHeight],clock:performance.now()};
-  },id);
+    const box=[r.x,r.y,r.width,r.height];
+    if(replay){
+      const { root, y, max } = replay;
+      if(!root.isConnected || s.root!==root || root.scrollHeight-root.clientHeight!==max ||
+          Math.abs(root.scrollTop-y)>1 || box.some((v,i)=>Math.abs(v-replay.box[i])>2))return null;
+    }
+    return {box,y:s.root.scrollTop,viewport:[innerWidth,innerHeight],clock:performance.now()};
+  },{node:id,replay});
   try{
-    const first=await state();
+    let first;
+    if(replay){
+      await replay.root.evaluate((root,top)=>root.scrollTo({top,behavior:'instant'}),replay.y);
+      for(let i=0;i<journeyTiming.stableSamples;i++){
+        await page.waitForTimeout(journeyTiming.settleMs);
+        first=await state();
+        if(!first)return {status:'unavailable',reason:'painted target or scroll position not restored'};
+      }
+    }else first=await state();
     if(!first||first.viewport.some((v,i)=>Math.abs(v-expected[i])>1))return {status:'unavailable',reason:'viewport or target unavailable'};
     const [x,y,w,h]=first.box;
     const left=Math.round(Math.max(5,x+w*.28)),right=Math.round(Math.min(expected[0]-5,x+w*.72)),center=Math.round(y+h*.5);
     if(right-left<50||center<5||center>expected[1]-5)return {status:'unavailable',reason:'insufficient visible region'};
-    const hit=await page.evaluate(({id,left,right,center})=>{
+    const hit=()=>page.evaluate(({id,left,right,center})=>{
       const s=window.__antislopOrderedScroll;
       const target=[...document.querySelectorAll('canvas,[data-motion-role="interactive-sphere"]')].find(e=>s?.ids.get(e)===id);
       return !!target&&[left,right].every(x=>target.contains(document.elementFromPoint(x,center)));
     },{id,left,right,center});
-    if(!hit)return {status:'unavailable',reason:'painted target not hit at both gesture endpoints'};
+    if(!await hit())return {status:'unavailable',reason:'painted target not hit at both gesture endpoints'};
     const sample=async phase=>{
       if(page.url()!==initialUrl)throw Error('navigation during painted probe');
       const current=await state();
@@ -58,6 +73,7 @@ export async function probePaintedInteraction(page,cdp,id,profile,out,expected) 
       samples.push({phase,image,scroll:current.y,clock:current.clock,comparable,changedFraction:comparable?paintedDifference(baseline,png,first.box,expected):null});
     };
     const drag=async(start,end,phase)=>{
+      if(replay && (!samples.at(-1).comparable || !await hit()))throw Error('painted target changed before drag');
       if(cdp){
         const send=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
         await send('touchStart',[{x:start,y:center}]);

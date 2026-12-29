@@ -1,4 +1,5 @@
 import { measuredJourneys } from './capture-scope.mjs';
+import { comparePaintedInteractions } from './animation-architecture.mjs';
 import { portablePaintedContrast } from './painted-text-contrast.mjs';
 import { consentFact, controlResponses, navigationFact, navigationInstructions, singleScreenFact } from './editorial-state.mjs';
 import { compositingFacts } from './optical-compositing.mjs';
@@ -439,7 +440,10 @@ export function compare(reference, candidate) {
   const orderedScroll = b.orderedScroll && Object.fromEntries(Object.entries(b.orderedScroll).map(([name, result]) => {
     const source = a.orderedScroll?.[name];
     const measured = source?.status === 'captured' && result.status === 'captured';
-    return [name, { reference: source ?? null, candidate: result, status: measured ? 'measured' : 'incomplete' }];
+    const paintedInteraction = measured
+      ? comparePaintedInteractions(reference.runs[name].orderedScroll, candidate.runs[name].orderedScroll, name)
+      : { status: 'unverified' };
+    return [name, { reference: source ?? null, candidate: result, status: measured ? 'measured' : 'incomplete', paintedInteraction }];
   }));
   return { version: 1, verdict: 'manual-review', originality: reuseCheck(reference, candidate), profiles,
     ...(orderedScroll && { orderedScroll }),

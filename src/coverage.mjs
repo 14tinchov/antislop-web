@@ -1,4 +1,5 @@
 import { navigationFact } from './editorial-state.mjs';
+import { paintedDrag } from './animation-architecture.mjs';
 import { openingSequence } from './opening-sequence.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { orderedGap } from './capture-scope.mjs';
@@ -12,6 +13,7 @@ const measurements = {
   orderedScroll: 'Record an ordered traversal with distinct scroll positions.',
   motionVideo: 'Record motion video with timed frames and scroll telemetry.',
   narrativeVideo: 'Record a complete forward traversal with timed geometry.',
+  paintedDrag: 'Compare pressed forward motion, hold and reversal at fixed scroll.',
   gestureFrames: 'Save frames before and after a trusted gesture.',
   scroll: 'Sample the page at two different scroll positions.',
   motion: 'Take early and late readings at a checkpoint.',
@@ -92,6 +94,8 @@ function assessProfile(name, run, settings, reveal, pointer) {
 
   const checkpoints = list(run?.checkpoints);
   const traversal = run?.orderedScroll;
+  const drag = paintedDrag(traversal, name);
+  const action = mobile ? 'Touch drag' : 'Mouse drag';
   const video = ordered && settings.motionVideo === true;
   const narrative = desktop && video;
   const completeTraversal = ordered && !(video ? orderedGap(name, run, size) : traversalGap(traversal, { requestedViewport: size })) &&
@@ -122,6 +126,8 @@ function assessProfile(name, run, settings, reveal, pointer) {
       'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
     narrativeVideo: phase(narrative, narrative && !narrativeGap(run, size),
       'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
+    paintedDrag: phase(ordered, drag.status !== 'unverified',
+      `${action} response: ${drag.status}.`, `${action} missing comparable ${drag.missing}.`),
     interaction: phase(true, wheel || touch || hover || focus || menu,
       'At least one input has paired observations.', 'No input has paired observations.'),
     wheel: phase(true, wheel, 'Trusted wheel input sampled.', 'No paired readings around a trusted wheel input.'),

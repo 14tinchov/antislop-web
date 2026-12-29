@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
+import { assessCoverage } from '../src/coverage.mjs';
 import { captureOrderedScroll } from '../src/ordered-scroll.mjs';
 import { sceneSession } from '../src/scene-session.mjs';
 import { captureNarrativeVideo } from '../src/narrative-recording.mjs';
@@ -24,7 +26,8 @@ test('pressed drag survives recording without painting over the journey', async 
     const mobile = profile === 'mobile';
     const context = await browser.newContext({ viewport: { width: 600, height: 400 }, isMobile: mobile, hasTouch: mobile });
     t.after(() => context.close());
-    await context.route(target.href, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+    await context.route('https://scene.test/**', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <meta name="viewport" content="width=device-width,initial-scale=1">
       <style>body{margin:0}section{height:80vh}canvas{display:block;width:100%;height:70vh;touch-action:pan-y}</style>
       <main><section>Drag to turn the painted dial<canvas></canvas></section><section>End of the journey</section></main>
       <script>
@@ -32,19 +35,48 @@ test('pressed drag survives recording without painting over the journey', async 
         let start;
         function paint(color) { ctx.fillStyle = color; ctx.fillRect(0,0,300,150); }
         paint('blue');
+        if (location.pathname === '/replace') addEventListener('scroll', () => {
+          if (scrollY > innerHeight / 2) canvas.replaceWith(canvas.cloneNode());
+        });
         canvas.onpointerdown = e => { start = e.clientX; canvas.setPointerCapture(e.pointerId); };
-        canvas.onpointermove = e => {
+        if (location.pathname !== '/frozen') canvas.onpointermove = e => {
           if (e.buttons && Math.abs(e.clientX - start) > 60) paint(e.clientX > start ? 'red' : 'blue');
         };
       </script>` }));
-    const run = async recordMotion => captureOrderedScroll(context, target,
-      await mkdtemp(join(dir, profile)), profile, { settleMs: 0, recordMotion });
+    const out = await mkdtemp(join(dir, profile));
+    const run = async (recordMotion, path = '/') => captureOrderedScroll(context, new URL(path, target),
+      recordMotion && path === '/' ? out : await mkdtemp(join(dir, profile)), profile, { settleMs: 0, recordMotion });
     const plain = await run(false);
     const recorded = await run(true);
     assert.equal(plain.paintedInteractions[0]?.status, 'measured', `${profile} ordered drag`);
     assert.equal(recorded.paintedInteractions[0]?.status, 'measured', `${profile} recorded drag`);
-    assert.equal(comparePaintedInteractions(plain, recorded).status, 'observed');
+    const compare = candidate => comparePaintedInteractions(plain, candidate, profile).status;
+    assert.equal(compare(recorded), 'observed');
     assert.equal(recorded.motionVideo.status, 'captured');
+    const samples = recorded.paintedInteractions[0].samples;
+    assert.ok(samples[0].clock >= recorded.motionVideo.telemetry.at(-1).pageClock);
+    for (const frame of recorded.motionVideo.frames) {
+      const { data } = PNG.sync.read(await readFile(join(out, frame.image)));
+      assert.ok(!data.some((red, i) => i % 4 === 0 && red > 200 && data[i + 2] < 50));
+    }
+    const frozen = await run(false, '/frozen');
+    const missing = await run(true, '/replace');
+    assert.equal(missing.motionVideo.status, 'captured');
+    const coverage = orderedScroll => assessCoverage({
+      settings: { profiles: { [profile]: [600, 400] }, fullScroll: true },
+      runs: { [profile]: { status: 'captured', viewport: [600, 400], samples: [{ inViewport: true }], orderedScroll } },
+    }).profiles[profile].paintedDrag;
+    assert.equal(compare(frozen), 'different');
+    assert.match(coverage(frozen).reason, /frozen/);
+    assert.equal(compare(missing), 'unverified');
+    assert.equal(compare({ ...recorded, paintedInteractions: [] }), 'unverified');
+    assert.equal(coverage(missing).status, 'unverified');
+    assert.match(coverage(missing).reason, mobile ? /Touch drag/ : /Mouse drag/);
+    for (const phase of ['forward-settled', 'reverse-active', ...(mobile ? [] : ['hover'])]) {
+      const altered = structuredClone(recorded);
+      altered.paintedInteractions[0].samples.find(s => s.phase === phase).changedFraction = phase === 'forward-settled' ? 0 : 1;
+      assert.equal(compare(altered), phase === 'hover' ? 'unverified' : 'different', phase);
+    }
   }
 });
 
