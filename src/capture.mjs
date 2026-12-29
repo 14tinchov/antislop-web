@@ -580,23 +580,22 @@ export async function capture(target, out, options = {}, attempt) {
         let reduced = null;
         if (name === 'desktop') {
           try {
-            await page.emulateMedia({ reducedMotion: 'reduce' });
-            artwork.stop();
-            const reducedArtwork = watchArtwork(page, artworkVisits, 'reduced-motion');
-            const options = { waitUntil: 'domcontentloaded', timeout: 15000 };
-            if (page.url() === finalUrl) await page.reload(options);
-            else await page.goto(finalUrl, options);
-            const initial = await readFrame(page);
-            const [reducedFontsReady, ambient] = await Promise.all([settle(page), captureReducedAmbient(page)]);
-            if ((await observeEntry(page)).status !== 'available-candidate') throw new Error('Entry availability unresolved');
-            const reducedConsent = await observeConsent(page).catch(() => null);
-            await page.screenshot({ path: join(out, 'desktop-reduced-motion.png'), timeout: screenshotTimeoutMs });
+            await page.close();
+            const tab = await context.newPage();
+            await tab.emulateMedia({ reducedMotion: 'reduce' });
+            const reducedArtwork = watchArtwork(tab, artworkVisits, 'reduced-motion');
+            await tab.goto(finalUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+            const initial = await readFrame(tab);
+            const [reducedFontsReady, ambient] = await Promise.all([settle(tab), captureReducedAmbient(tab)]);
+            if ((await observeEntry(tab)).status !== 'available-candidate') throw new Error('Entry availability unresolved');
+            const reducedConsent = await observeConsent(tab).catch(() => null);
+            await tab.screenshot({ path: join(out, 'desktop-reduced-motion.png'), timeout: screenshotTimeoutMs });
             await reducedArtwork.observe('desktop-reduced-motion.png');
-            reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await readFrame(page), ...ambient };
+            reduced = { screenshot: 'desktop-reduced-motion.png', initial, settled: await readFrame(tab), ...ambient };
             if (visual.initial.composition?.dominantMediaBox?.kind === 'video' && reducedFontsReady &&
-                page.url() === finalUrl && reducedConsent?.status === consent.status) {
-              const roots = await page.evaluateHandle(consentPanels);
-              const still = await page.evaluate(inspect, roots).finally(() => roots.dispose());
+                tab.url() === finalUrl && reducedConsent?.status === consent.status) {
+              const roots = await tab.evaluateHandle(consentPanels);
+              const still = await tab.evaluate(inspect, roots).finally(() => roots.dispose());
               const { dominant, counts, sharedWith } = compositionSources(still);
               if (!still.capped && still.viewport.every((n, i) => n === viewport[i]) && still.scrollOffset.every(n => n === 0) &&
                   counts.media === 1 && !sharedWith && dominant.kind === 'img' && dominant.sample.replacedMedia?.exposed &&

@@ -6,7 +6,7 @@ function artworkState() {
   for (let i = 0; i < Math.min(links.length, 256); i++) {
     if (/^(https?|file):/.test(links[i].href)) preloads.push(links[i].href);
   }
-  const state = { ms: performance.now(), scroll: [scrollX, scrollY], subjects, preloads,
+  const state = { startedMs: performance.now(), scroll: [scrollX, scrollY], subjects, preloads,
     capped: elements.length > 256 || links.length > 256 };
   if (!elements.length) return state;
   return new Promise(resolve => {
@@ -20,7 +20,7 @@ function artworkState() {
         subjects.push({ tag, url, box: [rect.x, rect.y, rect.width, rect.height].map(Math.round),
           visibility: isVisible && ready ? 'visible' : 'unknown' });
       }
-      finish(state);
+      finish({ ...state, observedMs: performance.now() });
     }, { trackVisibility: true, delay: 100 });
     const timer = setTimeout(() => finish({ ...state, unavailable: true }), 300);
     function finish(result) {
@@ -36,7 +36,7 @@ export function watchArtwork(page, visits, kind) {
   if (!visits) return;
   const resources = new Map();
   const requests = new WeakMap();
-  const visit = { kind, visibilityBasis: 'element-exposure', resources: [], states: [] };
+  const visit = { kind, visibilityBasis: 'element-exposure', frameAttribution: 'unknown', resources: [], states: [] };
   let count = 0;
   visits.push(visit);
   function resource(url) {
@@ -54,7 +54,7 @@ export function watchArtwork(page, visits, kind) {
       visit.requestsCapped = true;
       return;
     }
-    const item = { type, afterState: visit.states.at(-1)?.state ?? null, outcome: 'pending' };
+    const item = { type, afterState: visit.states.at(-1)?.afterFrame ?? null, outcome: 'pending' };
     resource(request.url()).requests.push(item);
     requests.set(request, item);
   }
@@ -69,18 +69,18 @@ export function watchArtwork(page, visits, kind) {
   function finish(request) {
     const item = requests.get(request);
     if (!item) return;
-    item.finishedAfterState = visit.states.at(-1)?.state ?? null;
+    item.finishedAfterState = visit.states.at(-1)?.afterFrame ?? null;
     if (request.failure()) item.outcome = 'failed';
-    else if (item.outcome === 'pending') item.outcome = request.redirectedTo() ? 'redirected' : 'loaded';
+    else if (request.redirectedTo()) item.outcome = 'redirected';
+    else item.outcome = item.status >= 200 && item.status < 300 ? 'loaded' : 'failed';
   }
   page.on('requestfinished', finish);
   page.on('requestfailed', finish);
   return {
-    stop: () => page.off('request', start),
-    async observe(state) {
+    async observe(afterFrame) {
       const { preloads, ...observation } = await page.evaluate(artworkState)
         .catch(() => ({ unavailable: true, subjects: [], preloads: [] }));
-      visit.states.push({ state, ...observation });
+      visit.states.push({ afterFrame, ...observation });
       for (const url of preloads) resource(url).preload = true;
       for (const { url, visibility } of observation.subjects) {
         if (url && visibility === 'visible') resource(url).visibility = visibility;

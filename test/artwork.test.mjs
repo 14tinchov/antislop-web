@@ -14,7 +14,8 @@ test('artwork belongs to the visit and state that displayed it, not every succes
   const pages = [
     `<link rel="preload" as="image" href="/unused">
      <img src="/displayed"><span style="position:relative;display:inline-block"><img src="/hidden">
-     <span style="position:absolute;inset:0;background:white;pointer-events:none"></span></span>`,
+     <span style="position:absolute;inset:0;background:white;pointer-events:none"></span></span>
+     <script>fetch('/terminal')</script>`,
     `<img width="80" height="80" src="/missing"><img src="/truncated">`,
     `<canvas></canvas><script>document.querySelector('canvas').getContext('2d').fillRect(0, 0, 120, 90)</script>`,
     `<img id="late" style="position:fixed;right:0;top:0">
@@ -34,6 +35,7 @@ test('artwork belongs to the visit and state that displayed it, not every succes
     if (url === '/favicon.ico') return res.writeHead(204).end();
     hits.push(url);
     if (url === '/missing') return res.writeHead(404).end();
+    if (url === '/terminal') return res.writeHead(302).end();
     if (url === '/truncated') return res.writeHead(200, { 'Content-Length': 100, Connection: 'close' }).end('partial');
     res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
     res.end('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80"/></svg>');
@@ -50,6 +52,9 @@ test('artwork belongs to the visit and state that displayed it, not every succes
   const [opening, touch, hero, ordered] = mobile.artworkVisits;
   assert.deepEqual(mobile.artworkVisits.map(v => v.kind), ['checkpoints', 'touch', 'hero', 'ordered-scroll']);
   const resource = (visit, name) => visit.resources.find(r => r.url === new URL(name, url).href);
+  assert.equal(resource(opening, 'terminal').requests[0].outcome, 'failed');
+  assert.equal(opening.frameAttribution, 'unknown');
+  assert.ok(opening.states.some(s => s.afterFrame && s.observedMs >= s.startedMs));
   for (const [path, visibility] of [['displayed', 'visible'], ['unused', 'unknown'], ['hidden', 'unknown']]) {
     const image = resource(opening, path);
     assert.equal(image.requests[0].outcome, 'loaded');
@@ -71,7 +76,7 @@ test('artwork belongs to the visit and state that displayed it, not every succes
   assert.equal(resource(opening, 'texture'), undefined);
   assert.equal(ordered.states[0].subjects.some(x => x.url?.endsWith('/displayed')), false);
   assert.ok(ordered.states.slice(1).some(s => s.subjects.some(x => x.url?.endsWith('/displayed') && x.visibility === 'visible')));
-  assert.deepEqual(hits.sort(), ['/displayed', '/displayed', '/hidden', '/missing', '/texture', '/truncated', '/unused']);
+  assert.deepEqual(hits.sort(), ['/displayed', '/displayed', '/hidden', '/missing', '/terminal', '/texture', '/truncated', '/unused']);
   const brief = portableBrief(fingerprint(evidence));
   assert.doesNotMatch(JSON.stringify([brief, promptFor(brief)]), /127\.0\.0\.1|artworkVisits|\/texture/);
 });
