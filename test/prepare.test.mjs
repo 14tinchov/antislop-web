@@ -387,6 +387,10 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     }
     await assert.rejects(run('export-spec', failed, '--out', join(failed, 'export')), { code: 1 });
 
+    const scrolled = { ...runs, desktop: { ...desktop, scrollOffset: [0, 950] } };
+    await writeFile(join(failed, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...capture, runs: scrolled })));
+    await assert.rejects(run('export-spec', failed, '--out', join(failed, 'scrolled')), { code: 1 });
+
     const mixed = join(failed, 'mixed');
     const mixedPackets = join(failed, 'mixed-packets');
     await writeFile(join(failed, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...capture, runs: { ...runs, desktop } })));
