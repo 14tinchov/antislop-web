@@ -109,14 +109,34 @@ export function summarizeAnimationArchitecture(frames,trace={}){
   return {status:'sampled',tracks:selected,depthTracks:depthTracks(frames),waapi:[...animations.values()].slice(0,16).map(a=>({...a,samples:a.samples.filter((_,i)=>i===0||i===a.samples.length-1||i===Math.floor(a.samples.length/2))})),cssHints,runtimeHints:Object.fromEntries(['gsap','scrollTrigger','lenis'].map(k=>[k,frames.some(f=>f.runtimeHints?.[k]===true)])),paintedInteractions,
     limitations:'Projected matrix values and dash coverage are approximations; observed changes are not causal attribution. Phase overlap does not establish dependency. No renderer or easing inferred.'};
 }
-export function comparePaintedInteractions(reference,candidate){
-  const ref=reference?.paintedInteractions?.find(p=>p.status==='measured');
-  if(!ref)return {status:'not-established'};
-  const phases=p=>Object.fromEntries(p.samples.map(s=>[s.phase,s.comparable?s.changedFraction:null]));
-  const a=phases(ref);
-  if(!['hold','forward-active','reverse-settled'].every(k=>Number.isFinite(a[k]))||!(a.hold<=.01&&a['forward-active']>=.03&&a['reverse-settled']<=.05))return {status:'not-established'};
-  const cand=candidate?.paintedInteractions?.find(p=>p.status==='measured');
-  if(!cand)return {status:'unverified',reference:a};
-  const b=phases(cand),valid=['hold','forward-active','reverse-settled'].every(k=>Number.isFinite(b[k]));
-  return {status:!valid?'unverified':b.hold<=.01&&b['forward-active']>=.03&&b['reverse-settled']<=.05?'observed':'different',reference:a,candidate:b,limitations:'Behavior only, not equal angular intensity or artwork.'};
+export function paintedDrag(trace, profile) {
+  const probe = trace?.paintedInteractions?.[0];
+  if (!probe) return { status: 'unverified', missing: 'painted target probe' };
+  const phases = ['initial', 'hold', ...(profile === 'mobile' ? [] : ['hover']),
+    'forward-active', 'forward-settled', 'reverse-active', 'reverse-settled'];
+  const values = {};
+  for (const [index, phase] of phases.entries()) {
+    const sample = probe.samples?.[index];
+    const value = sample?.changedFraction;
+    if (sample?.phase !== phase || sample.comparable !== true || !Number.isFinite(value) || value < 0 || value > 1)
+      return { status: 'unverified', missing: phase };
+    values[phase] = value;
+  }
+  if (probe.status !== 'measured') return { status: 'unverified', missing: 'complete probe' };
+  const idle = Math.max(values.initial, values.hold, values.hover ?? 0);
+  if (idle > .01) return { status: 'unverified', missing: 'stable idle or hover control' };
+  const forward = Math.min(values['forward-active'], values['forward-settled']);
+  const reverse = Math.max(values['reverse-active'], values['reverse-settled']);
+  const reversible = forward >= .03 && reverse <= .05 && reverse < forward - .01;
+  const frozen = Math.max(...Object.values(values)) <= .01;
+  return { status: reversible ? 'reversible' : frozen ? 'frozen' : 'different', values };
+}
+
+export function comparePaintedInteractions(reference, candidate, profile) {
+  const a = paintedDrag(reference, profile);
+  if (a.status !== 'reversible') return { status: 'not-established' };
+  const b = paintedDrag(candidate, profile);
+  if (b.status === 'unverified') return { status: 'unverified', reference: a.values, missing: b.missing };
+  return { status: b.status === 'reversible' ? 'observed' : 'different', reference: a.values,
+    candidate: b.values, limitations: 'Behavior only, not equal angular intensity or artwork.' };
 }

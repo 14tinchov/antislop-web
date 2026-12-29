@@ -147,7 +147,7 @@ export function summarizeOrderedScroll(trace){
     },details:{...summarizeDetails(frames),portableDetails:portableDetailContract(frames,trace),temporalDetails:portableTemporalDetails(frames,trace)},limitations:'Candidate groups are not independent effects; geometry and CSS do not establish causal mechanism. Peripheral colors can include artwork.'};
 }
 export function compareOrderedScroll(reference,candidate){
-  return Object.fromEntries(['desktop','mobile'].map(profile=>{const a=summarizeOrderedScroll(reference.runs[profile]?.orderedScroll),b=summarizeOrderedScroll(candidate.runs[profile]?.orderedScroll);return [profile,{reference:a,candidate:b,status:a.coverage==='complete-sampled'&&b.coverage==='complete-sampled'?'measured':'incomplete',paintedInteraction:comparePaintedInteractions(a.architecture,b.architecture),detailTracks:compareDetailTracks(a.details,b.details)}];}));
+  return Object.fromEntries(['desktop','mobile'].map(profile=>{const a=summarizeOrderedScroll(reference.runs[profile]?.orderedScroll),b=summarizeOrderedScroll(candidate.runs[profile]?.orderedScroll);return [profile,{reference:a,candidate:b,status:a.coverage==='complete-sampled'&&b.coverage==='complete-sampled'?'measured':'incomplete',paintedInteraction:comparePaintedInteractions(a.architecture,b.architecture,profile),detailTracks:compareDetailTracks(a.details,b.details)}];}));
 }
 function selectFrames(trace,profile){
   const frames=validFrames(trace).filter(f=>(!Number.isFinite(f.afterY)||Math.abs(f.afterY-f.y)<=12)&&f.image===`${profile}-ordered-scroll-${String(f.id).padStart(3,'0')}.png`);
@@ -181,7 +181,7 @@ async function architectureObservation({directory,trace,measurements,selected,pr
     (!Number.isFinite(f.afterY)||Math.abs(f.afterY-f.y)<=12)&&f.image===`${profile}-ordered-scroll-${String(f.id).padStart(3,'0')}.png`)
     .sort((a,b)=>roleStates.filter(id=>id===b.id).length-roleStates.filter(id=>id===a.id).length).slice(0,4);
   chosen.push(...additional);chosen.sort((a,b)=>a.id-b.id);
-  const painted=(trace.paintedInteractions??[]).flatMap(p=>p.samples??[]).filter(s=>['initial','hold','forward-active','forward-settled','reverse-active','reverse-settled'].includes(s.phase)&&s.image===profile+'-painted-'+s.phase+'.png').slice(0,6).map((s,i)=>({id:1000+i,image:s.image,phase:s.phase}));
+  const painted=(trace.paintedInteractions??[]).flatMap(p=>p.samples??[]).filter(s=>['initial','hold','hover','forward-active','forward-settled','reverse-active','reverse-settled'].includes(s.phase)&&s.image===profile+'-painted-'+s.phase+'.png').slice(0,7).map((s,i)=>({id:1000+i,image:s.image,phase:s.phase}));
   const frames=[...chosen,...painted],ids=[...new Set([...validFrames(trace).map(f=>f.id),...painted.map(f=>f.id)])],image=join(scratch,profile+'-architecture.png');
   try{
     await plate(directory,frames,image,profile);

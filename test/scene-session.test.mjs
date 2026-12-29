@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
+import { assessCoverage } from '../src/coverage.mjs';
 import { captureOrderedScroll } from '../src/ordered-scroll.mjs';
 import { sceneSession } from '../src/scene-session.mjs';
 import { captureNarrativeVideo } from '../src/narrative-recording.mjs';
@@ -12,6 +14,103 @@ import { cases } from '../scripts/journey-matrix/cases.mjs';
 import { captureGaps } from '../src/attempt.mjs';
 import { videoGap } from '../src/capture-scope.mjs';
 import { startMotionRecording } from '../src/motion-recording.mjs';
+import { comparePaintedInteractions } from '../src/animation-architecture.mjs';
+
+function dragPaint({ data, width, height }) {
+  let suspect;
+  let blueRow;
+  for (let y = 0; y < height; y++) {
+    let red = 0, blue = 0;
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (r > 200 && b < 50) {
+        suspect ??= { x, y, rgb: [r, g, b] };
+        if (g < 50) red++;
+      }
+      if (b > 200 && r < 50 && g < 50) blue++;
+    }
+    if (red > width / 2) return { redRow: y, red, suspect };
+    if (blue > width / 2) blueRow ??= y;
+  }
+  return { blueRow, suspect };
+}
+
+test('pressed drag survives recording without painting over the journey', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pressed-drag-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const target = new URL('https://scene.test/');
+  for (const profile of ['desktop', 'mobile']) {
+    const mobile = profile === 'mobile';
+    const context = await browser.newContext({ viewport: { width: 600, height: 400 }, isMobile: mobile, hasTouch: mobile });
+    t.after(() => context.close());
+    await context.route('https://scene.test/**', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <style>body{margin:0}section{height:80vh}canvas{position:absolute;left:0;top:94vh;width:100%;height:25vh;touch-action:pan-y}</style>
+      <main><section>Drag to turn the painted dial<canvas></canvas></section><section>End of the journey</section></main>
+      <script>
+        const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
+        let start;
+        function paint(color) { ctx.fillStyle = color; ctx.fillRect(0,0,300,150); }
+        paint('blue');
+        if (location.pathname === '/replace') addEventListener('scroll', () => {
+          if (scrollY > innerHeight / 2) canvas.replaceWith(canvas.cloneNode());
+        });
+        canvas.onpointerdown = e => { start = e.clientX; canvas.setPointerCapture(e.pointerId); };
+        if (location.pathname !== '/frozen') canvas.onpointermove = e => {
+          if (e.buttons && Math.abs(e.clientX - start) > 60) paint(e.clientX > start ? 'red' : 'blue');
+        };
+      </script>` }));
+    const out = await mkdtemp(join(dir, profile));
+    const run = async (recordMotion, path = '/') => captureOrderedScroll(context, new URL(path, target),
+      recordMotion && path === '/' ? out : await mkdtemp(join(dir, profile)), profile, { settleMs: 0, recordMotion });
+    const plain = await run(false);
+    const recorded = await run(true);
+    assert.equal(plain.paintedInteractions[0]?.status, 'measured', `${profile} ordered drag`);
+    assert.ok(plain.paintedInteractions[0].samples[0].clock >= plain.frames.at(-1).clock);
+    assert.equal(recorded.paintedInteractions[0]?.status, 'measured', `${profile} recorded drag`);
+    const compare = candidate => comparePaintedInteractions(plain, candidate, profile).status;
+    assert.equal(compare(recorded), 'observed');
+    assert.equal(recorded.motionVideo.status, 'captured');
+    const samples = recorded.paintedInteractions[0].samples;
+    assert.ok(samples[0].clock >= recorded.motionVideo.telemetry.at(-1).pageClock);
+    const paint = async frame => dragPaint(PNG.sync.read(await readFile(join(out, frame.image))));
+    const pressed = await paint(samples.find(s => s.phase === 'forward-active'));
+    assert.ok(pressed.redRow !== undefined, `${profile} pressed canvas: ${JSON.stringify(pressed)}`);
+    let sawBlue = false, reported = false;
+    for (const frame of recorded.motionVideo.frames) {
+      const result = await paint(frame);
+      const details = `${frame.image}: ${JSON.stringify(result)}`;
+      assert.equal(result.redRow, undefined, details);
+      if (result.suspect && !reported) {
+        t.diagnostic(details);
+        reported = true;
+      }
+      sawBlue ||= result.blueRow !== undefined;
+    }
+    assert.ok(sawBlue, `${profile} recording never showed the blue canvas`);
+    const frozen = await run(false, '/frozen');
+    const missing = await run(true, '/replace');
+    assert.equal(missing.motionVideo.status, 'captured');
+    const coverage = orderedScroll => assessCoverage({
+      settings: { profiles: { [profile]: [600, 400] }, fullScroll: true },
+      runs: { [profile]: { status: 'captured', viewport: [600, 400], samples: [{ inViewport: true }], orderedScroll } },
+    }).profiles[profile].paintedDrag;
+    assert.equal(compare(frozen), 'different');
+    assert.match(coverage(frozen).reason, /frozen/);
+    assert.equal(compare(missing), 'unverified');
+    assert.equal(compare({ ...recorded, paintedInteractions: [] }), 'unverified');
+    assert.equal(coverage(missing).status, 'unverified');
+    assert.match(coverage(missing).reason, mobile ? /Touch drag/ : /Mouse drag/);
+    for (const phase of ['forward-settled', 'reverse-active', ...(mobile ? [] : ['hover'])]) {
+      const altered = structuredClone(recorded);
+      altered.paintedInteractions[0].samples.find(s => s.phase === phase).changedFraction = phase === 'forward-settled' ? 0 : 1;
+      assert.equal(compare(altered), phase === 'hover' ? 'unverified' : 'different', phase);
+    }
+  }
+});
 
 test('concurrent motion thumbnails preserve the live viewport and document travel', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'motion-viewport-'));
