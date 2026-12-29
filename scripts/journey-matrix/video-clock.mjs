@@ -30,7 +30,7 @@ const server = createServer(async (req, res) => {
   const bits = (++visit).toString(2).padStart(8, '0');
   res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(`<!doctype html>
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <style>body{margin:0}main{height:calc(100vh + 400px)}
+    <style>html{overscroll-behavior:none}body{margin:0}main{height:calc(100vh + 400px)}
     aside{position:fixed;display:flex;top:40vh;pointer-events:none}
     i{width:10vw;height:20vh;background:blue}#pulse{background:lime;color:green}</style>
     <main>Clock control<aside>${[...bits].map(b => `<i style="background:${b === '1' ? 'white' : 'black'}"></i>`).join('')}
@@ -116,7 +116,7 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 try {
   await run('extract', `http://127.0.0.1:${server.address().port}/`, '--out', 'capture',
-    '--viewport', 'desktop=600x400', '--motion-video', '--settle-ms', '600');
+    '--viewport', 'desktop=600x400', '--full', '--settle-ms', '600');
 } finally {
   server.close();
 }
@@ -150,7 +150,8 @@ for (const [profile, kind] of [['desktop', 'motionVideo'], ['mobile', 'motionVid
   assert.ok(clock.y >= 80 && clock.y < 400 && clock.event <= clock.on[0]);
   const edges = flash(frames, 'pulse');
   assert.throws(() => flash(frames, 'control'), /missing red flash/);
-  console.log(recording.video, { clock, edges, early: 'blind', control: 'rejected' });
+  console.log(recording.video, { clock, edges, early: 'blind', control: 'rejected',
+    initialBlindMs: summary.initialBlindMs, repeatedFrames: summary.repeatedFrames });
   checks.push({ clock, edges, timing: recording.videoTiming });
 }
 assert.equal(new Set(checks.map(c => c.clock.visit)).size, 3);
