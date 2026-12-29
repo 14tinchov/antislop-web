@@ -386,6 +386,16 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
       assert.doesNotMatch(diagnosis, /HTML|private-canary|#F2EFE8|host interpretations/i);
     }
     await assert.rejects(run('export-spec', failed, '--out', join(failed, 'export')), { code: 1 });
+
+    const mixed = join(failed, 'mixed');
+    const mixedPackets = join(failed, 'mixed-packets');
+    await writeFile(join(failed, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...capture, runs: { ...runs, desktop } })));
+    await run('prepare', failed, '--out', mixedPackets, '--no-model');
+    await run('compose', failed, '--packets', mixedPackets, '--responses', failed, '--out', mixed);
+    const prompt = await readFile(join(mixed, 'prompt.md'), 'utf8');
+    const { profiles } = JSON.parse(prompt.match(/```json([\s\S]*?)```/)[1]);
+    assert.deepEqual(profiles.desktop.viewport, desktop.viewport);
+    assert.deepEqual(profiles.mobile, { status: 'unavailable' });
   });
   const empty = JSON.parse(await readFile(join(directory, 'empty/audit.json')));
   assert.equal(empty.version, 2);

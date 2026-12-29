@@ -11,7 +11,7 @@ import { privateOpeningPair, visualDelta } from './entry-availability.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput } from './scene-input.mjs';
 import { readRegular, validRecordingFile, videoFile, videoFiles } from './video-evidence.mjs';
-import { fingerprint, portableBrief, promptFor } from './style.mjs';
+import { generationInput, portableBrief, promptFor } from './style.mjs';
 import { matchedTrials } from './wheel-reveal.mjs';
 
 const modes = ['gestureFrames', 'fullScroll', 'motionVideo'];
@@ -364,11 +364,13 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     const reused = file => manifest.derived[file].provenance === 'reused';
     const allReused = !options.fullScroll && !previous?.options.wheelReveal && names.every(name => manifest.profiles[name].provenance === 'reused');
     await derive('evidence.json.gz', allReused, () => promisify(gzip)(JSON.stringify(evidence)));
-    const measured = await derive('style.json', reused('evidence.json.gz'), () => fingerprint(evidence));
+    const { measured, diagnosis } = generationInput(evidence);
+    await derive('style.json', !diagnosis && reused('evidence.json.gz'), () => measured);
     const brief = await derive('brief.json', reused('style.json'), () => portableBrief(measured));
-    await derive('prompt.md', reused('brief.json'), () => promptFor(brief));
-    manifest.state = names.every(name => manifest.profiles[name].eligible) ? 'complete' : 'partial';
+    await derive('prompt.md', reused('brief.json'), () => diagnosis ?? promptFor(brief));
+    manifest.state = !diagnosis && names.every(name => manifest.profiles[name].eligible) ? 'complete' : 'partial';
     await save();
+    return diagnosis;
   }
 
   return { attemptId: manifest.attemptId, options, restore, checkpoint, finish, get browser() { return manifest.profiles.desktop.browser; } };

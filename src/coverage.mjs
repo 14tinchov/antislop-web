@@ -39,7 +39,7 @@ export function motionPair(early, late) {
     Number.isFinite(frame.scrollY) && Array.isArray(frame.animations));
 }
 
-function profileViewportGap(run, size) {
+export function profileViewportGap(run, size) {
   if (run?.status !== 'captured') return 'No successful capture for this profile.';
   if (list(size).length !== 2 || !size.every(n => Number.isFinite(n) && n > 0) || !matches(run.viewport, size))
     return 'The recorded viewport does not match the requested size.';
