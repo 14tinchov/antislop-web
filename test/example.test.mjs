@@ -515,6 +515,33 @@ test('the local example preserves responsive heading sizes without exporting sou
     }
   });
 
+  await t.test('export keeps measured profiles and rejects contradictory opening evidence', async () => {
+    const run = promisify(execFile);
+    const failed = { status: 'failed', reason: 'private-canary' };
+    await inspect(failed);
+    const out = join(root, 'mixed-export');
+    await run(process.execPath, [cli, 'export-spec', partial, '--out', out]);
+    const spec = await readFile(join(out, 'portable-spec.json'), 'utf8');
+    const { profiles } = JSON.parse(spec);
+    assert.deepEqual(profiles.mobile, { status: 'unavailable' });
+    assert.equal(profiles.desktop.status, 'observed');
+    assert.ok(profiles.desktop.measurements.length);
+    assert.doesNotMatch(spec, /private-canary/);
+
+    const desktop = evidence.runs.desktop;
+    for (const change of [
+      { entryAvailability: { status: 'unresolved', sawCover: true } },
+      { samples: [] },
+      { viewport: evidence.runs.mobile.viewport },
+    ]) {
+      const runs = { desktop: { ...desktop, ...change }, tablet: failed, mobile: failed };
+      await writeFile(join(partial, 'evidence.json.gz'), gzipSync(JSON.stringify({ ...evidence, runs })));
+      const target = join(root, `invalid-${Object.keys(change)[0]}`);
+      await assert.rejects(run(process.execPath, [cli, 'export-spec', partial, '--out', target]), { code: 1 });
+      await assert.rejects(readFile(join(target, 'portable-spec.json')), { code: 'ENOENT' });
+    }
+  });
+
   await t.test('a transient cover does not invalidate a settled opening', async () => {
     const mobile = evidence.runs.mobile;
     const { profiles } = await inspect({
