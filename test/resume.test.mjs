@@ -127,8 +127,9 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
     await writeFile(join(root, name, 'evidence.json.gz'), gzipSync(JSON.stringify(evidence)));
   }
   await save('ordinary');
-  await save('video-reference', { fullScroll: true, motionVideo: true, narrativeVideo: true },
-    Object.fromEntries(Object.keys(runs).map(name => [name, { status: 'failed' }])));
+  const failed = Object.fromEntries(Object.keys(runs).map(name => [name, { status: 'failed' }]));
+  await save('ordered-reference', { fullScroll: true }, failed);
+  await save('video-reference', { fullScroll: true, motionVideo: true, narrativeVideo: true }, failed);
   const video = { status: 'captured', video: 'recording.webm' };
   const advanced = [
     ['fullScroll', { fullScroll: true }],
@@ -155,6 +156,15 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
   const files = async () => (await readdir(root, { recursive: true })).sort();
   const before = await files();
   for (const args of [
+    ['analyze', 'ordinary', '--full', ...out],
+    ['plan', 'ordinary', '--no-motion-video', ...out],
+    ['extract', target, '--motion-video', '--no-motion-video', ...out],
+    ['compare', target, '--reference', 'video-reference', '--full', '--motion-video', '--no-motion-video', ...out],
+    ['compare', target, '--reference', 'ordered-reference', ...out],
+    ['compare', target, '--reference', 'ordered-reference', '--full', ...out],
+    ['compare', target, '--reference', 'ordinary', '--full', ...out],
+    ['compare', target, '--reference', 'video-reference', '--full', '--no-motion-video', ...out],
+    ['extract', target, '--resume', 'interrupted', '--full', '--no-motion-video', ...out],
     ['analyze', 'ordinary', '--motion-video', ...out],
     ['coverage', 'ordinary', '--motion-video'],
     ['compare', target, '--reference', 'nested-video', '--motion-video', ...out],
@@ -183,6 +193,36 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
         cwd: root, env: { PATH: root, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
       }), { code: 1, stderr: /video|scroll|journey/i, stdout: '' });
       assert.deepEqual(await files(), before);
+    });
+  }
+
+  for (const [flags, reference, fullScroll, motionVideo] of [
+    [[], 'ordinary', false, false],
+    [['--no-motion-video'], 'ordinary', false, false],
+    [['--full-scroll'], 'ordered-reference', true, false],
+    [['--full', '--no-motion-video'], 'ordered-reference', true, false],
+    [['--motion-video'], 'video-reference', true, true],
+    [['--full'], 'video-reference', true, true],
+  ]) {
+    await t.test(`capture scope for ${flags.join(' ') || 'limited capture'}`, async () => {
+      const stopAtBrowser = async (command, ...args) => {
+        const directory = await mkdtemp(join(root, 'allowed-'));
+        const output = join(directory, 'capture');
+        await assert.rejects(run(process.execPath, ['--import', offline, cli, command, target, ...flags,
+          ...args, '--out', output], { cwd: root }), { code: 73 });
+        return output;
+      };
+      const output = await stopAtBrowser('extract');
+      const { options } = JSON.parse(await readFile(join(output, 'manifest.json')));
+      assert.equal(options.fullScroll, fullScroll);
+      assert.equal(options.motionVideo, motionVideo);
+      await stopAtBrowser('extract', '--resume', output);
+      await stopAtBrowser('compare', '--reference', reference);
+      if (!motionVideo) {
+        await assert.rejects(run(process.execPath, ['--import', offline, cli, 'extract', target, '--resume', output,
+          '--full', ...out], { cwd: root }), { code: 1, stderr: /cannot expand capture permissions/ });
+        assert.ok(!(await readdir(root)).includes('rejected'));
+      }
     });
   }
 });

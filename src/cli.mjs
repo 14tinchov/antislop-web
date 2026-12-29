@@ -35,10 +35,21 @@ const usage = `Usage:
   Repeat the flag on --resume to reuse compatible frames. A resume cannot add this permission.
   Missing, obscured, sparse or truncated samples leave timing unverified (exit 2).
   Check profiles.mobile.heroMotion in coverage separately from opening availability.
-  --full-scroll records desktop wheel and mobile touch journeys. Repeat it on --resume.
-  Compare inherits ordered capture from its reference, never recording permission.
-  --motion-video implies --full-scroll and records private desktop and mobile video,
-  timed frames and a separate desktop visit. Repeat --motion-video on resume and compare.`;
+  extract and compare use limited capture unless you authorize more visits.
+  --full or --motion-video adds ordered desktop wheel and mobile touch journeys,
+  private video and timed frames on both profiles, and a separate desktop visit.
+  --full --no-motion-video or --full-scroll adds only the ordered journeys.
+  --no-motion-video alone keeps the limited capture.
+  Do not combine --motion-video and --no-motion-video.
+  Repeat the same capture scope on --resume and compare.`;
+
+function captureMode(values) {
+  if (values['motion-video'] && values['no-motion-video']) {
+    throw new Error('Cannot combine --motion-video and --no-motion-video.');
+  }
+  if (values['motion-video'] || (values.full && !values['no-motion-video'])) return 'video';
+  return values.full || values['full-scroll'] ? 'ordered' : 'limited';
+}
 
 async function readEvidence(directory, permissions) {
   return decodeEvidence(await readFile(join(directory, 'evidence.json.gz')), directory, permissions);
@@ -255,6 +266,7 @@ async function main() {
       'opening-map': { type: 'boolean' }, 'skill-library': { type: 'string' },
       'wheel-reveal': { type: 'boolean' }, 'mobile-opening': { type: 'boolean' },
       'pointer-follow': { type: 'boolean' },
+      full: { type: 'boolean' }, 'no-motion-video': { type: 'boolean' },
       roles: { type: 'string' }, 'max-calls': { type: 'string' }, 'no-model': { type: 'boolean' },
       resume: { type: 'string' }, viewport: { type: 'string', multiple: true }, 'opening-attempts': { type: 'string', multiple: true },
       'screenshot-timeout-ms': { type: 'string' }, 'gesture-frames': { type: 'boolean' }, 'full-scroll': { type: 'boolean' }, 'motion-video': { type: 'boolean' },
@@ -267,15 +279,16 @@ async function main() {
     const { checkAssets } = await import('./assets.mjs');
     return console.log(JSON.stringify(await checkAssets(input)));
   }
-  const motionVideo = values['motion-video'] === true;
-  if (motionVideo && !['extract', 'compare'].includes(command)) throw new Error(usage);
+  const captures = command === 'extract' || command === 'compare';
+  const mode = captureMode(values);
+  if (!captures && (mode !== 'limited' || values['no-motion-video'] ||
+      values['wheel-reveal'] || values['mobile-opening'] || values['pointer-follow'])) throw new Error(usage);
   if (values.notes !== undefined && (command !== 'human-review' || !values.notes.trim())) throw new Error(usage);
   if (command === 'human-review') {
     if (positionals.length !== 2 || !input.trim() || !values.plan?.trim() || !values.out?.trim() ||
         tokens.filter(({ kind }) => kind === 'option').length !== (values.notes ? 3 : 2)) throw new Error(usage);
     return console.log(await humanReview(input, values));
   }
-  if ((values['full-scroll'] || values['wheel-reveal'] || values['mobile-opening'] || values['pointer-follow']) && !['extract', 'compare'].includes(command)) throw new Error(usage);
   if (values.holdout !== undefined && (command !== 'visual-plan' || !values.holdout.trim())) throw new Error(usage);
   const handoff = values.stack !== undefined || values.asset !== undefined;
   if (handoff && command !== 'reuse') throw new Error(usage);
@@ -336,7 +349,6 @@ async function main() {
     await writeFile(file, JSON.stringify(packets, null, 2) + '\n', { mode: 0o600 });
     return console.log(file);
   }
-  const captures = command === 'extract' || command === 'compare';
   const referenceRequired = command === 'compare' || command === 'review';
   const experiments = ['agents', 'media-layers', 'opening-map'].filter(flag => values[flag]);
   if (positionals.length !== 2 || !['extract', 'compare', 'analyze', 'plan', 'review'].includes(command) || !values.out ||
@@ -357,8 +369,16 @@ async function main() {
     throw new Error('--screenshot-timeout-ms must be an integer between 8000 and 120000.');
   }
   const target = captures ? await location(input, command === 'compare') : null;
+  const motionVideo = mode === 'video';
+  const fullScroll = mode !== 'limited';
   const reference = referenceRequired
     ? await readEvidence(values.reference, command === 'compare' ? { motionVideo } : undefined) : null;
+  if (command === 'compare' && (fullScroll !== (reference.settings?.fullScroll === true) ||
+      motionVideo !== (reference.settings?.motionVideo === true))) {
+    throw new Error(reference.settings?.fullScroll === true
+      ? 'Use --full-scroll without video to compare an ordered reference.'
+      : 'Omit scroll and video flags to compare a limited reference.');
+  }
   const captured = captures ? null : await readEvidence(input);
   const profiles = command === 'compare' ? profilesFor(reference.settings?.profiles) : undefined;
   if (command === 'extract') {
@@ -371,7 +391,7 @@ async function main() {
   if (!captures) return planOrReview(command, input, values, captured, reference);
   const referenceWait = reference?.settings?.firstViewWaitMs;
   const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
-  const options = { profiles, motionVideo, fullScroll: motionVideo || values['full-scroll'] === true || reference?.settings?.fullScroll === true,
+  const options = { profiles, motionVideo, fullScroll,
     settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
     ...(values['mobile-opening'] && { mobileOpening: true }),

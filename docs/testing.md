@@ -92,7 +92,11 @@ cannot establish that the flash survived. Use the second check to verify
 scroll ownership, comparison and recovery.
 
 Run `node src/cli.mjs coverage <directory>` on an extraction made with
-`--motion-video`. Check the video timing separately from scroll coverage.
+`--full`. Check `profiles.desktop.paintedDrag` and `profiles.mobile.paintedDrag`
+separately from video timing and scroll coverage. Compare a reversible drag
+with a frozen canvas and a replaced target. A frozen response is measurable.
+A replaced target leaves the response unverified even if the video decodes.
+Repeat with `--full --no-motion-video` and a compatible `--resume`.
 The recorder starts after target selection. Time zero in the WebM identifies
 the first saved image. It does not identify the page's first paint.
 `videoTiming.initialBlindMs` is the lower bound on the time before that

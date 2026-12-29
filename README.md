@@ -298,18 +298,23 @@ Regenerate incompatible plans and portable designs from verified captures.
 
 ### Record a scroll journey
 
-Use `--motion-video` only with permission to record extra visits. It includes
-`--full-scroll` and records the ordered desktop and mobile journeys. A separate
+For a full extraction, use `--full` only with permission to record extra visits.
+It records the ordered desktop and mobile journeys by default. A separate
 desktop visit records forward travel without the ordered pauses and reversals.
 Recording starts after the browser selects the scroll surface. It requires
 the FFmpeg build installed with Playwright Chromium.
 Keep the videos, timed frames, and comparisons private.
 
+To allow ordered visits without video, use `--full --no-motion-video` or
+`--full-scroll`. For a limited capture, use `--no-motion-video` alone or omit
+all these flags. Existing `--motion-video` commands still request the same
+recordings as `--full`.
+
 ```sh
-npm run style -- extract "$URL" --motion-video --out runs/video
+npm run style -- extract "$URL" --full --out runs/video
 npm run style -- coverage runs/video
 npm run style -- analyze runs/video --no-model --out runs/video-analysis
-npm run style -- compare "$CANDIDATE" --reference runs/video --motion-video --out runs/comparison
+npm run style -- compare "$CANDIDATE" --reference runs/video --full --out runs/comparison
 ```
 
 Check `motionVideo` on desktop and mobile. Check `narrativeVideo` on desktop.
@@ -318,8 +323,8 @@ and browser samples align approximately. A change between
 frames can come from scrolling or embedded media. It does not prove an
 animation curve.
 
-Repeat `--motion-video` for comparison and `--resume`. Saved settings do
-not authorize recording. If a file is missing, check the affected profile
+Repeat the authorized mode for comparison and `--resume`. Saved settings do
+not authorize extra visits. If a file is missing, check the affected profile
 before you reuse the result. Keep the original run for diagnosis.
 
 ## Resume a private extraction
@@ -629,7 +634,8 @@ npm run style -- extract "$URL" --out runs/reference --gesture-frames
 ```
 
 `extract` and `compare` run locally. Both accept `--settle-ms`,
-`--screenshot-timeout-ms`, `--gesture-frames`, `--full-scroll`, and `--mobile-opening`.
+`--screenshot-timeout-ms`, `--gesture-frames`, `--full-scroll`, `--full`,
+`--full --no-motion-video`, `--motion-video`, and `--mobile-opening`.
 Exit code 2 means incomplete capture coverage. Check the reported profiles
 before using the results.
 

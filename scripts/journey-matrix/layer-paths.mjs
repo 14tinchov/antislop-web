@@ -52,7 +52,7 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const url = `http://127.0.0.1:${server.address().port}/`;
 const compare = name => run('compare', name === 'opposite' ? `${url}opposite` : url,
-  '--reference', 'reference', '--out', name);
+  '--reference', 'reference', '--full-scroll', '--out', name);
 try {
   await run('extract', url, '--full-scroll', '--viewport', 'desktop=600x400', '--settle-ms', '0', '--out', 'reference');
   await compare('holdout');
