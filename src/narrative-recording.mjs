@@ -36,7 +36,7 @@ export async function captureNarrativeVideo(context, target, out, {
   let video, start = performance.now();
   const { width, height } = page.viewportSize(), viewport = [width, height];
   const samples = [], inputs = [];
-  let termination = 'limit', reason, saved = false, timer, pending, surface, session, navigated;
+  let termination = 'limit', reason, videoTiming, timer, pending, surface, session, navigated;
   const errors = [];
   page.on('pageerror', error => errors.push(String(error.message).slice(0, 300)));
   const x = Math.round(width * .15), y = Math.round(height * .60);
@@ -125,10 +125,11 @@ export async function captureNarrativeVideo(context, target, out, {
   } finally {
     clearInterval(timer);
     await pending;
-    saved = await video?.stop();
+    videoTiming = await video?.stop();
     await page.close().catch(() => {});
     if (navigated?.()) termination = 'navigation-changed';
   }
+  const saved = videoTiming?.encoder === 'saved';
   const coverage = narrativeCoverage(samples, inputs, viewport, termination);
   const targetSelection = surface?.targetSelection;
   const ownership = surface && finishOwnership({ ownership: surface.ownership, samples, inputs, targetSelection, viewport, coverage });
@@ -138,6 +139,6 @@ export async function captureNarrativeVideo(context, target, out, {
   }
   return { version: 1, ownership, status: saved ? coverage.complete ? 'captured' : 'partial' : 'unavailable',
     termination, ...(reason && { reason }), ...(saved && { video: filename }), targetSelection, viewport, samples, inputs,
-    coverage, errors, durationMs: Math.round(performance.now() - start),
+    coverage, videoTiming, errors, durationMs: Math.round(performance.now() - start),
     limitations: 'Forward-only desktop wheel traversal; asynchronous geometry samples and approximate video clock. Region visitation does not prove painted visibility, interaction coverage, or continuous motion fidelity.' };
 }

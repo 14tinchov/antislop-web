@@ -4,6 +4,7 @@ import { openingSequence } from './opening-sequence.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { orderedGap } from './capture-scope.mjs';
 import { motionGap, narrativeGap } from './video-evidence.mjs';
+import { journeyRunStats } from './journey-video.mjs';
 import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
 import { classifyPointer, portablePointer } from './pointer-follow.mjs';
 
@@ -77,6 +78,25 @@ function control(probe, field) {
   return probe?.status === 'sampled' && [probe.before, probe.after].every(s => typeof s?.[field] === 'boolean');
 }
 
+function videoTiming(recording) {
+  const unknown = { status: 'unverified' };
+  const timing = recording?.videoTiming;
+  const valid = n => Number.isFinite(n) && n >= 0;
+  if (!valid(timing?.elapsedMs)) return unknown;
+  const { encoder, bytes, elapsedMs, firstPageMs, uncertaintyMs, samples, overwritten } = timing;
+  if (encoder === 'failed') return { ...unknown, encoder, bytes: 0, elapsedMs };
+  const stats = journeyRunStats(samples);
+  if (encoder !== 'saved' || !Number.isSafeInteger(bytes) || bytes <= 0 ||
+      !Number.isSafeInteger(overwritten) || overwritten < 0 ||
+      !stats || samples.at(-1).receivedMs > elapsedMs ||
+      Object.entries(stats).some(([key, value]) => timing[key] !== value)) return unknown;
+  const anchor = valid(firstPageMs) && valid(uncertaintyMs) && firstPageMs >= uncertaintyMs
+    ? { status: 'sampled', firstPageMs, uncertaintyMs, initialBlindMs: firstPageMs - uncertaintyMs } : unknown;
+  return { ...anchor, encoder, bytes, elapsedMs, independentSamples: samples.length,
+    overwritten, ...stats,
+    limitations: 'First screenshot on the page clock, not first paint. Gaps between samples and repeated frames cannot verify intervening content.' };
+}
+
 function assessProfile(name, run, settings, reveal, pointer) {
   const desktop = name === 'desktop', mobile = name === 'mobile';
   const size = settings.profiles?.[name];
@@ -106,7 +126,7 @@ function assessProfile(name, run, settings, reveal, pointer) {
   const hover = !mobile && control(controls?.hover, 'hovered');
   const focus = control(controls?.focus, 'focused');
   const menu = navigationFact(run?.navigation) || control(controls?.menu, 'expanded') || control(controls?.menu, 'controlledVisible');
-  return {
+  const phases = {
     opening: state(true, 'Comparable content selected at the top.', openingGap(run, size, viewportGap)),
     viewport: state(true, 'Visible samples match the requested viewport.', viewportGap),
     scroll: phase(true, paired(checkpoints, c => c?.late?.scrollY),
@@ -151,6 +171,9 @@ function assessProfile(name, run, settings, reveal, pointer) {
       (mobile ? touch : wheel) && probe.beforeScreenshot && probe.screenshot && probe.beforeScreenshot !== probe.screenshot,
       'Gesture has before and after frames.', 'Missing paired frames for a trusted gesture.'),
   };
+  if (scheduled && video) phases.motionVideo.videoTiming = videoTiming(traversal?.motionVideo);
+  if (scheduled && narrative) phases.narrativeVideo.videoTiming = videoTiming(run?.narrativeVideo);
+  return phases;
 }
 
 export function assessCoverage(evidence) {

@@ -79,10 +79,11 @@ export function startMotionRecording(page, directory, profile) {
       if (surface) await sample(true);
       event('traversal-end', { termination });
       const durationMs = elapsed();
-      const saved = await video?.stop();
+      const videoTiming = await video?.stop();
+      const saved = videoTiming?.encoder === 'saved';
       const complete = saved && frames.length >= 2 && telemetry.length >= 2 && !capped && !sampleError;
       const status = complete ? 'captured' : saved || frames.length ? 'partial' : 'unavailable';
-      return { version: 1, status, ...(saved && { video: filename }), durationMs, frames, telemetry, events,
+      return { version: 1, status, ...(saved && { video: filename }), videoTiming, durationMs, frames, telemetry, events,
         sampleIntervalMs: intervalMs, frameLimit, capped,
         clock: 'Monotonic elapsed from recording setup. Video PTS and input are approximately aligned.',
         limitations: 'Viewport PNGs and scroll metrics are sampled, not exact video PTS. No causal attribution.' };
