@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile, rename } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { registry } from 'playwright-core/lib/server/registry/index';
 import pngjs from 'pngjs';
 import { cases } from './cases.mjs';
 import { workspace } from './packages.mjs';
@@ -16,7 +17,10 @@ if (!process.argv[2]) throw Error('Pass the installed antislop-web package direc
 const cli = resolve(process.argv[2], 'src/cli.mjs');
 const cwd = await workspace();
 console.error('Private evidence:', cwd);
-const run = async (...args) => (await promisify(execFile)(process.execPath, [cli, ...args], { cwd })).stdout;
+await writeFile(join(cwd, 'opencode'), '#!/bin/sh\n: > "$0.called"\nexit 1\n', { mode: 0o700 });
+process.env.PATH = `${cwd}:${process.env.PATH}`;
+const exec = promisify(execFile);
+const run = async (...args) => (await exec(process.execPath, [cli, ...args], { cwd })).stdout;
 const json = async path => JSON.parse(await readFile(join(cwd, path), 'utf8'));
 const shell = cases.find(c => c.name === 'combined-shell-visible');
 const html = shell.html.replace('</style>', `
@@ -30,14 +34,35 @@ const chapters = `<!doctype html><meta name="viewport" content="width=device-wid
 let visits = 0;
 const server = createServer((req, res) => {
   if (!['/', '/chapters'].includes(req.url)) return res.writeHead(404).end();
-  visits++;
+  if (req.url === '/') visits++;
   res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(req.url === '/' ? html : chapters);
 });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const url = `http://127.0.0.1:${server.address().port}/`;
-const extract = (name, ...args) => run('extract', url, '--out', name, '--settle-ms', '0',
-  '--viewport', 'desktop=600x400', ...args);
+const extract = (name, ...args) => exec(process.execPath, [cli, 'extract', url, '--out', name, '--settle-ms', '0',
+  '--viewport', 'desktop=600x400', ...args], { cwd });
+
+async function cost(name, expectedVisits, recordings) {
+  const directory = join(cwd, name);
+  let bytes = 0, videoBytes = 0, frameBytes = 0, videos = 0;
+  for (const file of await readdir(directory)) {
+    const { size } = await stat(join(directory, file));
+    bytes += size;
+    if (file.endsWith('.webm')) {
+      videos++;
+      videoBytes += size;
+    }
+    if (file.includes('-motion-frame-')) frameBytes += size;
+  }
+  console.log(name, { visits, bytes, videos, videoBytes, frameBytes });
+  assert.equal(visits, expectedVisits, name);
+  visits = 0;
+  assert.equal(videos, recordings, name);
+  assert.ok(bytes < 32 * 1024 ** 2 && videoBytes + frameBytes < 8 * 1024 ** 2, name);
+  if (recordings) assert.ok(videoBytes && frameBytes, name);
+  else if (name !== 'missing') assert.equal(frameBytes, 0, name);
+}
 
 async function checkPaint(page, path, fourSections) {
   await page.goto(pathToFileURL(path).href);
@@ -95,37 +120,90 @@ try {
     run('extract', `${url}chapters`, '--out', 'chapters', '--settle-ms', '100',
       '--viewport', 'desktop=720x480', '--motion-video'),
   ]);
+  await cost('reference', 9, 3);
   await inspect('chapters');
   await inspect('reference');
+  await extract('full', '--full');
+  await cost('full', 9, 3);
+  await inspect('full');
+  for (const [name, flags, expectedVisits] of [
+    ['limited', [], 6],
+    ['opt-out', ['--full', '--no-motion-video'], 8],
+  ]) {
+    await extract(name, ...flags);
+    await cost(name, expectedVisits, 0);
+    const { profiles } = JSON.parse(await run('coverage', name));
+    for (const profile of [profiles.desktop, profiles.mobile]) {
+      assert.equal(profile.orderedScroll.status, name === 'limited' ? 'not-applicable' : 'measured');
+      assert.equal(profile.motionVideo.status, 'not-applicable');
+      assert.equal(profile.narrativeVideo.status, 'not-applicable');
+    }
+  }
   const before = visits;
   await assert.rejects(extract('implicit', '--resume', 'reference'), { code: 1 });
+  await assert.rejects(extract('implicit-full', '--resume', 'full', '--full-scroll'), { code: 1 });
+  await assert.rejects(extract('expanded', '--resume', 'opt-out', '--full'), { code: 1 });
   await assert.rejects(run('compare', url, '--reference', 'reference', '--out', 'implicit-compare'), { code: 1 });
+  await assert.rejects(run('compare', url, '--reference', 'full', '--out', 'implicit-full-compare'), { code: 1 });
   assert.equal(visits, before);
-  await run('compare', url, '--reference', 'reference', '--motion-video', '--out', 'candidate');
-  await inspect('candidate');
-  const comparison = await json('candidate/comparison.json');
-  for (const profile of ['desktop', 'mobile']) {
-    const timing = comparison.motionVideo[profile];
-    assert.equal(timing.status, 'measured');
-    assert.equal(timing.matches[0].progress, 0);
-    assert.equal(timing.matches.at(-1).progress, 1);
+  for (const [reference, flag] of [['reference', '--motion-video'], ['full', '--full']]) {
+    const candidate = `${reference}-candidate`;
+    await run('compare', url, '--reference', reference, flag, '--out', candidate);
+    await cost(candidate, 9, 3);
+    await inspect(candidate);
+    const comparison = await json(`${candidate}/comparison.json`);
+    for (const profile of ['desktop', 'mobile']) {
+      const timing = comparison.motionVideo[profile];
+      assert.equal(timing.status, 'measured');
+      assert.equal(timing.matches[0].progress, 0);
+      assert.equal(timing.matches.at(-1).progress, 1);
+    }
+    assert.equal(comparison.narrativeVideo.status, 'measured');
+    for (const side of ['reference', 'candidate'])
+      assert.equal(comparison.narrativeVideo[side].windows.length, 13);
   }
-  assert.equal(comparison.narrativeVideo.status, 'measured');
-  for (const side of ['reference', 'candidate'])
-    assert.equal(comparison.narrativeVideo[side].windows.length, 13);
   await run('analyze', 'reference', '--no-model', '--out', 'analysis');
   assert.equal((await json('analysis/narrative-windows.json')).status, 'sampled');
   const file = join(cwd, 'reference', 'desktop-narrative.webm');
   await rename(file, `${file}.missing`);
   await extract('retry', '--motion-video', '--resume', 'reference');
+  await cost('retry', 5, 3);
   const { profiles } = await json('retry/manifest.json');
   assert.equal(profiles.desktop.provenance, 'captured');
   assert.equal(profiles.mobile.provenance, 'reused');
+
+  const interrupted = extract('interrupted', '--full');
+  const stopAtTablet = () => { if (visits === 6) interrupted.child.kill('SIGKILL'); };
+  server.on('request', stopAtTablet);
+  await assert.rejects(interrupted, { signal: 'SIGKILL' });
+  server.off('request', stopAtTablet);
+  assert.equal((await json('interrupted/manifest.json')).state, 'capturing');
+  visits = 0;
+  await extract('resumed', '--full', '--resume', 'interrupted');
+  await cost('resumed', 4, 3);
+  assert.equal((await json('resumed/manifest.json')).profiles.desktop.provenance, 'reused');
+  await inspect('resumed');
+
+  const browsers = join(cwd, 'without-encoder');
+  const chromiumDir = registry.findExecutable('chromium').directory;
+  await mkdir(browsers);
+  await symlink(chromiumDir, join(browsers, basename(chromiumDir)), 'dir');
+  await assert.rejects(exec(process.execPath, [cli, 'extract', url, '--out', 'missing', '--full',
+    '--settle-ms', '0', '--viewport', 'desktop=600x400'],
+    { cwd, env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsers } }), { code: 2 });
+  await cost('missing', 9, 0);
+  const missing = JSON.parse(await run('coverage', 'missing')).profiles;
+  for (const phase of [missing.desktop.motionVideo, missing.mobile.motionVideo, missing.desktop.narrativeVideo]) {
+    assert.equal(phase.status, 'unverified');
+    assert.equal(phase.videoTiming.encoder, 'failed');
+  }
 } finally {
   server.close();
   await once(server, 'close');
 }
-await extract('offline', '--motion-video', '--resume', 'retry');
+await extract('offline', '--full', '--resume', 'retry');
+await cost('offline', 0, 3);
 for (const profile of Object.values((await json('offline/manifest.json')).profiles))
   assert.equal(profile.provenance, 'reused');
 await inspect('offline');
+assert.ok(!(await readdir(cwd)).includes('opencode.called'), 'Unexpected model call');
