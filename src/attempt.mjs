@@ -3,9 +3,11 @@ import { mkdir, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
+import { PNG } from 'pngjs';
 import { browserChannel, defaultProfiles } from './capture.mjs';
-import { compatibleCheckpoint, filterUnverifiedJourneys, rejectVideo, validateResume, videoGap } from './capture-scope.mjs';
+import { compatibleCheckpoint, documentFailure, filterUnverifiedJourneys, rejectVideo, validateResume, videoGap } from './capture-scope.mjs';
 import { mobileOpeningGap, openingGap } from './coverage.mjs';
+import { privateOpeningPair, visualDelta } from './entry-availability.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput } from './scene-input.mjs';
 import { readRegular, validRecordingFile, videoFile, videoFiles } from './video-evidence.mjs';
@@ -103,6 +105,77 @@ function profileSettings(name, options) {
   if (name === 'mobile' && options.mobileOpening) keys.push('mobileOpening');
   if (name === 'desktop' && options.pointerFollow) keys.push('pointerFollow');
   return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
+}
+
+async function reviewOpening(directory, name, evidence, manifest) {
+  const { settings, runs, browser, target } = evidence;
+  const run = runs[name], entry = run.entryAvailability;
+  const { identity } = entry;
+  const { options } = manifest;
+  const row = manifest.profiles[name];
+  const invalid = { status: 'unavailable', reason: 'invalid-evidence' };
+  if (row.status !== 'failed' || row.eligible || row.provenance !== 'captured' || row.browser !== browser ||
+      identity.attemptId !== manifest.attemptId || identity.profile !== name ||
+      !isDeepStrictEqual(identity.viewport, row.viewport) || !Number.isFinite(identity.timeOrigin) ||
+      identity.timeOrigin <= 0 || typeof identity.openingUrl !== 'string' || !identity.openingUrl ||
+      documentFailure(run.documentNavigation) || entry.recovery?.maxAttempts !== (options.openingAttempts ?? 1) ||
+      !isDeepStrictEqual(settings.profiles, options.profiles) || settings.channel !== options.channel ||
+      settings.firstViewWaitMs !== options.settleMs || settings.deviceScaleFactor !== 1 ||
+      [...modes, ...optionalModes].some(key => (settings[key] ?? false) !== (options[key] ?? false))) return invalid;
+
+  const runFile = `${name}-run.json`, availability = `${name}-availability.json`;
+  const read = file => verified(directory, file, row.artifacts[file]);
+  const snapshot = JSON.parse(await read(runFile));
+  if (snapshot.name !== name || snapshot.browser !== browser || snapshot.target !== target ||
+      !isDeepStrictEqual(snapshot.settings, profileSettings(name, options)) ||
+      !isDeepStrictEqual(snapshot.run, run) || !isDeepStrictEqual(JSON.parse(await read(availability)), entry) ||
+      !Array.isArray(snapshot.files) || !snapshot.files.includes(availability)) return invalid;
+
+  const pair = privateOpeningPair(entry);
+  if (!pair) return { status: 'unavailable', reason: 'no-comparable-frame' };
+  const [width, height] = row.viewport;
+  let previous;
+  for (const { id, image } of pair) {
+    if (image !== `${name}-availability-${id}.png` || !snapshot.files.includes(image)) return invalid;
+    const bytes = await read(image);
+    if (!bytes || bytes.length < 33 || bytes.toString('ascii', 12, 16) !== 'IHDR' ||
+        bytes.readUInt32BE(16) !== width || bytes.readUInt32BE(20) !== height || bytes[28] !== 0) return invalid;
+    const decoded = PNG.sync.read(bytes);
+    if (decoded.width !== width || decoded.height !== height) return invalid;
+    if (previous && visualDelta(previous, decoded) !== pair[1].delta) return invalid;
+    previous = decoded;
+  }
+  const { id: sampleId, image } = pair[1];
+  return { status: 'review-only', profile: name, sampleId, image,
+    reason: 'The last two samples show stable visible content alongside an unresolved cover.',
+    limitations: 'Private inspection only. Opening availability, interaction and traversal remain unverified.' };
+}
+
+export async function privateOpeningReviews(directory, evidence, raw) {
+  const reviews = {};
+  let manifest;
+  for (const name of names) {
+    const run = evidence.runs[name];
+    if (run?.status !== 'failed' || run.entryAvailability?.status !== 'unresolved') continue;
+    if (!run.entryAvailability.identity?.attemptId) {
+      reviews[name] = { status: 'unavailable', reason: 'missing-identity' };
+      continue;
+    }
+    try {
+      if (!manifest) {
+        const saved = JSON.parse(await readRegular(directory, 'manifest.json'));
+        validate(saved, evidence.target, saved.options);
+        const record = saved.derived['evidence.json.gz'];
+        if (saved.state !== 'partial' || record?.provenance !== 'generated' || record.sha256 !== hash(raw))
+          throw new Error('Invalid opening evidence.');
+        manifest = saved;
+      }
+      reviews[name] = await reviewOpening(directory, name, evidence, manifest);
+    } catch {
+      reviews[name] = { status: 'unavailable', reason: 'invalid-evidence' };
+    }
+  }
+  return reviews;
 }
 
 function scrollGap(label, reason = 'unavailable') {
@@ -298,5 +371,5 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     await save();
   }
 
-  return { options, restore, checkpoint, finish, get browser() { return manifest.profiles.desktop.browser; } };
+  return { attemptId: manifest.attemptId, options, restore, checkpoint, finish, get browser() { return manifest.profiles.desktop.browser; } };
 }

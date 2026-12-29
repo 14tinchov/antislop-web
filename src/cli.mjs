@@ -7,7 +7,8 @@ import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
 import { filterUnverifiedJourneys, validateProjection } from './capture-scope.mjs';
-import { captureGaps, profilesFor, screenshotDigests, startAttempt } from './attempt.mjs';
+import { captureGaps, privateOpeningReviews, profilesFor, screenshotDigests, startAttempt } from './attempt.mjs';
+import { readRegular } from './video-evidence.mjs';
 import { compare, fingerprint, portableBrief } from './style.mjs';
 
 const usage = `Usage:
@@ -125,11 +126,13 @@ async function reuse(input, { brief, out, stack, asset: assets = [] }) {
 
 async function reportCoverage(directory) {
   const { assessCoverage } = await import('./coverage.mjs');
-  const evidence = await readEvidence(directory, { coverageOnly: true });
+  const raw = await readRegular(directory, 'evidence.json.gz');
+  const evidence = await decodeEvidence(raw, directory, { coverageOnly: true });
   const profiles = evidence.settings?.profiles;
   if (!profiles || !Object.keys(profiles).length || Array.isArray(evidence.runs) || typeof evidence.runs !== 'object') {
     throw new Error('Extraction evidence must include profiles and captures.');
   }
+  const reviews = await privateOpeningReviews(directory, evidence, raw);
   for (const [name, size] of Object.entries(profiles)) {
     if (!['desktop', 'tablet', 'mobile'].includes(name) || !Array.isArray(size) ||
         size.length !== 2 || !size.every(n => Number.isInteger(n) && n > 0)) {
@@ -138,13 +141,16 @@ async function reportCoverage(directory) {
     const run = evidence.runs[name];
     if (run?.status !== 'failed' || run.entryAvailability) continue;
     try {
-      const entry = JSON.parse(await readFile(join(directory, `${name}-availability.json`), 'utf8'));
-      if (entry?.status === 'unresolved') run.entryAvailability = entry;
+      const entry = JSON.parse(await readRegular(directory, `${name}-availability.json`));
+      if (entry?.status === 'unresolved') {
+        run.entryAvailability = entry;
+        reviews[name] = { status: 'unavailable', reason: 'missing-identity' };
+      }
     } catch (error) {
       if (error.code !== 'ENOENT') throw new Error(`Could not read availability for ${name}.`);
     }
   }
-  console.log(JSON.stringify(assessCoverage(evidence), null, 2));
+  console.log(JSON.stringify(assessCoverage(evidence, reviews), null, 2));
 }
 
 async function analyze(capture, directory, out, model, { agents, 'media-layers': mediaLayers, 'opening-map': openingMap, 'skill-library': skillLibrary }, policy) {

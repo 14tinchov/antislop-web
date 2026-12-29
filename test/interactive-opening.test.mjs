@@ -18,7 +18,7 @@ const cases = [
   ['ordinary', 'body', siblings, 'available-candidate'],
   ['missing', 'body', siblings, 'available-candidate'],
   ['fade', 'body', siblings, 'available-candidate'],
-  ['dialog', 'dialog', ['decline'], 'available-candidate'],
+  ['dialog', 'dialog', ['decline'], 'unresolved'],
 ];
 
 function hits() {

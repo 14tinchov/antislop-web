@@ -14,6 +14,7 @@ import pngjs from 'pngjs';
 import { capture } from '../src/capture.mjs';
 import { observeProfileOpening } from '../src/entry-availability.mjs';
 import { compareTimedObservations } from '../src/video-comparison.mjs';
+import { serveOpenings } from '../test-support/interactive-opening.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const retryClock = new URL('../scripts/retry-clock.mjs', import.meta.url).href;
@@ -224,6 +225,61 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
         assert.ok(!(await readdir(root)).includes('rejected'));
       }
     });
+  }
+});
+
+test('coverage reopens ambiguous frames privately without granting capture', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'opening-review-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { origin, visits } = await serveOpenings(t);
+  for (const route of ['active', 'inert']) {
+    const dir = join(root, route);
+    await assert.rejects(run(process.execPath, ['--import', retryClock, cli, 'extract',
+      `${origin}/${route}`, '--out', dir, '--opening-attempts', '1']), { code: 2 });
+    const requests = visits.length;
+    const saved = await hashes(dir);
+    const coverage = async () => JSON.parse((await run(process.execPath, [cli, 'coverage', dir])).stdout).profiles;
+    const profiles = await coverage();
+    const manifest = JSON.parse(await readFile(join(dir, 'manifest.json')));
+    for (const name of ['desktop', 'tablet', 'mobile']) {
+      const { status, privateReview: review } = profiles[name].opening;
+      assert.equal(status, 'unverified');
+      assert.equal(review.status, 'review-only');
+      assert.equal(review.profile, name);
+      assert.ok(review.reason && review.limitations.length);
+      const entry = JSON.parse(await readFile(join(dir, `${name}-availability.json`)));
+      assert.equal(entry.selected, null);
+      assert.equal(review.image, entry.samples.at(-1).image);
+      assert.equal(review.sampleId, entry.samples.at(-1).id);
+      assert.equal(manifest.profiles[name].status, 'failed');
+      assert.equal(manifest.profiles[name].eligible, false);
+    }
+    assert.deepEqual(await coverage(), profiles);
+    await assert.rejects(run(process.execPath, [cli, 'export-spec', dir, '--out', join(root, `spec-${route}`)]),
+      { code: 1, stderr: /Invalid portable spec/ });
+    assert.deepEqual(await hashes(dir), saved);
+    if (route === 'active') {
+      const path = join(dir, profiles.mobile.opening.privateReview.image);
+      const image = pngjs.PNG.sync.read(await readFile(path));
+      image.data[0] ^= 255;
+      const desktop = await readFile(join(dir, profiles.desktop.opening.privateReview.image));
+      for (const bytes of [pngjs.PNG.sync.write(image), desktop, Buffer.from('broken'), null]) {
+        if (bytes) await writeFile(path, bytes);
+        else await rm(path);
+        const report = await coverage();
+        assert.equal(report.mobile.opening.privateReview.status, 'unavailable');
+        assert.equal(report.mobile.opening.privateReview.image, undefined);
+        assert.deepEqual(report.desktop, profiles.desktop);
+      }
+    } else {
+      manifest.attemptId = 'ff802867-92a4-4bf0-86db-6b58784b35f2';
+      await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest));
+      for (const { opening } of Object.values(await coverage())) {
+        assert.equal(opening.privateReview.status, 'unavailable');
+        assert.equal(opening.privateReview.image, undefined);
+      }
+    }
+    assert.equal(visits.length, requests);
   }
 });
 

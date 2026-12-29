@@ -58,7 +58,7 @@ export function openingGap(run, size, viewportGap = profileViewportGap(run, size
     return 'No comparable content sample was selected.';
   if (![sample.before, sample.after].every(frame => matches(frame?.viewport, size) && matches(frame.scroll, [0, 0])))
     return 'The selected sample does not confirm the opening viewport and position.';
-  if ([sample.before, sample.after].some(frame => frame.cover !== 0 || frame.paintedCover !== 0 || frame.paintTransition !== 0) ||
+  if ([sample.before, sample.after].some(frame => frame.blockingModal || frame.cover !== 0 || frame.paintedCover !== 0 || frame.paintTransition !== 0) ||
       !['interactive', 'complete'].includes(sample.after.ready) || !Number.isFinite(sample.delta) || sample.delta >= 0.15)
     return 'The selected sample does not confirm stable, uncovered content.';
   return null;
@@ -188,12 +188,16 @@ function assessProfile(name, run, settings, reveal, pointer) {
   return phases;
 }
 
-export function assessCoverage(evidence) {
+export function assessCoverage(evidence, reviews = {}) {
   const profiles = {};
   const reveal = classifyWheelReveal(evidence ?? {});
   const pointer = classifyPointer(evidence ?? {});
-  for (const name of ['desktop', 'tablet', 'mobile'])
+  for (const name of ['desktop', 'tablet', 'mobile']) {
     profiles[name] = assessProfile(name, evidence?.runs?.[name], evidence?.settings ?? {}, reveal, pointer);
+    const run = evidence?.runs?.[name];
+    if (reviews[name] && run?.status === 'failed' && run.entryAvailability?.status === 'unresolved')
+      profiles[name].opening.privateReview = reviews[name];
+  }
   for (const [phase, measurement] of Object.entries(measurements)) {
     for (const [profile, states] of Object.entries(profiles)) {
       if (phase === 'opening' && evidence.runs?.[profile]?.status === 'captured' && states.viewport.status === 'unverified') continue;
