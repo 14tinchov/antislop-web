@@ -18,6 +18,7 @@ export function journeyRunStats(samples) {
     const source = i === 0 ? 'initial' : i === samples.length - 1 ? 'final' : 'screencast';
     if (sample?.source !== source || sample.ptsMs !== frames * frameMs ||
         !Number.isFinite(sample.receivedMs) || sample.receivedMs < (samples[i - 1]?.receivedMs ?? 0) ||
+        (i > 0 && sample.ptsMs !== Math.ceil(sample.receivedMs / frameMs) * frameMs) ||
         !Number.isSafeInteger(sample.frames) || sample.frames < 1) return;
     if (i) maxGapMs = Math.max(maxGapMs, sample.ptsMs - samples[i - 1].ptsMs);
     frames += sample.frames;

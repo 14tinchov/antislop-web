@@ -117,6 +117,11 @@ test('journey video reports encoded runs, not overwritten arrivals or repeated o
   assert.deepEqual(legacy.narrativeVideo.videoTiming, { status: 'unverified' });
   run.narrativeVideo.videoTiming = { ...timing, maxGapMs: 'private-value' };
   assert.deepEqual((await coverage()).narrativeVideo.videoTiming, { status: 'unverified' });
+  const impossible = structuredClone(timing);
+  impossible.samples.at(-1).receivedMs = impossible.samples.at(-1).ptsMs + 1000;
+  impossible.elapsedMs = impossible.samples.at(-1).receivedMs + 5;
+  run.narrativeVideo.videoTiming = impossible;
+  assert.equal((await coverage()).narrativeVideo.videoTiming.status, 'unverified');
 });
 
 function capture(tag = 'video', profile = 'desktop') {

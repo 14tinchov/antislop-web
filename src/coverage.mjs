@@ -122,7 +122,7 @@ function assessProfile(name, run, settings, reveal, pointer) {
   const hover = !mobile && control(controls?.hover, 'hovered');
   const focus = control(controls?.focus, 'focused');
   const menu = navigationFact(run?.navigation) || control(controls?.menu, 'expanded') || control(controls?.menu, 'controlledVisible');
-  return {
+  const phases = {
     opening: state(true, 'Comparable content selected at the top.', openingGap(run, size, viewportGap)),
     viewport: state(true, 'Visible samples match the requested viewport.', viewportGap),
     scroll: phase(true, paired(checkpoints, c => c?.late?.scrollY),
@@ -138,16 +138,10 @@ function assessProfile(name, run, settings, reveal, pointer) {
         'Timed hero frames recorded.', 'No complete timed hero frame pair.'),
     reducedMotion: phase(name === (settings.reducedMotionProfile ?? 'desktop'), motionPair(run?.reduced?.initial, run?.reduced?.settled),
       'Reduced-motion arrival and settled readings recorded.', 'No timed reduced-motion pair.'),
-    motionVideo: {
-      ...phase(video, video && completeTraversal && !motionGap(name, traversal, size),
-        'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
-      ...(scheduled && video && { videoTiming: videoTiming(traversal?.motionVideo) }),
-    },
-    narrativeVideo: {
-      ...phase(narrative, narrative && !narrativeGap(run, size),
-        'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
-      ...(scheduled && narrative && { videoTiming: videoTiming(run?.narrativeVideo) }),
-    },
+    motionVideo: phase(video, video && completeTraversal && !motionGap(name, traversal, size),
+      'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
+    narrativeVideo: phase(narrative, narrative && !narrativeGap(run, size),
+      'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
     interaction: phase(true, wheel || touch || hover || focus || menu,
       'At least one input has paired observations.', 'No input has paired observations.'),
     wheel: phase(true, wheel, 'Trusted wheel input sampled.', 'No paired readings around a trusted wheel input.'),
@@ -171,6 +165,9 @@ function assessProfile(name, run, settings, reveal, pointer) {
       (mobile ? touch : wheel) && probe.beforeScreenshot && probe.screenshot && probe.beforeScreenshot !== probe.screenshot,
       'Gesture has before and after frames.', 'Missing paired frames for a trusted gesture.'),
   };
+  if (scheduled && video) phases.motionVideo.videoTiming = videoTiming(traversal?.motionVideo);
+  if (scheduled && narrative) phases.narrativeVideo.videoTiming = videoTiming(run?.narrativeVideo);
+  return phases;
 }
 
 export function assessCoverage(evidence) {
