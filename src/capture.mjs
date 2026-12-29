@@ -462,8 +462,11 @@ export async function capture(target, out, options = {}, attempt) {
         };
         const checkOpening = !!attempt || openingAttempts !== undefined;
         const incompatibleOpening = 'Opening URL, document, viewport or scroll position changed.';
-        const compatible = sample => page.url() === openingUrl && sample.timeOrigin === arrival.timeOrigin &&
-          sample.viewport.every((n, i) => n === profiles[name][i]) && sample.scroll.every(n => n === 0);
+        const compatible = sample => {
+          sample.url = page.url();
+          return sample.url === openingUrl && sample.timeOrigin === arrival.timeOrigin &&
+            sample.viewport.every((n, i) => n === profiles[name][i]) && sample.scroll.every(n => n === 0);
+        };
         const saveAvailability = () => writeFile(join(out, `${name}-availability.json`), JSON.stringify(entryAvailability, null, 2));
         async function confirmOpening() {
           if (!checkOpening) return;
@@ -481,6 +484,9 @@ export async function capture(target, out, options = {}, attempt) {
         entryAvailability = checkOpening
           ? await observeProfileOpening(page, { compatible, maxAttempts: openingAttempts, save })
           : await observeEntry(page, { save });
+        if (checkOpening) entryAvailability.identity = {
+          attemptId: attempt?.attemptId, openingUrl, timeOrigin: arrival.timeOrigin, profile: name, viewport: profiles[name],
+        };
         await saveAvailability();
         opening = false;
         if (entryAvailability.status !== 'available-candidate') {

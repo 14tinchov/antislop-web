@@ -3,17 +3,23 @@ import { PNG } from 'pngjs';
 export function entryGeometry() {
   const area = innerWidth * innerHeight;
   const hits = new Map();
+  const modalSelector = ':modal,[aria-modal="true" i]';
+  let blockingModal = false;
   for (const y of [.1,.3,.5,.7,.9]) for (const x of [.1,.3,.5,.7,.9]) {
     for (let e = document.elementFromPoint(innerWidth*x,innerHeight*y); e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
       const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+      blockingModal ||= e.matches(modalSelector) && e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
       if (s.position === 'fixed' && r.width*r.height >= area*.8) hits.set(e,(hits.get(e) ?? 0)+1);
     }
   }
-  const exposed = [...document.querySelectorAll('a[href],button,input,select,textarea,[role=button],main,[role=main],h1')].filter(e => {
+  const ownsHit = e => {
     const r=e.getBoundingClientRect(), x=Math.min(innerWidth,r.right), y=Math.min(innerHeight,r.bottom);
     if(r.width<3||r.height<3||r.right<=0||r.bottom<=0||r.left>=innerWidth||r.top>=innerHeight||!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
     return e.contains(document.elementFromPoint((Math.max(0,r.left)+x)/2,(Math.max(0,r.top)+y)/2));
-  });
+  };
+  const exposed = [...document.querySelectorAll('a[href],button,input,select,textarea,[role=button],main,[role=main],h1')].filter(ownsHit);
+  blockingModal ||= [...document.querySelectorAll(modalSelector)].some(e =>
+    ownsHit(e) || exposed.some(control => e.contains(control)));
   const narrativeCarrier = e => {
     const main = e.closest('main,[role=main]');
     if (!main || main.getBoundingClientRect().height < innerHeight * 1.5) return false;
@@ -46,10 +52,10 @@ export function entryGeometry() {
     if(!Number.isFinite(timing.endTime)||intersection<area*.65||!['absolute','fixed'].includes(s.position)||s.pointerEvents!=='none')return false;
     return animation.effect.getKeyframes().some(frame=>['opacity','visibility','clipPath','backgroundColor'].some(key=>key in frame));
   }).length;
-  return {paintedCover,paintTransition,clock:performance.now(),timeOrigin:performance.timeOrigin,viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],ready:document.readyState,cover,exposed:exposed.length,height:(document.scrollingElement??document.documentElement).scrollHeight};
+  return {blockingModal,paintedCover,paintTransition,clock:performance.now(),timeOrigin:performance.timeOrigin,viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],ready:document.readyState,cover,exposed:exposed.length,height:(document.scrollingElement??document.documentElement).scrollHeight};
 }
 
-function visualDelta(a,b) {
+export function visualDelta(a,b) {
   if(!a||a.width!==b.width||a.height!==b.height)return 1;
   let changed=0,total=0;
   for(let y=4;y<b.height;y+=12)for(let x=4;x<b.width;x+=12){
@@ -60,7 +66,43 @@ function visualDelta(a,b) {
   return changed/total;
 }
 
-export const covered = frame => frame.cover > 0 || frame.paintedCover > 0;
+export const covered = frame => frame.blockingModal === true || frame.cover > 0 || frame.paintedCover > 0;
+
+export function privateOpeningPair(entry) {
+  const { identity, samples, recovery } = entry;
+  if (entry.status !== 'unresolved' || entry.selected !== null || entry.sawCover !== true ||
+      recovery?.termination !== 'exhausted' || recovery.rejectedFrame || !Array.isArray(samples) ||
+      !Array.isArray(recovery.attempts) || recovery.attempts.length !== recovery.maxAttempts) return null;
+  let offset = 0;
+  for (const window of recovery.attempts) {
+    if (window.status !== 'unresolved' || window.selected !== null || window.firstSample !== offset ||
+        !Number.isInteger(window.sampleCount) || window.sampleCount < 0) return null;
+    offset += window.sampleCount;
+  }
+  if (offset !== samples.length || recovery.attempts.at(-1)?.sampleCount < 2) return null;
+
+  const pair = samples.slice(-2);
+  const delta = pair[1].delta;
+  if (!Number.isFinite(delta) || delta < 0 || delta >= .15) return null;
+  let clock = 0;
+  for (const [index, sample] of pair.entries()) {
+    if (sample.id !== samples.length - 2 + index || sample.comparable !== true ||
+        sample.phase !== 'loading-candidate') return null;
+    if (index && sample.before.clock <= clock) return null;
+    for (const frame of [sample.before, sample.after]) {
+      if (frame.url !== identity.openingUrl || frame.timeOrigin !== identity.timeOrigin ||
+          !Number.isFinite(frame.clock) || frame.clock < clock ||
+          !Array.isArray(frame.viewport) || frame.viewport.length !== 2 ||
+          !frame.viewport.every((n, i) => n === identity.viewport[i]) ||
+          !Array.isArray(frame.scroll) || frame.scroll.length !== 2 || !frame.scroll.every(n => n === 0) ||
+          !['interactive', 'complete'].includes(frame.ready) || frame.paintTransition !== 0 ||
+          frame.blockingModal !== false || frame.paintedCover !== 0 || !Number.isInteger(frame.cover) || frame.cover < 1 ||
+          !Number.isInteger(frame.exposed) || frame.exposed < 1) return null;
+      clock = frame.clock;
+    }
+  }
+  return pair;
+}
 
 export const openingClock = {
   now: () => performance.now(),

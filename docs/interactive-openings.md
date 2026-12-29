@@ -12,15 +12,28 @@ If the opening stays unresolved, [capture](../src/capture.mjs) rejects the
 profile before the usual gesture measurements. Clearing `cover` would also
 admit the inert twin.
 
-The dialog exposes the opposite failure. It owns all 25 hits but contains
-its own visible button. The observer returns `available-candidate` even
-though the dialog hides the heading. That status alone cannot authorize input.
+In v0.0.3 the dialog received all 25 hits but its visible button made the
+observer return `available-candidate`. The current observer treats that
+modal as a blocker even when its button is visible.
+
+## Inspect a saved opening
+
+Run `node src/cli.mjs coverage <extraction>` and look at
+`profiles.<name>.opening.privateReview`. A `review-only` result names one
+PNG relative to the extraction directory. Keep the image private. Read
+`reason` and `limitations` before interpreting it. The profile still failed,
+and the image cannot establish a gesture response or qualify for export.
+
+An `unavailable` result has no image. Older extractions can lack the identity
+needed to match a frame to its visit. Do not choose a file by name or rerun
+the visit without permission.
 
 ## Reproduction
 
 Run the [matrix](../test/interactive-opening.test.mjs) with Chromium and
-the dependencies from `npm ci`. For the installed baseline, set `ARCHIVE`
-to the absolute path of the retained v0.0.3 tarball. Copy only the test
+the dependencies from `npm ci`. Set `ARCHIVE` to the absolute path of the
+tarball under test. For v0.0.3 use the test from the CAP-23 revision
+`ea7ec9d`, which expects the old dialog result. Copy only the test
 and its [loopback server](../test-support/interactive-opening.mjs) into
 the clean installation.
 

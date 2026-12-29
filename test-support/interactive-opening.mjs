@@ -28,6 +28,7 @@ const pages = new Map([
       }
     </script>`],
   ['loader', content + loader],
+  ['opaque', content + '<div id="loader" style="pointer-events:none"></div>'],
   ['fade', content + loader + `<script>
     const cover = document.querySelector('#loader');
     cover.style.pointerEvents = 'none';
