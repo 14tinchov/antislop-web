@@ -6,7 +6,7 @@ import { compositionSources, firstViewComposition, renderedFrame, renderedTone }
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
 import { captureHeroVisual, captureReducedAmbient } from './hero-visual.mjs';
-import { orderedGap, rejectVideo } from './capture-scope.mjs';
+import { documentFailure, orderedGap, rejectVideo } from './capture-scope.mjs';
 import { motionGap, narrativeGap } from './video-evidence.mjs';
 import { captureOrderedScroll } from './ordered-scroll.mjs';
 import { captureNarrativeVideo } from './narrative-recording.mjs';
@@ -339,6 +339,41 @@ async function recordJourney(browser, options, isolateLocal, record) {
   }
 }
 
+async function navigateDocument(page, target) {
+  let scheme = target.protocol.slice(0, -1);
+  function observeRequest(request) {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+      scheme = new URL(request.url()).protocol.slice(0, -1);
+  }
+  let failedResponse;
+  function documentResponse(response) {
+    return { outcome: 'response', scheme: new URL(response.url()).protocol.slice(0, -1), status: response.status() };
+  }
+  function observeStatus(response) {
+    const request = response.request();
+    if (response.status() >= 400 && request.isNavigationRequest() && request.frame() === page.mainFrame())
+      failedResponse = documentResponse(response);
+  }
+  page.on('request', observeRequest);
+  page.on('response', observeStatus);
+  try {
+    const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 25000 });
+    if (response) return documentResponse(response);
+    return { outcome: 'other', scheme };
+  } catch (error) {
+    if (target.protocol === 'file:') throw error;
+    // Chromium can reject goto after receiving an empty HTTP error response.
+    if (failedResponse && /^page\.goto: net::ERR_HTTP_RESPONSE_CODE_FAILURE(?:\s|$)/.test(error.message)) return failedResponse;
+    if (/^page\.goto: net::ERR_CERT_[A-Z0-9_]+(?:\s|$)/.test(error.message)) return { outcome: 'certificate', scheme };
+    if (error.name === 'TimeoutError' || /^page\.goto: net::ERR_TIMED_OUT(?:\s|$)/.test(error.message))
+      return { outcome: 'timeout', scheme };
+    return { outcome: 'other', scheme };
+  } finally {
+    page.off('request', observeRequest);
+    page.off('response', observeStatus);
+  }
+}
+
 export async function capture(target, out, options = {}, attempt) {
   const motionVideo = options.motionVideo === true;
   rejectVideo(options, motionVideo ? new Map([[options, ['motionVideo']]]) : undefined);
@@ -374,6 +409,8 @@ export async function capture(target, out, options = {}, attempt) {
       const assets = new Map();
       const artworkVisits = [];
       const failures = new Set();
+      const failedSubresources = new Set();
+      let documentNavigation;
       const pageErrors = new Set();
       const captureWarnings = new Set();
       const pending = [];
@@ -384,11 +421,17 @@ export async function capture(target, out, options = {}, attempt) {
         await isolateLocal(context);
         const page = await context.newPage();
         const artwork = watchArtwork(page, artworkVisits, 'checkpoints');
-        page.on('requestfailed', r => failures.add(`${r.failure()?.errorText}: ${r.url()}`));
+        let opening = true;
+        function recordFailure(request, reason) {
+          failures.add(`${reason}: ${request.url()}`);
+          if (opening && request.resourceType() !== 'document' && request.frame() === page.mainFrame())
+            failedSubresources.add(request);
+        }
+        page.on('requestfailed', r => recordFailure(r, r.failure()?.errorText));
         page.on('pageerror', e => pageErrors.add(e.message));
         page.on('response', response => {
           const type = response.request().resourceType();
-          if (response.status() >= 400) failures.add(`${response.status()}: ${response.url()}`);
+          if (response.status() >= 400) recordFailure(response.request(), response.status());
           if (!['font', 'script', 'image', 'stylesheet', 'media'].includes(type) || !response.ok()) return;
           const url = response.url();
           if (assets.has(url)) return;
@@ -401,8 +444,10 @@ export async function capture(target, out, options = {}, attempt) {
             }).catch(() => {}));
           }
         });
-        const response = await page.goto(target.href, { waitUntil: 'domcontentloaded', timeout: 25000 });
-        if (response && !response.ok()) throw new Error(`HTTP ${response.status()}`);
+        const navigationResult = await navigateDocument(page, target);
+        if (target.protocol !== 'file:') documentNavigation = navigationResult;
+        const failure = documentFailure(documentNavigation);
+        if (failure) throw new Error(failure);
         const openingUrl = page.url();
         const arrival = await readFrame(page, true);
         const intro = `${name}-arrival.png`;
@@ -437,6 +482,7 @@ export async function capture(target, out, options = {}, attempt) {
           ? await observeProfileOpening(page, { compatible, maxAttempts: openingAttempts, save })
           : await observeEntry(page, { save });
         await saveAvailability();
+        opening = false;
         if (entryAvailability.status !== 'available-candidate') {
           if (name === 'tablet' && openingAttempts === undefined && entryAvailability.status === 'unresolved') {
             const recovery = await probeViewportRecovery(page, { initial: entryAvailability, save: async (phase, sample, png) => {
@@ -637,6 +683,10 @@ export async function capture(target, out, options = {}, attempt) {
           pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
       } finally {
         runs[name].artworkVisits = artworkVisits;
+        if (documentNavigation) {
+          runs[name].documentNavigation = documentNavigation;
+          runs[name].subresourceFailures = failedSubresources.size;
+        }
         await attempt?.checkpoint(name, runs[name], browser.version());
         await context.close();
       }
