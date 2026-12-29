@@ -106,6 +106,15 @@ for (const side of ['top', 'right', 'bottom', 'left']) {
   for (const unit of ['px', '%']) motion[`inset-${side}-${unit}`] = [unit, finite];
 }
 
+export const subjectPoses = ['left', 'center', 'right', 'front', 'side', 'back', 'open', 'closed'];
+export const accentColors = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'magenta', 'black', 'white'];
+
+export function validSubjectPair(value) {
+  return pair(value, item => only(item, ['pose', 'emphasis']) &&
+    subjectPoses.includes(item.pose) && accentColors.includes(item.emphasis)) &&
+    value[0].pose !== value[1].pose && value[0].emphasis !== value[1].emphasis;
+}
+
 export const mediaTraits = {
   framing: ['wide-shot', 'medium-shot', 'close-up', 'extreme-close-up'],
   crop: ['contained', 'edge-bleed', 'masked', 'crop-left', 'crop-right', 'crop-both-sides', 'crop-top', 'crop-bottom'],
@@ -249,6 +258,13 @@ export function buildSpec(brief, interpretations = []) {
   if (!only(brief.profiles, profiles)) throw new Error('Invalid portable brief profiles.');
   const measured = Object.fromEntries(Object.entries(brief.profiles).map(([name, run]) =>
     [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture, name)]));
+  for (const [profile, run] of Object.entries(measured)) {
+    const pairs = interpretations.filter(item => item.role === 'art' && item.field === 'samePrimarySubject' &&
+      item.profile === profile && item.confidence === 'observed');
+    if (run.status === 'observed' && pairs.length === 1 && validSubjectPair(pairs[0].detail)) {
+      run.samePrimarySubject = pairs[0].detail;
+    }
+  }
   const readings = interpretations.map(item => projectObservation(item, measured)).filter(Boolean);
   return validateSpec(structuredClone({ version: 1, profiles: measured, interpretations: readings }));
 }
@@ -304,7 +320,8 @@ function validScroll(track) {
 
 function validProfile([name, run]) {
   if (run?.status === 'unavailable') return only(run, ['status']);
-  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'layerPaths', 'ambient', 'wheelReveal', 'pointerFollow', 'lettering']) && run.status === 'observed' &&
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'layerPaths', 'ambient', 'wheelReveal', 'pointerFollow', 'lettering', 'samePrimarySubject']) && run.status === 'observed' &&
+    (!('samePrimarySubject' in run) || validSubjectPair(run.samePrimarySubject)) &&
     only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
     Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&
     (!('lettering' in run) || (record(run.lettering) && isDeepStrictEqual(run.lettering, portableLettering(run.lettering)))) &&

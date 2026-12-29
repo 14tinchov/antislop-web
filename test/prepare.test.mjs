@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { reusePrompt } from '../src/compose.mjs';
 import { documentTravel } from '../scripts/journey-matrix/evidence.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -555,7 +556,7 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     for (const trait of expected) assert.ok(line?.includes(trait), `${profile} ${trait}`);
   }
   for (const token of [...desktopArt, ...mobileArt, 'side-light']) assert.ok(manifest.roles.art.hostPrompt.includes(token), token);
-  assert.deepEqual(manifest.roles.art.fields, ['typography', 'palette', 'media', 'surfaces']);
+  assert.deepEqual(manifest.roles.art.fields, ['typography', 'palette', 'media', 'surfaces', 'samePrimarySubject']);
   const spec = JSON.parse(exported);
   const reading = (profile, value, confidence = 'observed') => ({ role: 'art', field: 'media', profile, value, confidence });
   const readings = [
@@ -607,6 +608,95 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   const bad = join(directory, 'bad.json');
   await writeFile(bad, JSON.stringify(spec));
   await assert.rejects(run('reuse', bad, '--brief', business, '--out', join(directory, 'unsafe')), /Invalid portable spec/);
+});
+
+test('observed poses keep their emphasis order within one profile and checkpoint visit', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'art-pair-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const write = (file, data) => writeFile(join(directory, file), data);
+  const read = file => readFile(join(directory, file), 'utf8');
+  const run = (...args) => promisify(execFile)(process.execPath, [cli, ...args], { cwd: directory, env: { PATH: directory } });
+  const profiles = { desktop: [8, 6], mobile: [4, 7] };
+  const capture = { version: 1, settings: { profiles }, runs: {} };
+  const findings = [];
+  for (const [name, [width, height]] of Object.entries(profiles)) {
+    const data = profile(name, [width, height]);
+    data.captureId = `private-${name}`;
+    data.checkpoints.push({ action: 'after-one-screen', screenshot: `${name}-after-one-screen.png`, changes: [] });
+    const states = data.checkpoints.map(({ screenshot }) => ({ afterFrame: screenshot, subjects: [] }));
+    data.artworkVisits = [{ kind: 'checkpoints', states }];
+    capture.runs[name] = data;
+    const colors = name === 'desktop' ? ['red', 'cyan'] : ['cyan', 'red'];
+    const detail = ['left', 'right'].map((pose, index) => ({ pose, emphasis: colors[index] }));
+    const evidence = data.checkpoints.map(({ action }) => `${name}-${action}`);
+    findings.push({ field: 'samePrimarySubject', profile: name, confidence: 'observed', detail, evidence });
+    for (const [i, id] of evidence.entries()) {
+      const frame = new PNG({ width, height });
+      frame.data.writeUInt32BE(0x0000ffff, i ? (width - 1) * 4 : 0);
+      frame.data.writeUInt32BE(colors[i] === 'red' ? 0xff0000ff : 0x00ffffff, width * 4);
+      await write(`${id}.png`, PNG.sync.write(frame));
+    }
+  }
+  const save = () => write('evidence.json.gz', gzipSync(JSON.stringify(capture)));
+  const respond = findings => write('art.json', JSON.stringify({ version: 2, role: 'art', findings }));
+  const prepare = out => run('prepare', '.', '--roles', 'art', '--out', out);
+  const args = ['.', '--packets', 'packets', '--responses', '.'];
+  const baseline = promptFor(portableBrief(fingerprint(capture)));
+  await write('prompt.md', baseline);
+  await write('brief.txt', 'Build a color study.');
+  await save();
+  await prepare('packets');
+  await respond(findings);
+  await run('compose', ...args, '--out', 'direct');
+  await run('export-spec', ...args, '--out', 'design');
+  const file = 'design/portable-spec.json';
+  const spec = JSON.parse(await read(file));
+  const [desktop, mobile] = findings;
+  assert.deepEqual(spec.profiles.desktop.samePrimarySubject, desktop.detail);
+  assert.deepEqual(spec.profiles.mobile.samePrimarySubject, mobile.detail);
+  const audit = JSON.parse(await read('direct/audit.json')).roles.art;
+  assert.deepEqual(audit.accepted, findings);
+  assert.deepEqual(audit.trace.rows.map(row => row.status), ['retained', 'retained']);
+  await run('reuse', file, '--brief', 'brief.txt', '--out', 'reuse');
+  for (const text of [await read('direct/prompt.md'), await read('reuse/prompt.md')]) {
+    assert.doesNotMatch(text, /private-|(?:desktop|mobile)-(?:initial|after-one-screen)|pixelsSha256|\.png/);
+    const guidance = text.split('## Portable design specification')[0];
+    assert.match(guidance, /desktop: .*left.*red.*right.*cyan/);
+    assert.match(guidance, /mobile: .*left.*cyan.*right.*red/);
+  }
+  const [first, second] = desktop.detail;
+  spec.profiles.desktop.samePrimarySubject = [{ pose: 'closed', emphasis: 'green' }, { pose: 'open', emphasis: 'orange' }];
+  validateSpec(spec);
+  assert.match(reusePrompt(spec, 'Build a product page.'), /desktop: .*closed.*green.*open.*orange/);
+  for (const pair of [[first], [first, first], [first, { ...second, emphasis: 'unknown' }],
+    [{ ...first, url: 'private' }, second], [first, { ...second, emphasis: first.emphasis }]]) {
+    spec.profiles.desktop.samePrimarySubject = pair;
+    assert.throws(() => validateSpec(spec), /Invalid portable spec/);
+  }
+  await respond([desktop, { ...desktop, detail: mobile.detail },
+    ...[{ confidence: 'inferred' }, { evidence: mobile.evidence.toReversed() }, { evidence: ['facts', mobile.evidence[1]] },
+      { evidence: [mobile.evidence[0]] }, { evidence: [mobile.evidence[0], mobile.evidence[0]] },
+      { evidence: [mobile.evidence[0], desktop.evidence[1]] }, { detail: [{ ...first, pose: 'unknown' }, second] }]
+      .map(change => ({ ...mobile, ...change }))]);
+  await run('compose', ...args, '--out', 'invalid');
+  assert.equal(await read('invalid/prompt.md'), baseline);
+  await respond([desktop]);
+  const data = capture.runs.desktop;
+  data.captureId = 'replacement';
+  await save();
+  await run('compose', ...args, '--out', 'stale');
+  assert.equal(JSON.parse(await read('stale/audit.json')).roles.art.reason, 'packet-mismatch');
+  const [a, b] = data.artworkVisits[0].states;
+  for (const [name, visits] of Object.entries({ mixed: [[a], [b]], ambiguous: [[a, b], [b]], missing: [[a]],
+    reversed: [[b, a]], unavailable: [[a, { ...b, unavailable: true }]], noCapture: [[a, b]], frozen: [[a, b]] })) {
+    data.captureId = name === 'noCapture' ? undefined : 'replacement';
+    if (name === 'frozen') await write(b.afterFrame, await readFile(join(directory, a.afterFrame)));
+    data.artworkVisits = visits.map(states => ({ kind: 'checkpoints', states }));
+    await save();
+    await prepare(name);
+    await run('export-spec', '.', '--packets', name, '--responses', '.', '--out', `${name}-design`);
+    assert.equal(JSON.parse(await read(`${name}-design/portable-spec.json`)).profiles.desktop.samePrimarySubject, undefined);
+  }
 });
 
 test('reuse briefs the builder only for measured opening media when art readings are missing', async t => {

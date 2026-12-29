@@ -23,6 +23,18 @@ mobile heading role. Its screenshot path stays private. A conflicting estimate
 of 40 pixels stays in the audit record. A user-requested 40-pixel override
 belongs to the adaptation, not to the extracted specification.
 
+## Subject continuity
+
+An art reviewer can identify the same primary subject in two ordered scenes
+and describe the emphasis in each pose. Both scenes must come from one visit
+in the same capture and profile. A shared resource URL or a visible canvas
+cannot establish identity. The reviewer must inspect both images.
+
+Keep the scene citations and visit evidence in the private analysis.
+The reusable design carries the ordered poses and their emphasis by profile.
+Missing evidence leaves continuity unknown. Two poses do not establish the
+path between them, the trigger, or the return.
+
 Preserve compatible inputs during migration. Do not relabel a scene capture
 or scroll recording as a standard extraction. Unknown versions require a clear
 error. A partial prompt must identify its missing coverage.
