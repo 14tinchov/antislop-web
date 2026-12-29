@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Meridian M-01 · Optical instruments</title>
+    <link rel="stylesheet" href="meridian.css">
+    <script src="meridian.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <strong><i aria-hidden="true"></i> Field optics</strong>
+      <span>Instrument manual &nbsp; / &nbsp; 01</span>
+    </header>
+    <main>
+      <section>
+        <p class="model">M-01 &nbsp; / &nbsp; Optical alidade</p>
+        <h1>Meridian</h1>
+        <p class="description">Turn the sight to compare bearings. The light on the arm marks its position along the arc.</p>
+      </section>
+      <figure>
+        <svg id="master" viewBox="0 0 800 600" role="img" aria-labelledby="title description" xmlns="http://www.w3.org/2000/svg">
+          <title id="title">Meridian M-01, plan view</title>
+          <desc id="description">A blue glass lens, signal light and slotted screw travel together on a metal arm above a graduated dial.</desc>
+          <defs>
+            <linearGradient id="steel" x2="1" y2=".25">
+              <stop stop-color="#465562"/>
+              <stop offset=".08" stop-color="#c4d0d4"/>
+              <stop offset=".16" stop-color="#f8ffff"/>
+              <stop offset=".33" stop-color="#99a7ad"/>
+              <stop offset=".67" stop-color="#62727e"/>
+              <stop offset=".88" stop-color="#c7d0d1"/>
+              <stop offset="1" stop-color="#465762"/>
+            </linearGradient>
+            <linearGradient id="edge" x2=".4" y2="1">
+              <stop stop-color="white"/>
+              <stop offset=".36" stop-color="#82939c"/>
+              <stop offset=".54" stop-color="#273540"/>
+              <stop offset=".92" stop-color="#070e16"/>
+              <stop offset="1" stop-color="#647380"/>
+            </linearGradient>
+            <linearGradient id="inset" x2=".7" y2="1">
+              <stop stop-color="#030810"/>
+              <stop offset=".54" stop-color="#24323f"/>
+              <stop offset="1" stop-color="#dbe5e6"/>
+            </linearGradient>
+            <linearGradient id="slot" x2=".7" y2="1">
+              <stop stop-color="#f7ffff"/>
+              <stop offset=".45" stop-color="#aab9c0"/>
+              <stop offset=".46" stop-color="#0a1115"/>
+              <stop offset=".54" stop-color="#0a1115"/>
+              <stop offset=".55" stop-color="#dce7ea"/>
+              <stop offset="1" stop-color="#485866"/>
+            </linearGradient>
+            <radialGradient id="dial" cx=".36" cy=".24" r=".78">
+              <stop stop-color="#435262"/>
+              <stop offset=".8" stop-color="#172431"/>
+              <stop offset="1" stop-color="#0a121b"/>
+            </radialGradient>
+            <radialGradient id="glass" cx=".38" cy=".34" r=".68">
+              <stop stop-color="#92fff3"/>
+              <stop offset=".12" stop-color="#3ba6bf"/>
+              <stop offset=".35" stop-color="#154874"/>
+              <stop offset=".58" stop-color="#090c27"/>
+              <stop offset=".79" stop-color="#161c39"/>
+              <stop offset=".91" stop-color="#37738a"/>
+              <stop offset="1" stop-color="#02060c"/>
+            </radialGradient>
+            <radialGradient id="shadow">
+              <stop offset=".72" stop-color="#010508" stop-opacity=".85"/>
+              <stop offset="1" stop-color="#010508" stop-opacity="0"/>
+            </radialGradient>
+            <pattern id="brush" width="17" height="5" patternUnits="userSpaceOnUse">
+              <path d="M0 1H17M4 3H14" stroke="#142434" stroke-width=".5" opacity=".4"/>
+              <path d="M0 2H9M11 4H17" stroke="white" stroke-width=".5" opacity=".5"/>
+            </pattern>
+            <g id="foot">
+              <rect x="348" y="476" width="104" height="51" rx="7" fill="url(#steel)" stroke="#02070c" stroke-width="3"/>
+              <path d="M350 507H450" stroke="#12202b" stroke-width="29" stroke-dasharray="2 3"/>
+              <rect x="346" y="490" width="108" height="6" rx="2" fill="url(#edge)"/>
+            </g>
+            <g id="brace">
+              <path d="M224 142L283 285" stroke="url(#edge)" stroke-width="35"/>
+              <path d="M224 142L283 285" stroke="url(#steel)" stroke-width="27"/>
+              <path d="M228 160L278 278" stroke="#25333d" stroke-width="7"/>
+            </g>
+            <path id="arm" d="M350 174Q344 100 400 100T450 174L436 375Q434 395 421 426L413 458H387L379 426Q366 395 364 375Z"/>
+          </defs>
+
+          <g fill="none" stroke="#778d9e" opacity=".5">
+            <path d="M400 10V586M60 360H740" stroke-dasharray="3 6"/>
+            <path d="M182 49H618M114 556H686M110 360a290 290 0 0 1 580 0" opacity=".5"/>
+            <path d="M192 41V57M608 41V57M122 548V564M678 548V564"/>
+          </g>
+          <g fill="#a9bfcd" font-family="monospace" font-size="15" text-anchor="middle">
+            <text x="183" y="105">−35°</text>
+            <text x="617" y="105">+35°</text>
+            <text x="400" y="33">0°</text>
+          </g>
+          <ellipse cx="411" cy="438" rx="308" ry="162" fill="url(#shadow)"/>
+          <use href="#brace"/>
+          <use href="#brace" transform="translate(800 0) scale(-1 1)"/>
+          <use href="#foot" transform="translate(-160 0)"/>
+          <use href="#foot" transform="translate(160 0)"/>
+          <path d="M174 464L289 320H511L626 464V494H174Z" fill="url(#steel)" stroke="url(#edge)" stroke-width="7"/>
+          <path d="M176 465H624V482H176Z" fill="url(#brush)"/>
+          <circle cx="400" cy="360" r="168" fill="url(#steel)" stroke="url(#edge)" stroke-width="9"/>
+          <circle cx="400" cy="360" r="161" fill="url(#dial)" stroke="#0b131b" stroke-width="4"/>
+          <circle cx="400" cy="360" r="150" fill="none" stroke="#a8bdcb" stroke-width="10" stroke-dasharray="1 4.236"/>
+          <circle cx="400" cy="360" r="146" fill="none" stroke="#e4ebe9" stroke-width="18" stroke-dasharray="2 23.482"/>
+          <circle cx="400" cy="360" r="128" fill="none" stroke="#6a7d88"/>
+          <circle cx="400" cy="360" r="113" fill="none" stroke="#0c1620" stroke-width="6"/>
+          <circle cx="400" cy="360" r="108" fill="none" stroke="url(#edge)" stroke-width="2"/>
+          <text x="400" y="485" fill="#dfe7e8" font-family="monospace" font-size="13" letter-spacing="3" text-anchor="middle">M-01</text>
+          <path d="M221 147A278 278 0 0 1 579 147" fill="none" stroke="url(#edge)" stroke-width="42"/>
+          <path d="M221 147A278 278 0 0 1 579 147" fill="none" stroke="url(#steel)" stroke-width="34"/>
+          <path d="M221 147A278 278 0 0 1 579 147" fill="none" stroke="url(#brush)" stroke-width="34"/>
+          <g id="scale" stroke="#152532" fill="#142330" font-size="13" font-family="monospace" text-anchor="middle"></g>
+
+          <g id="rotor" transform="rotate(-35 400 360)">
+            <use href="#arm" transform="translate(6 9)" fill="#020509" stroke="#020509" stroke-width="12" opacity=".54"/>
+            <path d="M388 112L400 63L412 112Z" fill="#0d1a24" stroke="#f3f6ef" stroke-width="2"/>
+            <use href="#arm" fill="url(#steel)" stroke="url(#edge)" stroke-width="7"/>
+            <use href="#arm" fill="url(#brush)"/>
+            <path d="M364 205L371 316M436 205L429 316" stroke="#394853" stroke-width="2"/>
+            <path d="M366 205L373 316M438 205L431 316" stroke="#eef6fa"/>
+            <circle cx="400" cy="160" r="55" fill="url(#dial)" stroke="url(#inset)" stroke-width="5"/>
+            <circle cx="400" cy="160" r="51" fill="none" stroke="url(#steel)" stroke-width="9" stroke-dasharray="2 2.45"/>
+            <circle cx="400" cy="160" r="45" fill="#081019" stroke="url(#edge)" stroke-width="4"/>
+            <circle id="lens" cx="400" cy="160" r="35" fill="url(#glass)" stroke="#87979e" stroke-width="2"/>
+            <circle cx="400" cy="235" r="20" fill="#0a141d" stroke="url(#inset)" stroke-width="4"/>
+            <circle id="accent" cx="400" cy="235" r="15" fill="#ff4238"/>
+            <path d="M388 267H412M392 272H408M396 277H404" stroke="#24333d" stroke-width="2"/>
+            <circle id="screw" cx="400" cy="310" r="12" fill="url(#slot)" stroke="url(#inset)" stroke-width="4"/>
+            <circle cx="400" cy="360" r="34" fill="url(#steel)" stroke="url(#edge)" stroke-width="5"/>
+            <circle cx="400" cy="360" r="31" fill="none" stroke="#1b2833" stroke-width="5" stroke-dasharray="1 2"/>
+            <circle cx="400" cy="360" r="24" fill="url(#dial)" stroke="url(#inset)" stroke-width="3"/>
+            <path d="M386 360H414M400 346V374" stroke="#e4edee"/>
+            <path d="M393 404H407L400 442Z" fill="#1b2b36"/>
+          </g>
+        </svg>
+      </figure>
+      <div class="controls">
+        <div class="reading">
+          <label for="bearing">Bearing</label>
+          <output for="bearing">Left −35°</output>
+        </div>
+        <div class="travel">
+          <button type="button" id="left">Left</button>
+          <input id="bearing" type="range" min="0" max="100" step="1" value="0">
+          <button type="button" id="right">Right</button>
+        </div>
+      </div>
+    </main>
+    <footer><span>Fig. 01 &nbsp; / &nbsp; Plan view</span><span>Travel &nbsp; ±35°</span></footer>
+  </body>
+</html>
