@@ -28,7 +28,7 @@ test('pressed drag survives recording without painting over the journey', async 
     t.after(() => context.close());
     await context.route('https://scene.test/**', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
       <meta name="viewport" content="width=device-width,initial-scale=1">
-      <style>body{margin:0}section{height:80vh}canvas{position:absolute;top:94vh;width:100%;height:25vh;touch-action:pan-y}</style>
+      <style>body{margin:0}section{height:80vh}canvas{position:absolute;left:0;top:94vh;width:100%;height:25vh;touch-action:pan-y}</style>
       <main><section>Drag to turn the painted dial<canvas></canvas></section><section>End of the journey</section></main>
       <script>
         const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
