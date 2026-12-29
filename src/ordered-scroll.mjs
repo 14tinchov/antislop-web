@@ -207,9 +207,10 @@ function apparentPaintGroups(frame) {
 }
 
 function paintedTarget(frame, [width, height]) {
-  return frame.rows.find(({tag, paintedRole, box: [, y, w, h]}) =>
+  return frame.rows.find(({tag, paintedRole, box: [x, y, w, h]}) =>
     (tag === 'canvas' || paintedRole) && w >= width * .35 && h >= height * .25 &&
-    y >= -height * .2 && y + h <= height * 1.2);
+    x + w * .25 >= 0 && x + w * .75 <= width &&
+    y + h * .15 >= 0 && y + h * .85 <= height);
 }
 
 export async function captureOrderedScroll(context, target, out, profile, { settleMs = 2900, screenshotTimeoutMs = 8000, maxGestures = 64, gestureWaitMs = journeyTiming.gestureMs, recordMotion = false, bindRoot } = {}) {
@@ -296,15 +297,6 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
       if (action !== 'advance') { termination = action; break; }
       stalls = Math.abs(current.y-previous.y)<2 ? stalls+1 : 0;
       if (stalls>=2) { termination='stalled'; break; }
-      if (!recordMotion && !paintedInteractions.length) {
-        const candidate=paintedTarget(current,expectedViewport);
-        if(candidate){
-          await settle();
-          const result=await probePaintedInteraction(page,cdp,candidate.id,profile,out,expectedViewport);
-          paintedInteractions.push({...result,atFrame:current.id,provenance:'inline'});
-          current=await sample('return',0,true);
-        }
-      }
       const newPaint = apparentPaintGroups(current).find(key => !paintProbes.has(key));
       const targeted = newPaint && paintProbes.size < 6;
       if (targeted) paintProbes.add(newPaint);
@@ -329,16 +321,12 @@ export async function captureOrderedScroll(context, target, out, profile, { sett
     if (navigated?.()) { failure = 'Navigation changed during ordered scroll'; termination = 'error'; }
     if (motionVideo?.status === 'captured' && (termination !== 'bottom' || surface.ownership.reason))
       motionVideo.status = 'partial';
-    if (!failure && termination === 'bottom' && !surface.ownership.reason && !paintedInteractions.length) {
+    if (!failure && termination === 'bottom' && !surface.ownership.reason) {
       for (const frame of frames) {
         const candidate = paintedTarget(frame, expectedViewport);
         if (!candidate) continue;
-        const replay = { root: surface.root, y: frame.y, max: frame.max, box: candidate.box };
-        const result = await probePaintedInteraction(page, cdp, candidate.id, profile, out, expectedViewport, replay);
-        if (navigated()) {
-          paintedInteractions.push({ status: 'unavailable', reason: 'navigation during painted replay', atFrame: frame.id });
-          break;
-        }
+        const replay = { root: surface.root, y: frame.y, max: frame.max, box: candidate.box, id: candidate.id };
+        const result = await probePaintedInteraction(page, cdp, replay, profile, out, expectedViewport, navigated);
         paintedInteractions.push({ ...result, atFrame: frame.id, provenance: recording ? 'post-recording' : 'post-traversal' });
         break;
       }

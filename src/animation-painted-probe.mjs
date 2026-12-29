@@ -23,33 +23,27 @@ export function paintedFraction(a,b,[x0,y0,x1,y1]=[0,0,a.width,a.height],without
   }
   return count?Math.round(changed/count*10000)/10000:null;
 }
-export async function probePaintedInteraction(page,cdp,id,profile,out,expected,replay) {
+export async function probePaintedInteraction(page,cdp,replay,profile,out,expected,navigated) {
   const samples=[];
   let baseline;
-  const initialUrl=page.url();
-  const state=()=>page.evaluate(({node,replay})=>{
+  const state=()=>page.evaluate(({id, root, y, max, box: expectedBox})=>{
     const s=window.__antislopOrderedScroll;
-    const el=[...document.querySelectorAll('canvas,[data-motion-role="interactive-sphere"]')].find(e=>s?.ids.get(e)===node);
+    const el=[...document.querySelectorAll('canvas,[data-motion-role="interactive-sphere"]')].find(e=>s?.ids.get(e)===id);
     if(!el)return null;
     const r=el.getBoundingClientRect();
     const box=[r.x,r.y,r.width,r.height];
-    if(replay){
-      const { root, y, max } = replay;
-      if(!root.isConnected || s.root!==root || root.scrollHeight-root.clientHeight!==max ||
-          Math.abs(root.scrollTop-y)>1 || box.some((v,i)=>Math.abs(v-replay.box[i])>2))return null;
-    }
+    if(!root.isConnected || s.root!==root || root.scrollHeight-root.clientHeight!==max ||
+        Math.abs(root.scrollTop-y)>1 || box.some((v,i)=>Math.abs(v-expectedBox[i])>2))return null;
     return {box,y:s.root.scrollTop,viewport:[innerWidth,innerHeight],clock:performance.now()};
-  },{node:id,replay});
+  },replay);
   try{
     let first;
-    if(replay){
-      await replay.root.evaluate((root,top)=>root.scrollTo({top,behavior:'instant'}),replay.y);
-      for(let i=0;i<journeyTiming.stableSamples;i++){
-        await page.waitForTimeout(journeyTiming.settleMs);
-        first=await state();
-        if(!first)return {status:'unavailable',reason:'painted target or scroll position not restored'};
-      }
-    }else first=await state();
+    await replay.root.evaluate((root,top)=>root.scrollTo({top,behavior:'instant'}),replay.y);
+    for(let i=0;i<journeyTiming.stableSamples;i++){
+      await page.waitForTimeout(journeyTiming.settleMs);
+      first=await state();
+      if(!first)return {status:'unavailable',reason:'painted target or scroll position not restored'};
+    }
     if(!first||first.viewport.some((v,i)=>Math.abs(v-expected[i])>1))return {status:'unavailable',reason:'viewport or target unavailable'};
     const [x,y,w,h]=first.box;
     const left=Math.round(Math.max(5,x+w*.28)),right=Math.round(Math.min(expected[0]-5,x+w*.72)),center=Math.round(y+h*.5);
@@ -58,10 +52,10 @@ export async function probePaintedInteraction(page,cdp,id,profile,out,expected,r
       const s=window.__antislopOrderedScroll;
       const target=[...document.querySelectorAll('canvas,[data-motion-role="interactive-sphere"]')].find(e=>s?.ids.get(e)===id);
       return !!target&&[left,right].every(x=>target.contains(document.elementFromPoint(x,center)));
-    },{id,left,right,center});
+    },{id:replay.id,left,right,center});
     if(!await hit())return {status:'unavailable',reason:'painted target not hit at both gesture endpoints'};
     const sample=async phase=>{
-      if(page.url()!==initialUrl)throw Error('navigation during painted probe');
+      if(navigated())throw Error('navigation during painted probe');
       const current=await state();
       if(!current)throw Error('painted target disappeared');
       let comparable=current.viewport.every((v,i)=>Math.abs(v-expected[i])<=1)&&Math.abs(current.y-first.y)<=2&&current.box.every((v,i)=>Math.abs(v-first.box[i])<=2);
@@ -73,7 +67,7 @@ export async function probePaintedInteraction(page,cdp,id,profile,out,expected,r
       samples.push({phase,image,scroll:current.y,clock:current.clock,comparable,changedFraction:comparable?paintedDifference(baseline,png,first.box,expected):null});
     };
     const drag=async(start,end,phase)=>{
-      if(replay && (!samples.at(-1).comparable || !await hit()))throw Error('painted target changed before drag');
+      if(navigated() || !samples.at(-1).comparable || !await hit())throw Error('painted target changed before drag');
       if(cdp){
         const send=(type,touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
         await send('touchStart',[{x:start,y:center}]);
@@ -89,6 +83,6 @@ export async function probePaintedInteraction(page,cdp,id,profile,out,expected,r
     if(!cdp){await page.mouse.move(right,center);await page.waitForTimeout(250);await sample('hover');}
     await drag(left,right,'forward-active');await page.waitForTimeout(750);await sample('forward-settled');
     await drag(right,left,'reverse-active');await page.waitForTimeout(750);await sample('reverse-settled');
-    return {status:samples.every(s=>s.comparable)?'measured':'partial',samples,limitations:'Painted region difference only; no renderer, angle or exact timing established.'};
+    return {status:!navigated()&&samples.every(s=>s.comparable)?'measured':'partial',samples,limitations:'Painted region difference only; no renderer, angle or exact timing established.'};
   }catch(error){return {status:'partial',reason:String(error.message).slice(0,160),samples};}
 }
