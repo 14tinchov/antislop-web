@@ -136,7 +136,7 @@ async function verifyFiles(name, run, directory, manifest) {
   }
 }
 
-export async function filterUnverifiedJourneys(evidence, directory, { motionVideo } = {}) {
+export async function filterUnverifiedJourneys(evidence, directory, { motionVideo, coverageOnly } = {}) {
   const { settings, runs } = evidence;
   const allowed = new Map();
   const recorded = settings?.motionVideo === true && settings.narrativeVideo === true && settings.fullScroll === true;
@@ -167,11 +167,13 @@ export async function filterUnverifiedJourneys(evidence, directory, { motionVide
     if (trace.status === 'captured') {
       if (orderedGap(name, run, viewport)) unverified(name);
       if (recorded && trace.motionVideo?.status === 'captured' && motionGap(name, trace, viewport)) unverified(name);
-      if (recorded && trace.motionVideo?.status !== 'captured') delete trace.motionVideo;
+      if (recorded && trace.motionVideo?.status !== 'captured' && !coverageOnly) delete trace.motionVideo;
     } else {
       if (!['partial', 'unavailable'].includes(trace.status) ||
           (trace.targetSelection !== automaticSelection && trace.termination !== 'error')) unverified(name);
-      delete run.orderedScroll;
+      if (recorded && coverageOnly && trace.motionVideo?.videoTiming) {
+        run.orderedScroll = { status: trace.status, motionVideo: { videoTiming: trace.motionVideo.videoTiming } };
+      } else delete run.orderedScroll;
     }
     if (recorded) await verifyFiles(name, run, directory, manifest);
   }

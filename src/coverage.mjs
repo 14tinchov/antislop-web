@@ -3,6 +3,7 @@ import { openingSequence } from './opening-sequence.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { orderedGap } from './capture-scope.mjs';
 import { motionGap, narrativeGap } from './video-evidence.mjs';
+import { journeyRunStats } from './journey-video.mjs';
 import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
 import { classifyPointer, portablePointer } from './pointer-follow.mjs';
 
@@ -75,6 +76,25 @@ function control(probe, field) {
   return probe?.status === 'sampled' && [probe.before, probe.after].every(s => typeof s?.[field] === 'boolean');
 }
 
+function videoTiming(recording) {
+  const unknown = { status: 'unverified' };
+  const timing = recording?.videoTiming;
+  const valid = n => Number.isFinite(n) && n >= 0;
+  if (!valid(timing?.elapsedMs)) return unknown;
+  const { encoder, bytes, elapsedMs, firstPageMs, uncertaintyMs, samples, overwritten } = timing;
+  if (encoder === 'failed') return { ...unknown, encoder, bytes: 0, elapsedMs };
+  const stats = journeyRunStats(samples);
+  if (encoder !== 'saved' || !Number.isSafeInteger(bytes) || bytes <= 0 ||
+      !Number.isSafeInteger(overwritten) || overwritten < 0 ||
+      !stats || samples.at(-1).receivedMs > elapsedMs ||
+      Object.entries(stats).some(([key, value]) => timing[key] !== value)) return unknown;
+  const anchor = valid(firstPageMs) && valid(uncertaintyMs) && firstPageMs >= uncertaintyMs
+    ? { status: 'sampled', firstPageMs, uncertaintyMs, initialBlindMs: firstPageMs - uncertaintyMs } : unknown;
+  return { ...anchor, encoder, bytes, elapsedMs, independentSamples: samples.length,
+    overwritten, ...stats,
+    limitations: 'First screenshot on the page clock, not first paint. Gaps between samples and repeated frames cannot verify intervening content.' };
+}
+
 function assessProfile(name, run, settings, reveal, pointer) {
   const desktop = name === 'desktop', mobile = name === 'mobile';
   const size = settings.profiles?.[name];
@@ -118,10 +138,16 @@ function assessProfile(name, run, settings, reveal, pointer) {
         'Timed hero frames recorded.', 'No complete timed hero frame pair.'),
     reducedMotion: phase(name === (settings.reducedMotionProfile ?? 'desktop'), motionPair(run?.reduced?.initial, run?.reduced?.settled),
       'Reduced-motion arrival and settled readings recorded.', 'No timed reduced-motion pair.'),
-    motionVideo: phase(video, video && completeTraversal && !motionGap(name, traversal, size),
-      'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
-    narrativeVideo: phase(narrative, narrative && !narrativeGap(run, size),
-      'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
+    motionVideo: {
+      ...phase(video, video && completeTraversal && !motionGap(name, traversal, size),
+        'Video has timed frames and telemetry.', 'Missing complete video, timed frames or telemetry.'),
+      ...(scheduled && video && { videoTiming: videoTiming(traversal?.motionVideo) }),
+    },
+    narrativeVideo: {
+      ...phase(narrative, narrative && !narrativeGap(run, size),
+        'Forward recording has timed geometry.', 'No complete forward recording with timed geometry.'),
+      ...(scheduled && narrative && { videoTiming: videoTiming(run?.narrativeVideo) }),
+    },
     interaction: phase(true, wheel || touch || hover || focus || menu,
       'At least one input has paired observations.', 'No input has paired observations.'),
     wheel: phase(true, wheel, 'Trusted wheel input sampled.', 'No paired readings around a trusted wheel input.'),

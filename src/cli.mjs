@@ -114,7 +114,7 @@ async function reuse(input, { brief, out, stack, asset: assets = [] }) {
 
 async function reportCoverage(directory) {
   const { assessCoverage } = await import('./coverage.mjs');
-  const evidence = await readEvidence(directory);
+  const evidence = await readEvidence(directory, { coverageOnly: true });
   const profiles = evidence.settings?.profiles;
   if (!profiles || !Object.keys(profiles).length || Array.isArray(evidence.runs) || typeof evidence.runs !== 'object') {
     throw new Error('Extraction evidence must include profiles and captures.');
