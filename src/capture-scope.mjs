@@ -9,6 +9,20 @@ import { motionGap, narrativeGap, readRegular, validRecordingFile, videoFile, vi
 const inputs = { desktop: 'wheel', mobile: 'touch' };
 const videoFields = new Set(['motionVideo', 'narrativeVideo', 'recordMotion', 'recordVideo']);
 
+export function documentFailure(navigation) {
+  switch (navigation?.outcome) {
+    case 'certificate':
+      return 'Document certificate validation failed. Fix the certificate or trust configuration, then explicitly retry with strict validation.';
+    case 'timeout':
+      return 'Document navigation timed out.';
+    case 'other':
+      return 'Document navigation failed.';
+    case 'response':
+      if (navigation.status < 200 || navigation.status >= 300) return `Document navigation returned HTTP ${navigation.status}.`;
+  }
+  return null;
+}
+
 export function rejectVideo(value, allowed = new Map()) {
   if (!value || typeof value !== 'object') return;
   for (const [key, item] of Object.entries(value)) {

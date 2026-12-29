@@ -24,6 +24,30 @@ Use doubles to test transport errors. Verify real host behavior separately
 with permission and a budget. Capture success does not establish coverage,
 and a screenshot cannot establish motion.
 
+## Diagnose the opening request
+
+Run `node src/cli.mjs coverage <extraction>` in the installed package.
+Check `profiles.<name>.opening.documentNavigation` for each profile.
+HTTP identifies the transport. A failed image can increase
+`subresourceFailures` even when the document returned 200. Use the opening
+status to check whether the capture is usable. Older runs can lack this record.
+
+If Chromium rejects the certificate, correct the certificate or its trust
+chain before you explicitly resume with strict validation. A warning drawn
+on the page does not establish a certificate error.
+
+To verify the installed package, use an isolated browser environment that
+trusts a test certificate for `127.0.0.1`. Run this from the checkout:
+
+```sh
+node scripts/journey-matrix/navigation.mjs "$PACKAGE" "$TEST_CERT" "$TEST_KEY"
+```
+
+The script uses OpenSSL to generate a separate untrusted certificate.
+It checks rejected handshakes, a stalled request, HTTP errors, a missing
+image, and a trusted page that displays a fake certificate warning.
+Omitting both certificate arguments skips the trusted HTTPS control.
+
 ## Check the video clock
 
 Use a clean installation of the packed archive. Set `PACKAGE` to the installed

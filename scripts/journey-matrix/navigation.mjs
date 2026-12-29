@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createServer as secureServer } from 'node:https';
+import { resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { workspace } from './packages.mjs';
+
+const [install, cert, key] = process.argv.slice(2);
+if (!install || Boolean(cert) !== Boolean(key)) throw Error('Pass the package directory and optionally a trusted loopback certificate and key.');
+const cli = resolve(install, 'src/cli.mjs');
+const cwd = await workspace();
+const exec = promisify(execFile);
+const run = (...args) => exec(process.execPath, [cli, ...args], { cwd });
+const html = `<!doctype html><meta name="viewport" content="width=device-width">
+  <link rel="icon" href="data:,"><h1>Certificate warning</h1>
+  <section style="height:70vh;background:teal">Independent control</section>`;
+
+async function check(server, name, scheme, partial) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const url = `${scheme}://127.0.0.1:${server.address().port}/ERR_CERT_INVALID`;
+    const result = await run('extract', url, '--out', name, '--settle-ms', '0').catch(error => {
+      if (!partial || error.code !== 2) throw error;
+      return error;
+    });
+    assert.equal(result.code ?? 0, partial ? 2 : 0);
+    const { profiles } = JSON.parse((await run('coverage', name)).stdout);
+    for (const profile of ['desktop', 'tablet', 'mobile']) {
+      const { documentNavigation, status } = profiles[profile].opening;
+      assert.equal(documentNavigation.scheme, scheme);
+      assert.equal(status, documentNavigation.status === 200 ? 'measured' : 'unverified');
+    }
+    console.log(name, result.stdout.trim());
+    return { profiles, stderr: result.stderr };
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
+
+await exec('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+  '-subj', '/CN=localhost', '-keyout', 'key.pem', '-out', 'cert.pem'], { cwd });
+const credentials = async (cert, key) => ({ cert: await readFile(cert), key: await readFile(key) });
+const invalid = secureServer(await credentials(resolve(cwd, 'cert.pem'), resolve(cwd, 'key.pem')));
+let rejected = 0;
+invalid.on('tlsClientError', () => rejected++);
+invalid.on('request', () => assert.fail('Untrusted certificate accepted'));
+const failure = await check(invalid, 'untrusted', 'https', true);
+assert.equal(rejected, 3);
+for (const [name, profile] of Object.entries(failure.profiles)) {
+  assert.equal(profile.opening.documentNavigation.outcome, 'certificate');
+  assert.match(profile.opening.reason, /retry/i);
+  assert.ok(failure.stderr.includes(`${name}:`));
+}
+assert.doesNotMatch(failure.stderr, /127\.0\.0\.1/);
+
+let visits = 0;
+const partial = createServer((req, res) => {
+  if (req.url === '/missing') return res.writeHead(404).end();
+  if (++visits === 1) return res.writeHead(503).end();
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(`${html}<img src="/missing">`);
+});
+const { profiles } = await check(partial, 'partial', 'http', true);
+assert.equal(profiles.desktop.opening.documentNavigation.status, 503);
+assert.equal(profiles.desktop.opening.documentNavigation.subresourceFailures, 0);
+for (const name of ['mobile', 'tablet']) {
+  const nav = profiles[name].opening.documentNavigation;
+  assert.equal(nav.status, 200);
+  assert.ok(nav.subresourceFailures > 0);
+}
+
+let requests = 0;
+const stalled = createServer((req, res) => {
+  if (++requests > 1) res.writeHead(500).end();
+});
+const timeout = await check(stalled, 'stalled', 'http', true);
+assert.equal(timeout.profiles.desktop.opening.documentNavigation.outcome, 'timeout');
+assert.equal(requests, 3);
+
+if (cert) {
+  const valid = secureServer(await credentials(cert, key), (req, res) => res.end(html));
+  const success = await check(valid, 'trusted', 'https', false);
+  for (const profile of Object.values(success.profiles)) {
+    assert.equal(profile.opening.documentNavigation.status, 200);
+    assert.equal(profile.opening.documentNavigation.subresourceFailures, 0);
+  }
+} else console.log('Trusted HTTPS control not run. Supply a trusted loopback certificate and key.');
