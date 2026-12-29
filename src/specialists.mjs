@@ -7,7 +7,7 @@ import pngjs from 'pngjs';
 import { runVisualAgent } from './agent-runner.mjs';
 import { specialistFacts } from './specialist-facts.mjs';
 import { specialistPlanner } from './specialist-plan.mjs';
-import { detailTraits, mediaTraits } from './portable-spec.mjs';
+import { accentColors, detailTraits, mediaTraits, subjectPoses } from './portable-spec.mjs';
 import { portableTypography } from './typography.mjs';
 import { heroVisualFacts } from './hero-visual.mjs';
 import { openingInstructions, styleInstructions } from './style.mjs';
@@ -225,6 +225,26 @@ export function parseSpecialist(text, fields, sceneIds, minCitations = 1) {
   return report;
 }
 
+function artFrame(capture, id) {
+  const [profile, ...parts] = id.split('-');
+  const { captureId, artworkVisits, checkpoints } = capture.runs[profile];
+  if (!nonempty(captureId) || !Array.isArray(artworkVisits)) return;
+  const afterFrame = `${id}.png`;
+  const action = parts.join('-');
+  const matches = checkpoints.filter(item => item.action === action || item.screenshot === afterFrame);
+  if (matches.length !== 1 || matches[0].action !== action || matches[0].screenshot !== afterFrame) return;
+  let frame;
+  for (const [visit, entry] of artworkVisits.entries()) {
+    if (!Array.isArray(entry?.states)) return;
+    for (const [state, sample] of entry.states.entries()) {
+      if (sample?.afterFrame !== afterFrame) continue;
+      if (frame || entry.kind !== 'checkpoints' || sample.unavailable) return;
+      frame = { captureId, profile, visit, state, checkpoint: checkpoints.indexOf(matches[0]), afterFrame };
+    }
+  }
+  return frame;
+}
+
 export async function prepareSpecialists({ capture, measured, directory, out, skills = seedSkills(), policy }) {
   validateSkills(skills);
   const desktop = capture.runs.desktop;
@@ -252,6 +272,7 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
     const limits = { detailCharacters: detailLimit, maxCitations, minCitations: heroPhase ? 2 : 1,
       ...(heroPhase && { phase: heroPhase }) };
     const packet = { fields: [...fields], limits, omissions };
+    if (role === 'art') packet.fields.push('samePrimarySubject');
     if (!ids.length || (heroPhase && phaseIds.length < limits.minCitations)) {
       packets.roles[role] = { ...packet, status: heroPhase && !desktop?.heroVisual ? 'not-applicable' : 'unavailable',
         scenes: [], evidenceIds: [],
@@ -263,8 +284,10 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
     if (role === 'art') {
       packet.binding = { sources: ids.map(id => {
         const { width, height, data } = images.get(id);
-        return { id, width, height, pixelsSha256: sha256(data) };
+        const frame = artFrame(capture, id);
+        return { id, width, height, pixelsSha256: sha256(data), ...(frame && { frame }) };
       }) };
+      packet.pairSource = sha256(JSON.stringify(packet.binding.sources));
     }
     if (out) {
       const bytes = PNG.sync.write(compose(ids.map(name => ({ name, image: images.get(name) }))));
@@ -283,14 +306,18 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
       ...(measurements ? [`facts: ${JSON.stringify(measurements)}`] : []),
     ];
     const prompt = [instructions, ...context].join('\n');
-    const hostPrompt = [roleInstructions(role, question, facts, ids, true), JSON.stringify(scenes), ...context].join('\n');
+    const hostPrompt = [
+      roleInstructions(role, question, facts, ids, packet.fields),
+      ...(packet.pairSource ? [`In each samePrimarySubject finding include "pairSource":"${packet.pairSource}". Omit this key for other fields.`] : []),
+      JSON.stringify(scenes), ...context,
+    ].join('\n');
     packets.roles[role] = { ...packet, status: 'ready', scenes, evidenceIds, sheet, instructions, prompt, hostPrompt, measurements };
     consider(role, packets.roles[role], images);
   }
   return { facts, packets };
 }
 
-function roleInstructions(role, question, facts, ids, host = false) {
+function roleInstructions(role, question, facts, ids, hostFields) {
   const { fields, heroPhase, sceneOnly } = roles[role];
   const typography = role === 'typography';
   const sources = sceneOnly || heroPhase ? 'attached scenes' : 'attached scenes or facts';
@@ -314,7 +341,7 @@ function roleInstructions(role, question, facts, ids, host = false) {
     'Do not copy names, brands, text, identifiers, URLs or files from the reference. Do not include code. Write in English.',
     ...(typography ? ['The only exception is safe font family names from facts where useful.'] : []),
     'Use observed for a visible trait or inferred for an interpretation that was not measured.',
-    host ? [
+    hostFields ? [
       'Return only JSON in this format, replacing the examples with actual values:',
       JSON.stringify({ version: specialistVersion, role, findings: [{ profile: 'desktop', field: fields[0], confidence: 'observed',
         detail: 'Qualitative visual description', evidence: heroPhase ? ['frame-id', 'another-frame-id'] : ['scene-id'], phase: heroPhase }] }),
@@ -330,10 +357,12 @@ function roleInstructions(role, question, facts, ids, host = false) {
         'For the main painted subject, repeat the media field once per supported trait per profile. Cite the initial scene for that profile. A media box alone cannot establish painted scale or crop.',
         'For media, use exactly one label below as detail. Compare the subject with its background for contrast. Text clearance is the space left for copy. Omit unclear traits and never name the subject.',
         ...Object.entries(mediaTraits).map(([trait, labels]) => `${trait}: ${labels.join(', ')}`),
+        'Use samePrimarySubject at most once per profile, only when you can see the same primary subject in two distinct poses with different accent colors. Omit uncertain identity. Use observed and cite exactly two scenes in order, never facts.',
+        `For this field only, detail is an array in citation order. Choose two distinct poses from ${subjectPoses.join(', ')} and two distinct emphasis colors from ${accentColors.join(', ')}. Omit unsupported pairs. Example: [{"pose":"left","emphasis":"red"},{"pose":"right","emphasis":"cyan"}].`,
       ] : []),
     ].join('\n') :
     `Return only a JSON object keyed by the listed fields. Use null for unsupported fields. Otherwise use {"confidence":"observed","detail":"One or two specific observations","evidence":["scene-id"]}. Replace example values with your findings. Limit detail to ${detailLimit} characters and aim for 450. Prioritize distinctive traits. Cite only ${sources} (at most ${maxCitations} distinct IDs).`,
-    `Fields: ${fields.join(', ')}. Sheet order from left to right, ${layout}: ${ids.join(', ')}.`,
+    `Fields: ${(hostFields ?? fields).join(', ')}. Sheet order from left to right, ${layout}: ${ids.join(', ')}.`,
   ].join('\n');
 }
 
@@ -346,10 +375,10 @@ export async function runSpecialists({ capture, measured, directory, model = spe
     const results = await Promise.all(Object.entries(packets.roles).map(async ([role, packet]) => {
       const decision = plan.roles[role];
       if (decision.status === 'skipped') return [role, { status: 'skipped', reason: decision.reason }];
-      const { prompt, sheet, fields, evidenceIds, limits } = packet;
+      const { prompt, sheet, evidenceIds, limits } = packet;
       try {
         const answer = await run({ prompt, image: join(scratch, sheet), model, timeoutMs: 105_000 });
-        const findings = parseSpecialist(answer, fields, evidenceIds, limits.minCitations);
+        const findings = parseSpecialist(answer, roles[role].fields, evidenceIds, limits.minCitations);
         return [role, { status: 'observed', findings }];
       } catch (error) {
         return [role, { status: 'unavailable', reason: error.message.slice(0, 400) }];
