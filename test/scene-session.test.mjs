@@ -16,6 +16,26 @@ import { videoGap } from '../src/capture-scope.mjs';
 import { startMotionRecording } from '../src/motion-recording.mjs';
 import { comparePaintedInteractions } from '../src/animation-architecture.mjs';
 
+function dragPaint({ data, width, height }) {
+  let suspect;
+  let blueRow;
+  for (let y = 0; y < height; y++) {
+    let red = 0, blue = 0;
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (r > 200 && b < 50) {
+        suspect ??= { x, y, rgb: [r, g, b] };
+        if (g < 50) red++;
+      }
+      if (b > 200 && r < 50 && g < 50) blue++;
+    }
+    if (red > width / 2) return { redRow: y, red, suspect };
+    if (blue > width / 2) blueRow ??= y;
+  }
+  return { blueRow, suspect };
+}
+
 test('pressed drag survives recording without painting over the journey', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pressed-drag-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -56,10 +76,21 @@ test('pressed drag survives recording without painting over the journey', async 
     assert.equal(recorded.motionVideo.status, 'captured');
     const samples = recorded.paintedInteractions[0].samples;
     assert.ok(samples[0].clock >= recorded.motionVideo.telemetry.at(-1).pageClock);
+    const paint = async frame => dragPaint(PNG.sync.read(await readFile(join(out, frame.image))));
+    const pressed = await paint(samples.find(s => s.phase === 'forward-active'));
+    assert.ok(pressed.redRow !== undefined, `${profile} pressed canvas: ${JSON.stringify(pressed)}`);
+    let sawBlue = false, reported = false;
     for (const frame of recorded.motionVideo.frames) {
-      const { data } = PNG.sync.read(await readFile(join(out, frame.image)));
-      assert.ok(!data.some((red, i) => i % 4 === 0 && red > 200 && data[i + 2] < 50));
+      const result = await paint(frame);
+      const details = `${frame.image}: ${JSON.stringify(result)}`;
+      assert.equal(result.redRow, undefined, details);
+      if (result.suspect && !reported) {
+        t.diagnostic(details);
+        reported = true;
+      }
+      sawBlue ||= result.blueRow !== undefined;
     }
+    assert.ok(sawBlue, `${profile} recording never showed the blue canvas`);
     const frozen = await run(false, '/frozen');
     const missing = await run(true, '/replace');
     assert.equal(missing.motionVideo.status, 'captured');
