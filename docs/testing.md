@@ -24,6 +24,34 @@ Use doubles to test transport errors. Verify real host behavior separately
 with permission and a budget. Capture success does not establish coverage,
 and a screenshot cannot establish motion.
 
+## Check a detail journey at fixed scroll
+
+Set `PACKAGE` to the installed `antislop-web` directory. From the checkout, run:
+
+```sh
+ANTISLOP_PACKAGE="$PACKAGE" node --test test/detail-journey.test.mjs
+```
+
+Use `captureDetailJourney` from `src/detail-journey.mjs` only with trusted,
+self-contained synthetic HTML. Pass a Chromium browser and the fixture options
+shown in the test. Run `desktop` and `mobile` separately. Each run authorizes
+three button selectors in order. The probe opens four pages in an offline
+context. At each step, one page waits while the others click or tap once.
+The waiting page must retain the preceding state. The probe then closes it.
+This costs at most six activations per profile, including the control pages.
+Each run has a 45-second deadline.
+
+Prepare three independent, viewport-sized PNG buffers at device scale 1.
+Use the same four pixel rectangles for each state. Keep the anchor fixed.
+Exclude counters and button labels from the subject. The subject must differ
+between the opening, detail, and changed pose. The probe compares exact pixels
+in the anchor, subject, emphasis, and overlay regions. The return must match
+the original opening. Changes outside those regions do not count.
+
+Check `confirmed` in order and inspect `firstGap` on partial runs. An index
+change alone must never confirm a pose. Keep the results private. This check
+does not establish scroll coverage or add states to the portable specification.
+
 ## Check the video clock
 
 Use a clean installation of the packed archive. Set `PACKAGE` to the installed
