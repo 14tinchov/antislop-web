@@ -96,7 +96,8 @@ export function privateOpeningPair(entry) {
           !frame.viewport.every((n, i) => n === identity.viewport[i]) ||
           !Array.isArray(frame.scroll) || frame.scroll.length !== 2 || !frame.scroll.every(n => n === 0) ||
           !['interactive', 'complete'].includes(frame.ready) || frame.paintTransition !== 0 ||
-          frame.blockingModal !== false || !covered(frame) || !Number.isInteger(frame.exposed) || frame.exposed < 1) return null;
+          frame.blockingModal !== false || frame.paintedCover !== 0 || !Number.isInteger(frame.cover) || frame.cover < 1 ||
+          !Number.isInteger(frame.exposed) || frame.exposed < 1) return null;
       clock = frame.clock;
     }
   }

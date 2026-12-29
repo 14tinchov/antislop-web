@@ -147,7 +147,7 @@ async function reviewOpening(directory, name, evidence, manifest) {
   }
   const { id: sampleId, image } = pair[1];
   return { status: 'review-only', profile: name, sampleId, image,
-    reason: 'The last two samples show stable visible content alongside an unresolved cover.',
+    reason: 'The last two frames were stable and hit tests reached elements despite an unresolved cover.',
     limitations: 'Private inspection only. Opening availability, interaction and traversal remain unverified.' };
 }
 

@@ -232,7 +232,7 @@ test('coverage reopens ambiguous frames privately without granting capture', asy
   const root = await mkdtemp(join(tmpdir(), 'opening-review-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { origin, visits } = await serveOpenings(t);
-  for (const route of ['active', 'inert']) {
+  for (const route of ['opaque', 'active', 'inert']) {
     const dir = join(root, route);
     await assert.rejects(run(process.execPath, ['--import', retryClock, cli, 'extract',
       `${origin}/${route}`, '--out', dir, '--opening-attempts', '1']), { code: 2 });
@@ -244,10 +244,17 @@ test('coverage reopens ambiguous frames privately without granting capture', asy
     for (const name of ['desktop', 'tablet', 'mobile']) {
       const { status, privateReview: review } = profiles[name].opening;
       assert.equal(status, 'unverified');
+      const entry = JSON.parse(await readFile(join(dir, `${name}-availability.json`)));
+      if (route === 'opaque') {
+        const { after } = entry.samples.at(-1);
+        assert.equal(after.paintedCover, 1);
+        assert.equal(after.exposed, 2);
+        assert.deepEqual(review, { status: 'unavailable', reason: 'no-comparable-frame' });
+        continue;
+      }
       assert.equal(review.status, 'review-only');
       assert.equal(review.profile, name);
       assert.ok(review.reason && review.limitations.length);
-      const entry = JSON.parse(await readFile(join(dir, `${name}-availability.json`)));
       assert.equal(entry.selected, null);
       assert.equal(review.image, entry.samples.at(-1).image);
       assert.equal(review.sampleId, entry.samples.at(-1).id);
@@ -271,7 +278,7 @@ test('coverage reopens ambiguous frames privately without granting capture', asy
         assert.equal(report.mobile.opening.privateReview.image, undefined);
         assert.deepEqual(report.desktop, profiles.desktop);
       }
-    } else {
+    } else if (route === 'inert') {
       manifest.attemptId = 'ff802867-92a4-4bf0-86db-6b58784b35f2';
       await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest));
       for (const { opening } of Object.values(await coverage())) {
