@@ -115,7 +115,7 @@ try {
   await extract('reference', url, '--full-scroll');
   await inspect('reference');
   await runPairs(['holdout', 'candidate'], async name => {
-    await run('compare', url, '--reference', 'reference', '--out', name);
+    await run('compare', url, '--reference', 'reference', '--full-scroll', '--out', name);
     await inspect(name);
   });
   await assert.rejects(run('visual-plan', 'reference', '--holdout', 'reference'), { code: 1 });
