@@ -13,9 +13,11 @@ const standard = { version: 1, opening: inputAtMs - 300, before: inputAtMs, whee
 
 export function fixedSchedule(entry) {
   const pair = privateOpeningPair(entry);
-  if (!pair || !entry.samples.some(s => s?.id > 0 && s.delta >= .15 && s.after?.clock > inputAtMs)) return standard;
-  const before = Math.min(19_000, Math.ceil(pair[1].after.clock) + 3000);
-  return { version: 2, opening: before - 3000, before, wheel: before + 3000, after: before + 5800, limit: 30_000 };
+  if (!pair) return standard;
+  const starts = new Set(entry.recovery.attempts.map(attempt => attempt.firstSample));
+  if (!entry.samples.some((s, i) => !starts.has(i) && s?.delta >= .15 && s.after?.clock > inputAtMs)) return standard;
+  const opening = Math.min(18_000, Math.ceil(pair[1].after.clock));
+  return { version: 2, opening, before: opening + 2000, wheel: opening + 4000, after: opening + 6800, limit: 30_000 };
 }
 
 export function sceneChange([[idle, rest], [first, action], [second, repeat]]) {

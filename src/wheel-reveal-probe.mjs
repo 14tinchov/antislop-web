@@ -190,7 +190,8 @@ function fixedMonitor(key) {
   const observe = () => {
     blocked ||= !!document.querySelector(':modal,dialog[open]') ||
       [...document.querySelectorAll('[aria-modal="true" i]:not([hidden])')].some(el =>
-        !el.closest('[inert]') || getComputedStyle(el).visibility !== 'hidden');
+        !el.closest('[inert]') || getComputedStyle(el).visibility !== 'hidden' ||
+        [...el.querySelectorAll('*')].some(child => child.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })));
     if (!blocked) requestAnimationFrame(observe);
   };
   observe();

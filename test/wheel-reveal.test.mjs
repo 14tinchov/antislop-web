@@ -8,7 +8,7 @@ import { startAttempt } from '../src/attempt.mjs';
 import { capture } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { openingClock } from '../src/entry-availability.mjs';
-import { sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
+import { fixedSchedule, sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 import { generationInput } from '../src/style.mjs';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
@@ -177,6 +177,10 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   assert.equal(assessCoverage(blocked).profiles.desktop.wheelReveal.status, 'unverified');
   assert.deepEqual(inputs, []);
   assert.deepEqual(visits.splice(0), ['/opaque-tile']);
+  const dialog = await capture(new URL(`${origin}/visible-dialog-child`), root, options);
+  assert.equal(assessCoverage(dialog).profiles.desktop.wheelReveal.status, 'unverified');
+  assert.deepEqual(inputs, []);
+  visits.length = 0;
   const active = await capture(new URL(`${origin}/particles`), root, options);
   const { desktop } = assessCoverage(active).profiles;
   assert.equal(desktop.wheelReveal.status, 'measured', desktop.wheelReveal.reason);
@@ -245,7 +249,15 @@ test('a late fixed opening uses the same settled scene on each visit and on repl
   const replay = structuredClone(result);
   await verifyFixedFrames(replay, root);
   assert.deepEqual(assessCoverage(replay), assessCoverage(result));
+  const entry = structuredClone(result.runs.desktop.entryAvailability);
+  const boundary = entry.samples.find(s => s.id > 0 && s.delta >= .15).id;
+  entry.recovery.maxAttempts = 2;
+  entry.recovery.attempts[0].sampleCount = boundary;
+  entry.recovery.attempts.push({ status: 'unresolved', selected: null, firstSample: boundary, sampleCount: entry.samples.length - boundary });
+  assert.equal(fixedSchedule(entry).limit, 15000);
   for (const corrupt of [
+    trace => trace.trials[1].openingDifference = .1,
+    trace => trace.trials[1].openingMs += 500,
     trace => trace.trials[1].before.ms = 1800,
     trace => trace.trials[1].events[0].ms = trace.trials[1].before.endMs,
     trace => trace.cost.elapsedMs = 30001,

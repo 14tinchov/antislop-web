@@ -43,6 +43,9 @@ const pages = new Map([
   ['particles', active + particles + texture(2) +
     '<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">Details</aside></div>'],
   ['opaque-tile', active + texture(128)],
+  ['visible-dialog-child', active + `<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">
+    <div style="visibility:visible;position:fixed;inset:10%;background:white;pointer-events:none">Continue</div>
+  </aside></div>`],
   ['delayed-stage', active + `<script>
     const scene = document.querySelector('#stage');
     scene.style.background = 'navy';
