@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual as same } from 'node:util';
 import { PNG } from 'pngjs';
 import { paintedDifference, paintedFraction } from './animation-painted-probe.mjs';
@@ -325,7 +326,7 @@ async function fixedTrial(page, role, trace, source, budget, out, measure, sched
     const end = await check(before);
     if (start.signature !== end.signature || start.clock > at + 300 || end.clock - start.clock > 500)
       throw new Refusal('No stable fixed scene within the sampling window. Review the scope before retrying.');
-    if (camera) await monitor.evaluate((m, at) => m.wait(at), at + 550);
+    if (camera) await monitor.evaluate((m, at) => m.wait(at), at + 800);
     const image = `desktop-fixed-${role}-${phase}.png`;
     await writeFile(join(out, image), bytes);
     const png = PNG.sync.read(bytes);
@@ -391,7 +392,8 @@ export async function captureFixedScene({ page, target, entry, original, context
     if (!same([source.width, source.height], trace.viewport)) throw new Refusal('The opening viewport changed.');
     await checkLandmarkPaint(page, source, landmarks);
     await page.close();
-    async function visit(role) {
+    async function visit(role, index) {
+      if (schedule.version === 2 && index) await delay(index * 200, undefined, { signal: budget.signal });
       budget.take('contexts');
       const context = await browser.newContext(contextOptions);
       const close = () => context.close().catch(() => {});
