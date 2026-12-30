@@ -122,6 +122,15 @@ function matchesFixedOpening({ name, run, browser, files }, { target, options },
     files.includes(image) && artifacts[image]?.sha256 === paint);
 }
 
+async function identifyOriginalOpening(source, previous) {
+  const desktop = previous.profiles.desktop;
+  if (!previous.options.wheelReveal || desktop?.status !== 'captured' ||
+      desktop.provenance !== 'captured' || desktop.fixedOpeningAttemptId) return;
+  const file = 'desktop-run.json';
+  const bytes = await verified(source, file, desktop.artifacts[file]);
+  if (bytes && JSON.parse(bytes).run?.fixedScene) desktop.fixedOpeningAttemptId = previous.attemptId;
+}
+
 async function reviewOpening(directory, name, evidence, manifest) {
   const { settings, runs, browser, target } = evidence;
   const run = runs[name], entry = run.entryAvailability;
@@ -267,6 +276,7 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
   const previous = source && JSON.parse(await readRegular(source, 'manifest.json'));
   if (source) {
     validate(previous, target, requested);
+    await identifyOriginalOpening(source, previous);
     await checkDestination(source, resolve(out));
   }
   const options = { ...requested, channel: browserChannel, profiles: profilesFor(previous?.options.profiles, viewport),
@@ -321,9 +331,7 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
 
   async function restore(name) {
     const row = previous?.profiles[name];
-    if (row?.status !== 'captured') return null;
-    const originalWheel = name === 'desktop' && row.provenance === 'captured' && previous.options.wheelReveal;
-    if (!row.eligible && !row.fixedOpeningAttemptId && !originalWheel) return null;
+    if (row?.status !== 'captured' || (!row.eligible && !row.fixedOpeningAttemptId)) return null;
     const settings = profileSettings(name, options);
     if (!isDeepStrictEqual(settings, profileSettings(name, previous.options))) return null;
     const runFile = `${name}-run.json`;
@@ -333,15 +341,11 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     const { run, files } = snapshot;
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
         !isDeepStrictEqual(snapshot.settings, settings)) return null;
-    const restored = { ...row, provenance: 'reused' };
     if (run.fixedScene || row.fixedOpeningAttemptId) {
-      if (row.provenance === 'captured') {
-        restored.fixedOpeningAttemptId ??= previous.attemptId;
-        if (restored.fixedOpeningAttemptId !== previous.attemptId) return null;
-      }
-      if (!matchesFixedOpening(snapshot, manifest, row.artifacts, restored.fixedOpeningAttemptId)) return null;
+      if (row.provenance === 'captured' && row.fixedOpeningAttemptId !== previous.attemptId) return null;
+      if (!matchesFixedOpening(snapshot, manifest, row.artifacts, row.fixedOpeningAttemptId)) return null;
       rejectVideo(snapshot, settings.motionVideo ? new Map([[snapshot.settings, ['motionVideo']]]) : undefined);
-    } else if (!row.eligible || (compatible && !compatible(name, snapshot, settings))) return null;
+    } else if (compatible && !compatible(name, snapshot, settings)) return null;
     if (row.eligible && captureGaps(name, run, options).length) return null;
     if (settings.motionVideo) {
       if (!Array.isArray(files) || !isDeepStrictEqual(files.filter(file => videoFile.test(file)).sort(), videoFiles(name, run).sort()) ||
@@ -370,7 +374,7 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
       }
     }
     for (const [file, data] of copies) await writeFile(join(out, file), data, privateFile);
-    manifest.profiles[name] = { ...restored, artifacts };
+    manifest.profiles[name] = { ...row, artifacts, provenance: 'reused' };
     await save();
     return run;
   }

@@ -151,6 +151,11 @@ describe('fixed opening', () => {
     assert.equal(profiles.desktop.eligible, true);
     assert.equal(profiles.desktop.fixedOpeningAttemptId, undefined);
     checkVisits(fixture, 'active', 6, 2);
+    const retry = (...args) => run('extract', `${fixture.origin}/active`, '--resume', dir, ...args);
+    await assert.rejects(retry('--out', 'legacy-no-grant'), { code: 1, stderr: /Repeat --wheel-reveal/ });
+    await assert.rejects(retry(...flags, '--viewport', 'desktop=1280x800', '--out', 'legacy-resized'),
+      { code: 1, stderr: /same desktop settings/ });
+    checkVisits(fixture, 'active', 0, 0);
     await resume(t, fixture, dir, flags, (await json(dir, 'desktop-run.json')).run);
   });
   for (const [name, route, flags] of cases) test(name, async t => {
