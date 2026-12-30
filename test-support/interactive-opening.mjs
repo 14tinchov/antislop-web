@@ -21,8 +21,9 @@ const pages = new Map([
   ['ordinary', content],
   ['active', active],
   ['reload', active + `<script>addEventListener('wheel', () => location.reload());</script>`],
-  ...['body', 'button'].map(owner => [`pseudo-${owner}`, active + `<style id="veil">
-    ${owner}::after {content:"";position:fixed;inset:0;pointer-events:none;
+  ...['body', 'button', 'loading'].map(owner => [`pseudo-${owner}`, active + `<style id="veil">
+    ${owner === 'loading' ? 'button' : owner}::after {content:"${owner === 'loading' ? 'Loading...' : ''}";
+    font-size:36px;position:fixed;inset:0;pointer-events:none;
     z-index:10;background:linear-gradient(white,white)}</style>
     <script>addEventListener('wheel', () => document.querySelector('#veil').remove());</script>`]),
   ...['auto', '0', '10'].map(z => [`gradient-${z}`, active + `<div id="veil" style="position:fixed;inset:0;

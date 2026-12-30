@@ -219,10 +219,24 @@ async function fixedStage(page, identity, timeOrigin, monitor) {
 }
 
 async function checkLandmarkPaint(page, png, landmarks) {
-  const hidden = PNG.sync.read(await page.screenshot({
-    timeout: 1800,
-    style: 'h1,button,a[href],input,select,textarea,[role=button] {-webkit-text-fill-color:transparent!important}',
-  }));
+  const key = `landmarks-${randomUUID()}`;
+  await page.evaluate(key => {
+    const text = new Highlight();
+    for (const element of document.querySelectorAll('h1,button,a[href],input,select,textarea,[role=button]')) {
+      const range = new Range();
+      range.selectNodeContents(element);
+      text.add(range);
+    }
+    CSS.highlights.set(key, text);
+  }, key);
+  let hidden;
+  try {
+    hidden = PNG.sync.read(await page.screenshot({
+      timeout: 1800, style: `::highlight(${key}) {color:transparent!important}`,
+    }));
+  } finally {
+    await page.evaluate(key => CSS.highlights.delete(key), key);
+  }
   const visible = landmarks.some(([, [x, y, w, h]]) => {
     const region = [Math.max(0, x), Math.max(0, y), Math.min(png.width, x + w), Math.min(png.height, y + h)];
     return paintedFraction(png, hidden, region) >= .02;
