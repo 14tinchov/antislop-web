@@ -1,5 +1,11 @@
 # Apply a business brief
 
+For text adaptation alone, use the supplied prompt and brief. For a page
+that preserves a reference, follow [Adapt or build](../SKILL.md#adapt-or-build)
+before adapting content. In the isolated builder, follow
+[Build the page](../SKILL.md#build-the-page) instead. Never use placeholders
+or business overrides to replace missing design evidence.
+
 Before adaptation, translate the design into English if needed. Keep the
 source identity and all business examples out of the reusable prompt.
 Preserve visual roles, responsive constraints, scene order, and uncertainty.
