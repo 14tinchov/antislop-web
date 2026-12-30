@@ -132,10 +132,13 @@ export async function verifyFixedFrames(evidence, directory) {
   try {
     if (!fixedSceneGap(run, settings?.profiles?.desktop, evidence)) {
       const frames = [trace.source, ...trace.trials.flatMap(t => [t.before, t.after])];
+      let opening;
       for (const { image, paint } of frames) {
-        if (digest(await readRegular(directory, image)) !== paint) throw Error('Changed frame');
+        const bytes = await readRegular(directory, image);
+        if (digest(bytes) !== paint) throw Error('Changed frame');
+        if (image === run.checkpoints[0].screenshot) opening = bytes;
       }
-      return;
+      return opening;
     }
   } catch {}
   const reason = 'The fixed opening evidence is missing or incompatible.';

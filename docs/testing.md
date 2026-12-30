@@ -52,6 +52,23 @@ After each refusal, verify that the workflow made no page edits, asset
 downloads or additional model calls. A new design needs a separate request.
 Record host checks as pending if the history is unavailable.
 
+## Check which opening an observation cites
+
+1. Run `npm run --silent style -- coverage <extraction>`. Inspect at most
+   one `opening.privateReview.image` per profile locally. A `review-only`
+   frame cannot establish a gesture, a layout measurement, or a citation.
+2. Run `npm run style -- prepare <extraction> --no-model --out <packets>`.
+   Compare `packets.json` with the sheets in that private directory. For a
+   verified fixed desktop opening, `desktop-initial` shows the confirmation
+   visit before the wheel input. Check the structure, art, details, and
+   typography sheets. A still cannot prove motion.
+3. Check which parts of the headline the artwork visibly hides. The media
+   rectangle can include transparent pixels. Check portrait layouts separately.
+4. Run `npm run style -- compose <extraction> --packets <packets> --responses <responses> --out <result>`.
+   Compare `audit.json` with `prompt.md`. Regenerate older packets that lack
+   the required image hashes. If no profile was observed, expect only a
+   recapture diagnosis and exit status 2.
+
 ## Diagnose the opening request
 
 Run `node src/cli.mjs coverage <extraction>` in the installed package.

@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { inspect } from '../src/capture.mjs';
-import { reusePrompt } from '../src/compose.mjs';
+import { compose, reusePrompt } from '../src/compose.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
+import { prepareSpecialists } from '../src/specialists.mjs';
 import { fingerprint, portableBrief, promptFor } from '../src/style.mjs';
 import { captureTypography } from '../src/typography.mjs';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
 
-async function capture(page, heading, css = '') {
+async function capture(page, heading, css = '', { screenshots, stage = '' } = {}) {
   const profiles = { desktop: [1440, 900], mobile: [390, 844] };
   const runs = {};
   for (const [profile, [width, height]] of Object.entries(profiles)) {
@@ -19,19 +24,97 @@ async function capture(page, heading, css = '') {
       em { color: #c24; font-size: 32px }
       @media (max-width: 500px) { h1 { font-size: 40px } em { font-size: 22px } }
       ${css}
-    </style><h1>${heading}</h1>`);
+    </style><h1>${heading}</h1>${stage}`);
     await page.evaluate(() => document.fonts.ready);
+    const screenshot = `${profile}-initial.png`;
+    if (screenshots) await page.screenshot({ path: join(screenshots, screenshot) });
     runs[profile] = {
       ...await page.evaluate(inspect), typography: await captureTypography(page),
       visual: { initial: { composition: {} } },
       status: 'captured', fontsReady: true, failures: [], hover: { status: 'not-tested' },
       consent: { status: 'not-observed' }, entryAvailability: { status: 'available-candidate' },
-      checkpoints: [{ action: 'initial', early: { scrollY: 0 }, late: { scrollY: 0 }, changes: [] }],
+      checkpoints: [{ action: 'initial', ...(screenshots && { screenshot }), early: { scrollY: 0 }, late: { scrollY: 0 }, changes: [] }],
     };
   }
   return { version: 1, browser: 'chromium', settings: { profiles, channel: 'chromium',
     deviceScaleFactor: 1, firstViewWaitMs: 0, checkScrollDelayMs: [160, 440] }, runs };
 }
+
+test('cited opening observations survive in their own prompt profile without exporting private prose', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'illustrated-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const reference = await capture(await browser.newPage(), 'Orchard', `
+    body { position: fixed; inset: 0; margin: 0 }
+    h1 { margin: 0; text-align: center; font-size: 20vw; line-height: 90vh }
+    button { position: absolute; top: 2vh; right: 2vw }
+    svg { position: absolute; top: 10vh; left: 25%; width: 50%; height: 70vh }
+    footer { position: absolute; bottom: 1vh; left: 50% }
+    @media (max-width: 500px) { h1 { line-height: 40vh } svg { top: 35vh; width: 100%; left: 0; height: 50vh } }
+  `, { screenshots: directory, stage: `
+    <button>Menu</button><svg viewBox="0 0 100 100"><circle cx="50" cy="60" r="35" fill="coral"/>
+    <path d="M50 26Q50 0 85 5Q80 28 50 26" fill="green"/></svg><footer>↓</footer>` });
+  for (const run of Object.values(reference.runs)) {
+    const frame = { viewport: run.viewport, scroll: [0, 0], ready: 'complete', cover: 0, paintedCover: 0, paintTransition: 0 };
+    Object.assign(run.entryAvailability, { selected: 0, samples: [
+      { id: 0, phase: 'content-candidate', comparable: true, delta: 0, before: frame, after: frame },
+    ] });
+  }
+  const measured = fingerprint(reference);
+  const brief = portableBrief(measured);
+  const { packets } = await prepareSpecialists({ directory, capture: reference, measured, out: directory });
+  await writeFile(join(directory, 'packets.json'), JSON.stringify(packets));
+  await writeFile(join(directory, 'prompt.md'), promptFor(brief));
+  const cite = (profile, field, detail, evidence = [`${profile}-initial`]) =>
+    ({ profile, field, detail, evidence, confidence: 'observed' });
+  const proposals = {
+    structure: [
+      cite('desktop', 'opening', 'The painted subject hides the middle of the heading'),
+      cite('mobile', 'opening', 'Heading above the illustration'),
+      cite('mobile', 'opening', 'Heading behind the illustration', ['facts']),
+      cite('mobile', 'opening', 'Desktop heading behind the illustration'),
+    ],
+    art: [cite('desktop', 'media', 'dominant'), cite('mobile', 'media', 'contained')],
+    typography: [cite('desktop', 'classification', 'serif'), cite('mobile', 'classification', 'serif', ['desktop-initial'])],
+    details: [cite('desktop', 'smallControls', 'small-button-at-header-right'),
+      cite('mobile', 'smallControls', 'Arrow at the bottom center'), cite('mobile', 'smallControls', 'Fake cue', ['invented'])],
+  };
+  for (const [role, findings] of Object.entries(proposals))
+    await writeFile(join(directory, `${role}.json`), JSON.stringify({ version: 2, role, findings }));
+  const out = join(directory, 'out');
+  await compose(directory, reference, { packets: directory, responses: directory, out });
+  const { roles } = JSON.parse(await readFile(join(out, 'audit.json')));
+  const prompt = await readFile(join(out, 'prompt.md'), 'utf8');
+  const { interpretations } = JSON.parse(prompt.split('```json').at(-1).split('```')[0]);
+  assert.deepEqual(roles.structure.trace.rows.map(row => [row.profile, row.prompt, row.status]), [
+    ['desktop', 'retained', 'unsupported'], ['mobile', 'retained', 'unsupported'],
+    ['mobile', 'unsupported', 'rejected'], ['mobile', 'unsupported', 'rejected'],
+  ]);
+  assert.equal(roles.structure.trace.rows[0].claim, 'visible-occlusion');
+  assert.equal(roles.structure.trace.rows[1].claim, undefined);
+  assert.deepEqual(roles.structure.rejected.map(row => row.reason), ['unverified-occlusion', 'wrong-profile']);
+  assert.deepEqual(roles.typography.trace.rows.map(row => row.prompt), ['retained', 'unsupported']);
+  assert.deepEqual(roles.details.trace.rows.map(row => row.prompt), ['retained', 'retained', 'unsupported']);
+  assert.deepEqual(roles.art.trace.rows.map(row => row.prompt), ['retained', 'retained']);
+  assert.deepEqual(interpretations.map(item => [item.profile, item.detail]), [
+    ['desktop', proposals.structure[0].detail], ['mobile', proposals.structure[1].detail],
+    ['desktop', 'dominant'], ['mobile', 'contained'], ['desktop', 'small-button-at-header-right'],
+    ['mobile', 'Arrow at the bottom center'], ['desktop', 'serif'],
+  ]);
+  const portable = reusePrompt(buildSpec(brief, interpretations), 'New business');
+  assert.doesNotMatch(portable, /Orchard|hides the middle|Arrow at the bottom|\.png|invented|Fake cue/);
+
+  const replacement = await readFile(join(directory, 'mobile-initial.png'));
+  const structure = packets.roles.structure;
+  await writeFile(join(directory, structure.sheet), replacement);
+  structure.binding.sheetSha256 = createHash('sha256').update(replacement).digest('hex');
+  await writeFile(join(directory, 'packets.json'), JSON.stringify(packets));
+  const forged = join(directory, 'forged');
+  await compose(directory, reference, { packets: directory, responses: directory, out: forged });
+  assert.equal(JSON.parse(await readFile(join(forged, 'audit.json'))).roles.structure.reason, 'packet-mismatch');
+  assert.doesNotMatch(await readFile(join(forged, 'prompt.md'), 'utf8'), /hides the middle|Heading above the illustration/);
+});
 
 const rows = (report, profile = 'desktop') => Object.fromEntries(report.checks
   .filter(row => row.role === 'lettering' && row.profile === profile).map(row => [row.property, row.status]));

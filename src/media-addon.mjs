@@ -51,7 +51,7 @@ const motionDetail = /\b(?:anim\w*|movimiento|motion|parallax|paralaje|scroll\w*
 const directives = /(?:\b(?:please|por favor|deberías?|debes|must|should)\b|^(?:add|apply|build|create|ignore|make|put|remove|replace|use|write|agrega|añade|aplica|coloca|construye|crea|elimina|ignora|reemplaza|usa|utiliza)\b)/iu;
 
 function acceptedNotes(items, frames, baselinePrompt) {
-  const available = new Set(frames.map(({ file }) => file));
+  const available = new Set(frames.map(({ id }) => `${id}.png`));
   const baseline = ` ${normalize(baselinePrompt)} `;
   const seen = new Set();
   return items.flatMap(item => {

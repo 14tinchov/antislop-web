@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { promisify } from 'node:util';
@@ -75,6 +75,30 @@ describe('fixed opening', () => {
       await assert.rejects(run(process.execPath, [cli, 'extract', target, '--resume', dir,
         '--wheel-reveal', '--out', join(root, 'incompatible')]), { code: 1, stderr: /cannot expand capture permissions/ });
       assert.equal(visits.length, requests, 'resume cannot add permission');
+    }
+    if (['active', 'inert', 'pseudo-animated'].includes(name)) {
+      const prepare = async suffix => {
+        const out = join(root, `${name}-${suffix}`);
+        await run(process.execPath, [cli, 'prepare', dir, '--no-model', '--out', out]);
+        return JSON.parse(await readFile(join(out, 'packets.json'))).roles;
+      };
+      const roles = await prepare('offline');
+      if (name === 'active') {
+        for (const role of ['structure', 'art', 'details', 'typography']) {
+          assert.deepEqual(roles[role].scenes.map(scene => scene.id), ['desktop-initial'], role);
+        }
+        const sheet = PNG.sync.read(await readFile(join(root, 'active-offline', roles.details.sheet)));
+        const before = await readFile(join(dir, proof.before));
+        assert.deepEqual(sheet.data, PNG.sync.read(before).data, 'only the confirmed pre-input painting');
+        t.after(() => writeFile(join(dir, proof.before), before));
+        await copyFile(join(dir, proof.after), join(dir, proof.before));
+        const changed = await prepare('changed');
+        assert.ok(Object.values(changed).every(packet => !packet.evidenceIds.length));
+      } else {
+        if (name === 'inert') assert.equal(desktop.opening.privateReview.status, 'review-only');
+        assert.ok(Object.values(roles).every(packet => !packet.evidenceIds.length));
+      }
+      assert.equal(visits.length, requests, 'preparation must stay offline');
     }
   });
 });
