@@ -475,7 +475,7 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   ].map(change => change && { ...valid, detail: 'Rejected', ...change })]);
   await writeFile(join(directory, 'art.json'), '{');
   await respond('behavior', [valid], { role: 'art' });
-  await respond('structure', [{ ...valid, field: 'opening', confidence: 'observed', evidence: ['facts'], detail: 'Aligned groups' }]);
+  await respond('structure', [{ ...valid, field: 'opening', confidence: 'observed', evidence: ['desktop-initial', 'facts'], detail: 'Aligned groups' }]);
   const scroll = { ...valid, field: 'typographicExit', phase: 'scroll', detail: 'Text moves left' };
   await respond('openingScroll', [[a, b], [a, hold], [a, a]].map(evidence => ({ ...scroll, evidence })));
   await compose('mixed');
@@ -485,7 +485,7 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.equal(roles.behavior.reason, 'wrong-role');
   assert.equal(roles.typography.reason, 'missing-response');
   assert.deepEqual(roles.details.accepted, [valid]);
-  assert.deepEqual(roles.structure.accepted, [{ ...valid, field: 'opening', confidence: 'observed', evidence: ['facts'], detail: 'Aligned groups' }]);
+  assert.deepEqual(roles.structure.accepted, [{ ...valid, field: 'opening', confidence: 'observed', evidence: ['desktop-initial', 'facts'], detail: 'Aligned groups' }]);
   assert.deepEqual(roles.openingScroll.accepted, [{ ...scroll, evidence: [a, b] }]);
   assert.deepEqual(roles.details.rejected.map(row => row.reason), ['wrong-profile', 'unknown-citation', 'unknown-field',
     'potential-measurement-conflict', 'unsafe-detail', 'unsafe-detail', 'invalid-confidence', 'wrong-phase', 'invalid-schema']);

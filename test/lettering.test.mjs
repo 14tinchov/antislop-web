@@ -74,6 +74,8 @@ test('cited opening observations survive in their own prompt profile without exp
       cite('mobile', 'opening', 'Heading above the illustration'),
       cite('mobile', 'opening', 'Heading behind the illustration', ['facts']),
       cite('mobile', 'opening', 'Desktop heading behind the illustration'),
+      { ...cite('desktop', 'opening', 'The illustration conceals the middle of the heading', ['facts']), confidence: 'inferred' },
+      cite('desktop', 'opening', 'The phone layout stacks the heading above the illustration'),
     ],
     art: [cite('desktop', 'media', 'dominant'), cite('mobile', 'media', 'contained')],
     typography: [cite('desktop', 'classification', 'serif'), cite('mobile', 'classification', 'serif', ['desktop-initial'])],
@@ -90,10 +92,12 @@ test('cited opening observations survive in their own prompt profile without exp
   assert.deepEqual(roles.structure.trace.rows.map(row => [row.profile, row.prompt, row.status]), [
     ['desktop', 'retained', 'unsupported'], ['mobile', 'retained', 'unsupported'],
     ['mobile', 'unsupported', 'rejected'], ['mobile', 'unsupported', 'rejected'],
+    ['desktop', 'unsupported', 'rejected'], ['desktop', 'unsupported', 'rejected'],
   ]);
   assert.equal(roles.structure.trace.rows[0].claim, 'visible-occlusion');
   assert.equal(roles.structure.trace.rows[1].claim, undefined);
-  assert.deepEqual(roles.structure.rejected.map(row => row.reason), ['unverified-occlusion', 'wrong-profile']);
+  assert.deepEqual(roles.structure.rejected.map(row => row.reason),
+    ['unverified-opening', 'wrong-profile', 'unverified-opening', 'wrong-profile']);
   assert.deepEqual(roles.typography.trace.rows.map(row => row.prompt), ['retained', 'unsupported']);
   assert.deepEqual(roles.details.trace.rows.map(row => row.prompt), ['retained', 'retained', 'unsupported']);
   assert.deepEqual(roles.art.trace.rows.map(row => row.prompt), ['retained', 'retained']);

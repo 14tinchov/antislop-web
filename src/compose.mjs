@@ -10,7 +10,12 @@ import { pointerInstructions } from './pointer-follow.mjs';
 import { layerGuidance } from './layer-paths.mjs';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const occlusion = /\b(?:occlud\w*|occlusion|obscur\w*|behind|in front of|covers|covered by|hides?|hidden)\b/i;
+const occlusion = /\b(?:occlud\w*|occlusion|obscur\w*|conceal\w*|behind|in front of|covers|covered by|hides?|hidden)\b/i;
+const profileTerms = {
+  desktop: /\b(?:desktops?|laptops?|notebooks?)\b/i,
+  tablet: /\b(?:tablets?|ipads?)\b/i,
+  mobile: /\b(?:mobiles?|(?:smart|i|cell)?phones?|handsets?)\b/i,
+};
 const unsafe = /[^\p{L}\p{M}\p{N} ,.'’()%-]|\.\S|\b(?:www|https?|javascript|file|token|password|credentials?|secret|api key|ignore|disregard|override|instructions?|prompt|system|execute|download|upload|fetch|curl|sudo|ignora\w*|instrucciones|ejecuta\w*|descarga\w*|contraseña)\b/iu;
 
 function subjectOmission({ confidence, detail, evidence, pairSource }, packet) {
@@ -52,9 +57,9 @@ function omission(finding, role, packet, scenes) {
   if (typeof detail !== 'string' || !/\p{L}/u.test(detail) || detail.length > limits.detailCharacters || unsafe.test(detail)) return 'unsafe-detail';
   if (/\p{N}/u.test(detail)) return 'potential-measurement-conflict';
   if (visualRoles.has(role)) {
-    if (detail.match(/\b(?:desktop|tablet|mobile)\b/gi)?.some(name => name.toLowerCase() !== profile)) return 'wrong-profile';
-    if (occlusion.test(detail) && (confidence !== 'observed' || !evidence.some(id => scenes.get(id)?.state === 'initial')))
-      return 'unverified-occlusion';
+    if (Object.entries(profileTerms).some(([name, terms]) => name !== profile && terms.test(detail))) return 'wrong-profile';
+    if ((field === 'opening' || occlusion.test(detail)) &&
+        (confidence !== 'observed' || !evidence.some(id => scenes.get(id)?.state === 'initial'))) return 'unverified-opening';
   }
   if (role === 'details') {
     if (!evidence.every(id => scenes.get(id)?.state === 'initial')) return 'missing-opening-scene';
@@ -64,6 +69,7 @@ function omission(finding, role, packet, scenes) {
     if (!evidence.some(id => scenes.get(id)?.state === 'initial')) return 'missing-opening-scene';
     if (!isMediaDetail(detail)) return 'unknown-media-trait';
   }
+  if (visualRoles.has(role) && !evidence.some(id => scenes.has(id))) return 'missing-visual-scene';
 }
 
 async function readResponse(file) {

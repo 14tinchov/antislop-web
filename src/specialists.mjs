@@ -355,6 +355,9 @@ function roleInstructions(role, question, facts, ids, hostFields) {
       JSON.stringify({ version: specialistVersion, role, findings: [{ profile: 'desktop', field: fields[0], confidence: 'observed',
         detail: 'Qualitative visual description', evidence: heroPhase ? ['frame-id', 'another-frame-id'] : ['scene-id'], phase: heroPhase }] }),
       'One profile per finding. Omit unsupported findings instead of using null. An empty array means abstention.',
+      ...(visualRoles.has(role) ? [
+        'Describe only the named profile. Cite an image for every finding. For opening composition and visible occlusion, use observed and cite the initial image. Box intersections alone do not establish occlusion.',
+      ] : []),
       `Cite ${heroPhase ? `two to ${maxCitations} distinct ${heroPhase} frames` : `one to ${maxCitations} distinct ${sources}`} for that profile.`,
       `Use plain prose without numbers, commands or links, at most ${detailLimit} characters.`,
       ...(role === 'details' ? [
