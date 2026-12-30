@@ -51,10 +51,11 @@ test('cited opening observations survive in their own prompt profile without exp
     button { position: absolute; top: 2vh; right: 2vw }
     svg { position: absolute; top: 10vh; left: 25%; width: 50%; height: 70vh }
     footer { position: absolute; bottom: 1vh; left: 50% }
-    @media (max-width: 500px) { h1 { line-height: 40vh } svg { top: 35vh; width: 100%; left: 0; height: 50vh } }
+    aside { position: absolute; right: 1vw; top: 32vh; width: 9vw; height: 28vh; border: 6px solid; border-radius: 18px }
+    @media (max-width: 500px) { h1 { line-height: 40vh } svg { top: 35vh; width: 100%; left: 0; height: 50vh } aside { display: none } }
   `, { screenshots: directory, stage: `
     <button>Menu</button><svg viewBox="0 0 100 100"><circle cx="50" cy="60" r="35" fill="coral"/>
-    <path d="M50 26Q50 0 85 5Q80 28 50 26" fill="green"/></svg><footer>↓</footer>` });
+    <path d="M50 26Q50 0 85 5Q80 28 50 26" fill="green"/></svg><aside></aside><footer>↓</footer>` });
   for (const run of Object.values(reference.runs)) {
     const frame = { viewport: run.viewport, scroll: [0, 0], ready: 'complete', cover: 0, paintedCover: 0, paintTransition: 0 };
     Object.assign(run.entryAvailability, { selected: 0, samples: [
@@ -78,8 +79,10 @@ test('cited opening observations survive in their own prompt profile without exp
       cite('desktop', 'opening', 'The phone layout stacks the heading above the illustration'),
       cite('desktop', 'mobile', 'Borrowed portrait layout'),
       cite('mobile', 'mobile', 'Artwork below the heading'),
+      cite('mobile', 'opening', 'The heading is fully visible and nothing is hidden'),
     ],
-    art: [cite('desktop', 'media', 'dominant'), cite('mobile', 'media', 'contained')],
+    art: [cite('desktop', 'media', 'dominant'), cite('mobile', 'media', 'contained'),
+      cite('desktop', 'surfaces', 'A large phone mockup sits to the right of the headline')],
     typography: [cite('desktop', 'classification', 'serif'), cite('mobile', 'classification', 'serif', ['desktop-initial'])],
     details: [cite('desktop', 'smallControls', 'small-button-at-header-right'),
       cite('mobile', 'smallControls', 'Arrow at the bottom center'), cite('mobile', 'smallControls', 'Fake cue', ['invented'])],
@@ -96,18 +99,23 @@ test('cited opening observations survive in their own prompt profile without exp
     ['mobile', 'unsupported', 'rejected'], ['mobile', 'unsupported', 'rejected'],
     ['desktop', 'unsupported', 'rejected'], ['desktop', 'unsupported', 'rejected'],
     ['desktop', 'unsupported', 'rejected'], ['mobile', 'retained', 'unsupported'],
+    ['mobile', 'retained', 'unsupported'],
   ]);
-  assert.equal(roles.structure.trace.rows[0].claim, 'visible-occlusion');
-  assert.equal(roles.structure.trace.rows[1].claim, undefined);
+  assert.equal(roles.structure.trace.rows[0].topic, 'occlusion');
+  assert.equal(roles.structure.trace.rows[1].topic, undefined);
+  assert.equal(roles.structure.trace.rows.at(-1).topic, 'occlusion');
+  assert.equal(roles.structure.trace.rows.at(-1).claim, undefined);
   assert.deepEqual(roles.structure.rejected.map(row => row.reason),
     ['unverified-opening', 'wrong-profile', 'unverified-opening', 'wrong-profile', 'wrong-profile']);
   assert.deepEqual(roles.typography.trace.rows.map(row => row.prompt), ['retained', 'unsupported']);
   assert.deepEqual(roles.details.trace.rows.map(row => row.prompt), ['retained', 'retained', 'unsupported']);
-  assert.deepEqual(roles.art.trace.rows.map(row => row.prompt), ['retained', 'retained']);
+  assert.deepEqual(roles.art.trace.rows.map(row => row.prompt), ['retained', 'retained', 'retained']);
   assert.deepEqual(interpretations.map(item => [item.profile, item.detail]), [
     ['desktop', proposals.structure[0].detail], ['mobile', proposals.structure[1].detail],
     ['mobile', 'Artwork below the heading'],
-    ['desktop', 'dominant'], ['mobile', 'contained'], ['desktop', 'small-button-at-header-right'],
+    ['mobile', 'The heading is fully visible and nothing is hidden'],
+    ['desktop', 'dominant'], ['mobile', 'contained'], ['desktop', proposals.art[2].detail],
+    ['desktop', 'small-button-at-header-right'],
     ['mobile', 'Arrow at the bottom center'], ['desktop', 'serif'],
   ]);
   const portable = reusePrompt(buildSpec(brief, interpretations), 'New business');

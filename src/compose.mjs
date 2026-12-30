@@ -12,10 +12,18 @@ import { layerGuidance } from './layer-paths.mjs';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const occlusion = /\b(?:occlud\w*|occlusion|obscur\w*|conceal\w*|behind|in front of|covers|covered by|hides?|hidden)\b/i;
 const profileTerms = {
-  desktop: /\b(?:desktops?|laptops?|notebooks?)\b/i,
-  tablet: /\b(?:tablets?|ipads?)\b/i,
-  mobile: /\b(?:mobiles?|(?:smart|i|cell)?phones?|handsets?)\b/i,
+  desktop: /^(?:desktops?|laptops?|notebooks?)$/i,
+  tablet: /^(?:tablets?|ipads?)$/i,
+  mobile: /^(?:mobiles?|(?:smart|i|cell)?phones?|handsets?)$/i,
 };
+const viewportMention = /\b(?:on|for|at|across)\s+(?:the\s+)?(\w+)\b|\b(\w+)[ -](?:layout|view|version|breakpoint|viewport|width|heading|headline|navigation|header|composition|variant|profile|design|stack|use|show|place|move|keep)s?\b/gi;
+
+function conflictsWithProfile(detail, profile) {
+  for (const [, device, modifier] of detail.matchAll(viewportMention)) {
+    if (Object.entries(profileTerms).some(([name, terms]) => name !== profile && terms.test(device ?? modifier))) return true;
+  }
+  return false;
+}
 const unsafe = /[^\p{L}\p{M}\p{N} ,.'’()%-]|\.\S|\b(?:www|https?|javascript|file|token|password|credentials?|secret|api key|ignore|disregard|override|instructions?|prompt|system|execute|download|upload|fetch|curl|sudo|ignora\w*|instrucciones|ejecuta\w*|descarga\w*|contraseña)\b/iu;
 
 function subjectOmission({ confidence, detail, evidence, pairSource }, packet) {
@@ -58,7 +66,7 @@ function omission(finding, role, packet, scenes) {
   if (typeof detail !== 'string' || !/\p{L}/u.test(detail) || detail.length > limits.detailCharacters || unsafe.test(detail)) return 'unsafe-detail';
   if (/\p{N}/u.test(detail)) return 'potential-measurement-conflict';
   if (visualRoles.has(role)) {
-    if (Object.entries(profileTerms).some(([name, terms]) => name !== profile && terms.test(detail))) return 'wrong-profile';
+    if (conflictsWithProfile(detail, profile)) return 'wrong-profile';
     if ((field === 'opening' || occlusion.test(detail)) &&
         (confidence !== 'observed' || !evidence.some(id => scenes.get(id)?.state === 'initial'))) return 'unverified-opening';
   }
@@ -261,7 +269,7 @@ function visualTrace(role, findings, blocked, result, profiles, fields) {
     if (['desktop', 'tablet', 'mobile'].includes(finding?.profile)) row.profile = finding.profile;
     if (fields.includes(finding?.field)) row.field = finding.field;
     if (row.stage === 'assessment' || row.stage === 'packet') continue;
-    if (typeof finding.detail === 'string' && occlusion.test(finding.detail)) row.claim = 'visible-occlusion';
+    if (typeof finding.detail === 'string' && occlusion.test(finding.detail)) row.topic = 'occlusion';
   }
   return { rows, counts };
 }
