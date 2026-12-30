@@ -1,6 +1,6 @@
 import { PNG } from 'pngjs';
 
-export function entryGeometry(fixedScene = false) {
+export function entryGeometry(fixedScene = false, verifiedTile = null) {
   const area = innerWidth * innerHeight;
   const hits = new Map();
   const modalSelector = ':modal,[aria-modal="true" i]';
@@ -37,7 +37,7 @@ export function entryGeometry(fixedScene = false) {
   };
   const covers = [...hits].filter(([e,count])=>count>=20&&!exposed.some(control=>e.contains(control))&&!narrativeCarrier(e));
   const cover = covers.length;
-  const paintedCover=[...document.querySelectorAll('body *')].filter(e=>{
+  const painted=[...document.querySelectorAll('body *')].filter(e=>{
     const s=getComputedStyle(e), r=e.getBoundingClientRect();
     const layer = fixedScene ? ['fixed', 'absolute'].includes(s.position) : s.position === 'fixed' && Number(s.zIndex) > 0;
     if (!layer || s.pointerEvents !== 'none' || !e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
@@ -46,7 +46,8 @@ export function entryGeometry(fixedScene = false) {
     const alpha=color?.length===4?color[3]:color?.length===3?1:0;
     const paint = fixedScene && (s.backgroundImage !== 'none' || e.matches('img,video,canvas,svg')) ? 1 : alpha;
     return intersection>=area*.8&&paint*Number(s.opacity)>=.6&&!exposed.some(control=>e.contains(control));
-  }).length;
+  });
+  const paintedCover = painted.length;
   const paintTransition=document.getAnimations().filter(animation=>{
     const e=animation.effect?.target;
     if(!(e instanceof Element)||!['running','pending'].includes(animation.playState))return false;
@@ -70,8 +71,56 @@ export function entryGeometry(fixedScene = false) {
       landmarks: exposed.filter(el => !el.matches('main,[role=main]'))
         .map(el => [el.localName, box(el), (el.innerText || el.ariaLabel || '').slice(0, 512)]),
     };
+    if (paintedCover === 1 && frame.stage.centered && frame.stage.landmarks.length) {
+      const [layer] = painted;
+      const style = getComputedStyle(layer);
+      const url = style.backgroundImage.match(/^url\("(blob:[^"]+)"\)$/)?.[1];
+      const size = style.backgroundSize;
+      if (url && location.origin !== 'null' && new URL(url).origin === location.origin && style.position === 'absolute' &&
+          style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundRepeat === 'repeat' &&
+          (size === 'auto' || /^\d+(?:\.\d+)?px$/.test(size)) && unscaled(layer) &&
+          style.boxShadow === 'none' && style.borderImageSource === 'none' &&
+          ['Top','Right','Bottom','Left'].every(side => style[`border${side}Width`] === '0px') &&
+          layer.matches('div,span,i,b,em,strong') && !layer.shadowRoot && !layer.childNodes.length &&
+          ['::before','::after'].every(pseudo => getComputedStyle(layer, pseudo).content === 'none')) {
+        if (verifiedTile?.url === url && verifiedTile.size === size) frame.paintedCover = 0;
+        else if (!verifiedTile) return sparseTile(url, size).then(ok => ok ? entryGeometry(true, { url, size }) : frame);
+      }
+    }
   }
   return frame;
+
+  function unscaled(layer) {
+    for (let el = layer; el; el = el.parentElement) {
+      const css = getComputedStyle(el);
+      if (css.scale !== 'none' || css.rotate !== 'none' || css.zoom !== '1' ||
+          css.filter !== 'none' || css.backdropFilter !== 'none' || css.perspective !== 'none') return false;
+      if (css.transform === 'none') continue;
+      const matrix = new DOMMatrixReadOnly(css.transform);
+      if (!matrix.is2D || matrix.a !== 1 || matrix.d !== 1 || matrix.b || matrix.c) return false;
+    }
+    return true;
+  }
+
+  async function sparseTile(url, size) {
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const { naturalWidth: width, naturalHeight: height } = image;
+      if (!width || !height || width > 4096 || height > 4096 || width * height > area * 4) return false;
+      const scale = size === 'auto' ? 1 : parseFloat(size) / width;
+      if (scale < .5 || scale > 2) return false;
+      const ctx = new OffscreenCanvas(width, height).getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, width, height);
+      let painted = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i]) painted++;
+      return painted <= width * height * .001;
+    } catch {
+      return false;
+    }
+  }
 }
 
 export function visualDelta(a,b) {

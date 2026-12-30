@@ -17,6 +17,14 @@ const particles = `<style>
     border-radius: 50%; background: white; animation: float 2s linear infinite }
   @keyframes float { to { transform: translateX(90vw) } }
 </style>`;
+const texture = size => `<i style="position:absolute;inset:0;pointer-events:none;background-size:154.88px"></i>
+  <script>
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 128;
+    tile.getContext('2d').fillRect(0, 0, ${size}, ${size});
+    tile.toBlob(blob => document.querySelector('i').style.backgroundImage =
+      'url(' + URL.createObjectURL(blob) + ')');
+  </script>`;
 const pages = new Map([
   ['ordinary', content],
   ['active', active],
@@ -32,7 +40,19 @@ const pages = new Map([
   ...['auto', '0', '10'].map(z => [`gradient-${z}`, active + `<div id="veil" style="position:fixed;inset:0;
     pointer-events:none;z-index:${z};background:linear-gradient(white,white)"></div>
     <script>addEventListener('wheel', () => document.querySelector('#veil').remove());</script>`]),
-  ['particles', active + particles],
+  ['particles', active + particles + texture(2) +
+    '<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">Details</aside></div>'],
+  ['opaque-tile', active + texture(128)],
+  ['scaled-tile', active + `<div style="position:absolute;inset:0;pointer-events:none;transform-origin:0 0;transform:scale(300)">${texture(4)}</div>`],
+  ['visible-dialog-child', active + `<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">
+    <div style="visibility:visible;position:fixed;inset:10%;background:white;pointer-events:none">Continue</div>
+  </aside></div>`],
+  ['delayed-stage', active + `<script>
+    const scene = document.querySelector('#stage');
+    scene.style.background = 'navy';
+    setTimeout(() => scene.style.background = 'skyblue', 2400);
+    addEventListener('pointermove', () => document.querySelector('#info').remove());
+  </script>`],
   ['ambient', stage + content + particles],
   ['interrupted', active + `<script>
     addEventListener('wheel', () => {

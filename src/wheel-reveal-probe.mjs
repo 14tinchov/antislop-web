@@ -1,25 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual as same } from 'node:util';
 import { PNG } from 'pngjs';
 import { paintedDifference, paintedFraction } from './animation-painted-probe.mjs';
 import { covered, entryGeometry, observeEntry, privateOpeningPair } from './entry-availability.mjs';
 import { consentPanels } from './editorial-state.mjs';
-import { digest as hash, fixedTrialGap, fixedVisits, sceneChange } from './fixed-scene.mjs';
+import { digest as hash, fixedSchedule, fixedTrialGap, fixedVisits, sceneChange } from './fixed-scene.mjs';
 import { wheelProbe } from './probe.mjs';
 import { inputAtMs, probeLimits, revealVersion, sampleAtMs } from './wheel-reveal.mjs';
 import { watchArtwork } from './artwork.mjs';
 
-export function openingProbeBudget() {
+export function openingProbeBudget(limit = probeLimits.elapsedMs) {
   const started = performance.now();
-  const signal = AbortSignal.timeout(probeLimits.elapsedMs);
+  const signal = AbortSignal.timeout(limit);
   const counts = { contexts: 0, forward: 0, reverse: 0 };
   const elapsed = () => Math.ceil(performance.now() - started);
   return {
     signal,
     take(key) {
-      if (signal.aborted || elapsed() >= probeLimits.elapsedMs || counts[key] >= probeLimits[key])
+      if (signal.aborted || elapsed() >= limit || counts[key] >= probeLimits[key])
         throw Error('Opening probe budget exhausted');
       counts[key]++;
     },
@@ -185,17 +186,26 @@ function fixedMonitor(key) {
   addEventListener('resize', () => { moved = true; });
   addEventListener('scroll', () => { moved = true; }, true);
   addEventListener('wheel', event => {
-    if (events.length < 2) events.push({ trusted: event.isTrusted, ms: performance.now(), deltaY: event.deltaY });
+    if (events.length < 2) events.push({ event, ms: performance.now() });
   }, { capture: true, passive: true });
   const observe = () => {
-    blocked ||= !!document.querySelector(':modal,dialog[open],[aria-modal="true" i]:not([hidden])');
+    blocked ||= !!document.querySelector(':modal,dialog[open]') ||
+      [...document.querySelectorAll('[aria-modal="true" i]:not([hidden])')].some(el =>
+        !el.closest('[inert]') || getComputedStyle(el).visibility !== 'hidden' ||
+        [...el.querySelectorAll('*')].some(child => child.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })));
     if (!blocked) requestAnimationFrame(observe);
   };
   observe();
   window[key] = () => {
     const root = document.documentElement, body = document.body;
     return {
-      read: () => ({ moved, blocked, events, replaced: root !== document.documentElement || body !== document.body }),
+      read: () => ({
+        moved, blocked, replaced: root !== document.documentElement || body !== document.body,
+        events: events.map(({ event, ms }) => ({
+          ms, trusted: event.isTrusted, deltaY: event.deltaY, cancelable: event.cancelable,
+          defaultPrevented: event.defaultPrevented, point: [event.clientX, event.clientY],
+        })),
+      }),
       wait: at => new Promise(resolve => setTimeout(resolve, at - performance.now())),
     };
   };
@@ -218,7 +228,7 @@ async function fixedStage(page, identity, timeOrigin, monitor) {
     geometry: [height, stage.tag, stage.box] };
 }
 
-async function checkLandmarkPaint(page, png, landmarks) {
+async function checkLandmarkPaint(page, png, landmarks, camera) {
   const key = `landmarks-${randomUUID()}`;
   await page.evaluate(key => {
     const text = new Highlight();
@@ -231,9 +241,22 @@ async function checkLandmarkPaint(page, png, landmarks) {
   }, key);
   const color = key.slice(-6);
   const marker = Buffer.from(color, 'hex');
-  const render = async fill => PNG.sync.read(await page.screenshot({
-    timeout: 1800, style: `::highlight(${key}) {color:${fill}!important}`,
-  }));
+  const render = async fill => {
+    const style = `::highlight(${key}) {color:${fill}!important}`;
+    if (!camera) return PNG.sync.read(await page.screenshot({ timeout: 1800, style }));
+    const sheet = await page.evaluateHandle(style => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(style);
+      document.adoptedStyleSheets.push(sheet);
+      return sheet;
+    }, style);
+    try {
+      return PNG.sync.read(await snapshot(camera));
+    } finally {
+      await sheet.evaluate(sheet => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet); });
+      await sheet.dispose();
+    }
+  };
   try {
     const hidden = await render('transparent');
     const marked = await render(`#${color}`);
@@ -253,7 +276,12 @@ async function checkLandmarkPaint(page, png, landmarks) {
   }
 }
 
-async function fixedTrial(page, role, trace, source, budget, out, measure) {
+async function snapshot(camera) {
+  const { data } = await camera.send('Page.captureScreenshot', { optimizeForSpeed: true });
+  return Buffer.from(data, 'base64');
+}
+
+async function fixedTrial(page, role, trace, source, budget, out, measure, schedule) {
   const { identity, viewport } = trace;
   const key = randomUUID();
   let navigations = 0, dialog = false, requested = false, interrupted = false;
@@ -282,6 +310,7 @@ async function fixedTrial(page, role, trace, source, budget, out, measure) {
     return start();
   }, key);
   const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+  const camera = schedule.version === 2 ? await page.context().newCDPSession(page) : null;
   async function check(before) {
     const state = await fixedStage(page, identity, timeOrigin, monitor);
     if (interrupted || navigations !== 1 || dialog) throw new Refusal('Navigation or a dialog interrupted the opening.');
@@ -293,50 +322,62 @@ async function fixedTrial(page, role, trace, source, budget, out, measure) {
     await monitor.evaluate((m, at) => m.wait(at), at);
     const before = phase === 'before';
     const start = await check(before);
-    const measurement = before && role === 'repeat' ? await measure(page) : null;
-    const bytes = await page.screenshot({ timeout: 1800 });
+    const bytes = camera ? await snapshot(camera) : await page.screenshot({ timeout: 1800 });
     const end = await check(before);
     if (start.signature !== end.signature || start.clock > at + 300 || end.clock - start.clock > 500)
       throw new Refusal('No stable fixed scene within the sampling window. Review the scope before retrying.');
+    if (camera) await monitor.evaluate((m, at) => m.wait(at), at + 800);
     const image = `desktop-fixed-${role}-${phase}.png`;
     await writeFile(join(out, image), bytes);
     const png = PNG.sync.read(bytes);
     if (!same([png.width, png.height], viewport)) throw new Refusal('The opening viewport changed.');
-    await checkLandmarkPaint(page, png, end.landmarks);
+    await checkLandmarkPaint(page, png, end.landmarks, camera);
     if ((await check(before)).signature !== end.signature) throw new Refusal('The scene changed during the paint check.');
     const frame = { ms: start.clock, endMs: end.clock, signature: start.signature, image, paint: hash(bytes) };
     if (before) {
       frame.difference = paintedFraction(source, png);
       if (frame.difference > .01) throw new Refusal('The starting paint did not match the original opening.');
     }
-    return { frame, png, measurement, events: end.events };
+    return { frame, png, events: end.events };
   }
-  await monitor.evaluate((m, at) => m.wait(at), inputAtMs - 300);
-  await check(true);
-  await page.mouse.move(...viewport.map(n => Math.floor(n / 2)));
-  const before = await sample('before', inputAtMs);
+  await monitor.evaluate((m, at) => m.wait(at), schedule.opening);
+  const opening = await check(true);
+  const alignment = {};
+  if (camera) {
+    alignment.openingMs = opening.clock;
+    alignment.openingDifference = paintedFraction(source, PNG.sync.read(await snapshot(camera)));
+    if (alignment.openingDifference === null || alignment.openingDifference > .01)
+      throw new Refusal('The late opening did not match the original scene.');
+  }
+  const measurement = role === 'repeat' ? await measure(page) : null;
+  const before = await sample('before', schedule.before);
   const probe = role === 'idle' ? null : await wheelProbe(page, viewport, () => null, {
-    budget, positioned: true, beforeWheel: async () => {
-      await monitor.evaluate((m, at) => m.wait(at), inputAtMs + 350);
+    budget, directWheel: true, beforeWheel: async () => {
+      await monitor.evaluate((m, at) => m.wait(at), schedule.wheel);
       await check(true);
     },
   });
-  const after = await sample('after', sampleAtMs);
+  const after = await sample('after', schedule.after);
+  if (probe && !probe.event && after.events.length === 1) {
+    const { trusted, cancelable, defaultPrevented, point } = after.events[0];
+    if (same(point, probe.input.point)) probe.event = { trusted, cancelable, defaultPrevented };
+  }
   const timing = await monitor.evaluate(() => {
     const navigation = performance.getEntriesByType('navigation')[0];
     return { readyMs: navigation.domContentLoadedEventEnd, loadMs: navigation.loadEventEnd };
   });
-  const trial = { role, id: randomUUID(), timeOrigin, ...timing, before: before.frame, after: after.frame,
+  const trial = { role, id: randomUUID(), timeOrigin, ...timing, ...alignment, before: before.frame, after: after.frame,
     events: after.events, probe, documentTravelPx: 0 };
-  return { trial, images: [before.png, after.png], measurement: before.measurement };
+  return { trial, images: [before.png, after.png], measurement };
 }
 
 export async function captureFixedScene({ page, target, entry, original, contextOptions, isolateLocal,
   channel, captureId, out, measure }) {
   const browser = page.context().browser();
-  const budget = openingProbeBudget();
+  const schedule = fixedSchedule(entry);
+  const budget = openingProbeBudget(schedule.limit);
   const { identity } = entry;
-  const trace = { version: 1, profile: 'desktop', captureId, target: target.href, identity,
+  const trace = { version: schedule.version, profile: 'desktop', captureId, target: target.href, identity,
     viewport: identity.viewport, browser: browser.version(), channel, trials: [] };
   try {
     const last = entry.samples.at(-1)?.after;
@@ -350,7 +391,9 @@ export async function captureFixedScene({ page, target, entry, original, context
     const source = PNG.sync.read(original);
     if (!same([source.width, source.height], trace.viewport)) throw new Refusal('The opening viewport changed.');
     await checkLandmarkPaint(page, source, landmarks);
-    async function visit(role) {
+    await page.close();
+    async function visit(role, index) {
+      if (schedule.version === 2 && index) await delay(index * 200, undefined, { signal: budget.signal });
       budget.take('contexts');
       const context = await browser.newContext(contextOptions);
       const close = () => context.close().catch(() => {});
@@ -358,7 +401,7 @@ export async function captureFixedScene({ page, target, entry, original, context
       try {
         budget.signal.throwIfAborted();
         await isolateLocal(context);
-        return await fixedTrial(await context.newPage(), role, trace, source, budget, out, measure);
+        return await fixedTrial(await context.newPage(), role, trace, source, budget, out, measure, schedule);
       } finally {
         budget.signal.removeEventListener('abort', close);
         await close();
@@ -370,13 +413,13 @@ export async function captureFixedScene({ page, target, entry, original, context
     if (failure) throw failure.reason;
     trace.change = sceneChange(results.map(r => r.value.images));
     trace.cost = budget.cost();
-    const gap = fixedTrialGap(trace);
+    const gap = fixedTrialGap(trace, entry);
     if (gap) throw new Refusal(gap);
     const measurement = results[2].value.measurement;
     trace.measurement = hash(JSON.stringify(measurement.samples));
     return { fixedScene: { ...trace, status: 'verified' }, measurement };
   } catch (error) {
-    const reason = budget.signal.aborted || error.name === 'TimeoutError' || budget.cost().elapsedMs >= probeLimits.elapsedMs
+    const reason = budget.signal.aborted || error.name === 'TimeoutError' || budget.cost().elapsedMs >= schedule.limit
       ? 'Probe budget exhausted. Review the scope before retrying.'
       : error instanceof Refusal ? error.message : 'The opening document changed or the trial was interrupted.';
     return { fixedScene: { ...trace, status: 'refused', reason, cost: budget.cost() } };

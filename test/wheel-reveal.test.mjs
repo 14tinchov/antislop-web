@@ -8,7 +8,7 @@ import { startAttempt } from '../src/attempt.mjs';
 import { capture } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { openingClock } from '../src/entry-availability.mjs';
-import { sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
+import { fixedSchedule, sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 import { generationInput } from '../src/style.mjs';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
@@ -173,6 +173,16 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   t.mock.method(openingClock, 'now', () => elapsed);
   t.mock.method(openingClock, 'wait', () => { elapsed += 6000; });
   const options = { profiles: { desktop: [960, 600] }, settleMs: 0, wheelReveal: true };
+  for (const route of ['/opaque-tile', '/scaled-tile']) {
+    const blocked = await capture(new URL(route, origin), root, options);
+    assert.equal(assessCoverage(blocked).profiles.desktop.wheelReveal.status, 'unverified');
+    assert.deepEqual(inputs, []);
+    assert.deepEqual(visits.splice(0), [route]);
+  }
+  const dialog = await capture(new URL(`${origin}/visible-dialog-child`), root, options);
+  assert.equal(assessCoverage(dialog).profiles.desktop.wheelReveal.status, 'unverified');
+  assert.deepEqual(inputs, []);
+  visits.length = 0;
   const active = await capture(new URL(`${origin}/particles`), root, options);
   const { desktop } = assessCoverage(active).profiles;
   assert.equal(desktop.wheelReveal.status, 'measured', desktop.wheelReveal.reason);
@@ -205,6 +215,8 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
     run => run.fixedScene.change.repeated = 0,
     run => run.fixedScene.change.idle = 1,
     run => run.fixedScene.cost.contexts++,
+    run => run.fixedScene.cost.elapsedMs = 15001,
+    run => run.fixedScene.version = 2,
   ]) {
     const stale = structuredClone(saved);
     corrupt(stale.runs.desktop);
@@ -218,6 +230,45 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   assert.equal(assessCoverage(saved).profiles.desktop.wheelReveal.status, 'unverified');
   assert.ok(generationInput(saved).diagnosis);
   assert.equal(visits.length, 4);
+});
+
+test('a late fixed opening uses the same settled scene on each visit and on replay', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'late-reveal-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { origin, inputs, visits } = await serveOpenings(t, { recordInputs: true });
+  let elapsed = 0;
+  t.mock.method(openingClock, 'now', () => elapsed);
+  t.mock.method(openingClock, 'wait', async page => {
+    await page.waitForTimeout(900);
+    elapsed += 3600;
+  });
+  const result = await capture(new URL(`${origin}/delayed-stage`), root,
+    { profiles: { desktop: [960, 600] }, settleMs: 0, wheelReveal: true });
+  const proof = assessCoverage(result).profiles.desktop.wheelReveal;
+  assert.equal(proof.status, 'measured', proof.reason);
+  assert.equal(inputs.length, 2);
+  assert.equal(visits.length, 4);
+  const replay = structuredClone(result);
+  await verifyFixedFrames(replay, root);
+  assert.deepEqual(assessCoverage(replay), assessCoverage(result));
+  const entry = structuredClone(result.runs.desktop.entryAvailability);
+  const boundary = entry.samples.find(s => s.id > 0 && s.delta >= .15).id;
+  entry.recovery.maxAttempts = 2;
+  entry.recovery.attempts[0].sampleCount = boundary;
+  entry.recovery.attempts.push({ status: 'unresolved', selected: null, firstSample: boundary, sampleCount: entry.samples.length - boundary });
+  assert.equal(fixedSchedule(entry).limit, 15000);
+  for (const corrupt of [
+    trace => trace.trials[1].openingDifference = .1,
+    trace => trace.trials[1].openingMs += 500,
+    trace => trace.trials[1].before.ms = 1800,
+    trace => trace.trials[1].events[0].ms = trace.trials[1].before.endMs,
+    trace => trace.cost.elapsedMs = 30001,
+    trace => trace.version = 1,
+  ]) {
+    const stale = structuredClone(replay);
+    corrupt(stale.runs.desktop.fixedScene);
+    assert.equal(assessCoverage(stale).profiles.desktop.wheelReveal.status, 'unverified');
+  }
 });
 
 test('a stale but correctly hashed sidecar does not discard or upgrade compatible core evidence', async t => {
