@@ -153,9 +153,10 @@ design requires a separate explicit request.
 For a saved extraction, set `OUT` to that run. Require `manifest.json`.
 Run `coverage` again as [above](#extract-a-basic-prompt). Stop before export
 if no viewport is measured. With partial evidence, keep missing profiles
-explicit and use only measured profiles. Export to a new private `DESIGN`
-directory. Include `--packets` and `--responses` together for approved
-specialist findings.
+explicit and use only measured profiles. Choose unused paths for `DESIGN`
+and `HANDOFF` under a private parent. Create only the parent. `export-spec`
+and `reuse` create their own output directories and reject existing ones.
+Include `--packets` and `--responses` together for approved specialist findings.
 
 ```sh
 node "$ENGINE/src/cli.mjs" export-spec "$OUT" --out "$DESIGN"
@@ -171,7 +172,7 @@ Set `STACK` to the requested or existing stack. Save the user's business
 requirements and explicit overrides in a separate UTF-8 file at `BRIEF`.
 Exclude reference links, source copy, private paths,
 and review criteria. Check the stack and asset names for the same information.
-Use a new private directory for `HANDOFF`. Repeat `--asset` for each
+Set `HANDOFF` to a path that does not exist. Repeat `--asset` for each
 approved business file or omit it if there are none.
 
 ```sh
