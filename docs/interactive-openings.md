@@ -72,8 +72,10 @@ Check `profiles.desktop.wheelReveal` in `coverage`. The active scene changes
 from Morning to Evening without document travel. The same change must remain
 measurable with moving particles. The inert scene, particles alone, and
 automatic color change must stay unverified. A dialog or a new document
-after input invalidates the result. A modal or opaque cover at arrival
-must prevent input.
+after input invalidates the result. The probe must block a reload before
+the server receives another document request. A modal or opaque cover at
+arrival must prevent input. The fixed trial treats large foreground images
+and gradients as potential covers even if hit tests reach the controls.
 
 The command also checks limited mode, `--full` alone, and an attempt to add
 wheel permission on resume. None may start a trial. A measured first transition

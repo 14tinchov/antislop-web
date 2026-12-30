@@ -221,7 +221,20 @@ async function fixedStage(page, identity, timeOrigin, monitor) {
 async function fixedTrial(page, role, trace, source, budget, out, measure) {
   const { identity, viewport } = trace;
   const key = randomUUID();
-  let navigations = 0, dialog = false;
+  let navigations = 0, dialog = false, requested = false, interrupted = false;
+  await page.context().route('**/*', async route => {
+    const request = route.request();
+    if (!request.isNavigationRequest()) return route.fallback();
+    if (requested || request.method() !== 'GET') {
+      interrupted = true;
+      return route.abort();
+    }
+    requested = true;
+    if (request.url().startsWith('file:')) return route.fallback();
+    const response = await route.fetch({ maxRedirects: 0, timeout: 8000 }).catch(() => null);
+    if (!response?.ok()) return route.abort();
+    return route.fulfill({ response });
+  });
   page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations++; });
   page.on('dialog', async value => { dialog = true; await value.dismiss().catch(() => {}); });
   await page.addInitScript(fixedMonitor, key);
@@ -236,7 +249,7 @@ async function fixedTrial(page, role, trace, source, budget, out, measure) {
   const timeOrigin = await page.evaluate(() => performance.timeOrigin);
   async function check(before) {
     const state = await fixedStage(page, identity, timeOrigin, monitor);
-    if (navigations !== 1 || dialog) throw new Refusal('Navigation or a dialog interrupted the opening.');
+    if (interrupted || navigations !== 1 || dialog) throw new Refusal('Navigation or a dialog interrupted the opening.');
     if (!same(state.geometry, trace.source.geometry) || (before && state.signature !== trace.source.signature))
       throw new Refusal('The fixed stage or exposed opening landmarks changed.');
     return state;
@@ -266,7 +279,10 @@ async function fixedTrial(page, role, trace, source, budget, out, measure) {
   await page.mouse.move(...viewport.map(n => Math.floor(n / 2)));
   const before = await sample('before', inputAtMs);
   const probe = role === 'idle' ? null : await wheelProbe(page, viewport, () => null, {
-    budget, positioned: true, beforeWheel: () => check(true),
+    budget, positioned: true, beforeWheel: async () => {
+      await monitor.evaluate((m, at) => m.wait(at), inputAtMs + 350);
+      await check(true);
+    },
   });
   const after = await sample('after', sampleAtMs);
   const timing = await monitor.evaluate(() => {

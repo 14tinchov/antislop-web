@@ -43,7 +43,8 @@ export function entryGeometry(fixedScene = false) {
     const intersection=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
     const color=s.backgroundColor.match(/^rgba?\(([^)]+)\)/)?.[1].split(',').map(Number);
     const alpha=color?.length===4?color[3]:color?.length===3?1:0;
-    return intersection>=area*.8&&alpha*Number(s.opacity)>=.6&&!exposed.some(control=>e.contains(control));
+    const paint = fixedScene && (s.backgroundImage !== 'none' || e.matches('img,video,canvas,svg')) ? 1 : alpha;
+    return intersection>=area*.8&&paint*Number(s.opacity)>=.6&&!exposed.some(control=>e.contains(control));
   }).length;
   const paintTransition=document.getAnimations().filter(animation=>{
     const e=animation.effect?.target;

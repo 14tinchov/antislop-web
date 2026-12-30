@@ -20,6 +20,10 @@ const particles = `<style>
 const pages = new Map([
   ['ordinary', content],
   ['active', active],
+  ['reload', active + `<script>addEventListener('wheel', () => location.reload());</script>`],
+  ['gradient', active + `<div id="veil" style="position:fixed;inset:0;pointer-events:none;
+    z-index:10;background:linear-gradient(white,white)"></div>
+    <script>addEventListener('wheel', () => document.querySelector('#veil').remove());</script>`],
   ['particles', active + particles],
   ['ambient', stage + content + particles],
   ['interrupted', active + `<script>
