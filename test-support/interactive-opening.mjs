@@ -43,6 +43,11 @@ const pages = new Map([
   ['particles', active + particles + texture(2) +
     '<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">Details</aside></div>'],
   ['opaque-tile', active + texture(128)],
+  ['delayed-stage', active + `<script>
+    const scene = document.querySelector('#stage');
+    scene.style.background = 'navy';
+    setTimeout(() => scene.style.background = 'skyblue', 2400);
+  </script>`],
   ['ambient', stage + content + particles],
   ['interrupted', active + `<script>
     addEventListener('wheel', () => {

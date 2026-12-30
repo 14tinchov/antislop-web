@@ -224,6 +224,29 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   assert.equal(visits.length, 4);
 });
 
+test('a late fixed opening uses the same settled scene on each visit and on replay', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'late-reveal-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { origin, inputs, visits } = await serveOpenings(t, { recordInputs: true });
+  let elapsed = 0;
+  t.mock.method(openingClock, 'now', () => elapsed);
+  t.mock.method(openingClock, 'wait', async page => {
+    await page.waitForTimeout(900);
+    elapsed += 3600;
+  });
+  const result = await capture(new URL(`${origin}/delayed-stage`), root,
+    { profiles: { desktop: [960, 600] }, settleMs: 0, wheelReveal: true });
+  const proof = assessCoverage(result).profiles.desktop.wheelReveal;
+  assert.equal(proof.status, 'measured', proof.reason);
+  assert.equal(inputs.length, 2);
+  assert.equal(visits.length, 4);
+  const replay = structuredClone(result);
+  await verifyFixedFrames(replay, root);
+  assert.deepEqual(assessCoverage(replay), assessCoverage(result));
+  replay.runs.desktop.fixedScene.trials[1].before.ms = 1800;
+  assert.equal(assessCoverage(replay).profiles.desktop.wheelReveal.status, 'unverified');
+});
+
 test('a stale but correctly hashed sidecar does not discard or upgrade compatible core evidence', async t => {
   const root = await mkdtemp(join(tmpdir(), 'reveal-resume-'));
   t.after(() => rm(root, { recursive: true, force: true }));
