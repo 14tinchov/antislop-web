@@ -17,7 +17,7 @@ const particles = `<style>
     border-radius: 50%; background: white; animation: float 2s linear infinite }
   @keyframes float { to { transform: translateX(90vw) } }
 </style>`;
-const texture = size => `<i style="position:absolute;inset:0;pointer-events:none"></i>
+const texture = size => `<i style="position:absolute;inset:0;pointer-events:none;background-size:154.88px"></i>
   <script>
     const tile = document.createElement('canvas');
     tile.width = tile.height = 128;
@@ -47,6 +47,7 @@ const pages = new Map([
     const scene = document.querySelector('#stage');
     scene.style.background = 'navy';
     setTimeout(() => scene.style.background = 'skyblue', 2400);
+    addEventListener('pointermove', () => document.querySelector('#info').remove());
   </script>`],
   ['ambient', stage + content + particles],
   ['interrupted', active + `<script>

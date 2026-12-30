@@ -233,7 +233,14 @@ To check whether a downward wheel gesture replaces a desktop opening panel
 without moving the document, add `--wheel-reveal` to `extract` and each
 `compare` command. Use this option only with permission for three additional
 desktop visits. One visit stays idle. Two receive the same wheel gesture.
-The probe shares a 15-second limit with the desktop wheel check.
+The probe normally has a 15-second limit. A fixed opening that changes
+late in the initial capture can take up to 30 seconds for the same three
+visits. Check `profiles.desktop.wheelReveal.cost` for the actual counts.
+
+For a fixed scene, the probe compares the same opening before each trial
+and checks for a repeated visual change beyond idle motion. This result
+describes the first response only. It does not establish a panel replacement
+or a complete journey.
 
 Read `profiles.desktop.wheelReveal` in `coverage`. Only a repeatable change
 to a visible central panel with a matching idle control reaches `reuse`.

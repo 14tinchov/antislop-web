@@ -9,6 +9,15 @@ export const fixedVisits = ['idle', 'wheel', 'repeat'];
 const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const fraction = value => Number.isFinite(value) && value >= 0 && value <= 1;
 
+const standard = { version: 1, opening: inputAtMs - 300, before: inputAtMs, wheel: inputAtMs + 350, after: sampleAtMs, limit: probeLimits.elapsedMs };
+
+export function fixedSchedule(entry) {
+  const pair = privateOpeningPair(entry);
+  if (!pair || !entry.samples.some(s => s?.id > 0 && s.delta >= .15 && s.after?.clock > inputAtMs)) return standard;
+  const before = Math.min(19_000, Math.ceil(pair[1].after.clock) + 3000);
+  return { version: 2, opening: before - 3000, before, wheel: before + 3000, after: before + 5800, limit: 30_000 };
+}
+
 export function sceneChange([[idle, rest], [first, action], [second, repeat]]) {
   const { width, height } = idle;
   const region = [Math.ceil(width * .25), Math.ceil(height * .15), Math.floor(width * .75), Math.floor(height * .85)];
@@ -36,19 +45,21 @@ function matchedFrame(frame, image, at) {
     Number.isFinite(frame.endMs) && frame.endMs >= frame.ms && frame.endMs - frame.ms <= 500;
 }
 
-function matchedVisit(visit, role, trace) {
+function matchedVisit(visit, role, trace, schedule) {
   const { before, after, events, probe } = visit ?? {};
   if (visit?.role !== role || !visit.id || !Number.isFinite(visit.timeOrigin) || visit.timeOrigin <= 0 ||
       !Number.isFinite(visit.readyMs) || visit.readyMs <= 0 || !Number.isFinite(visit.loadMs) ||
       visit.loadMs < visit.readyMs || visit.loadMs > before?.ms ||
-      !matchedFrame(before, `desktop-fixed-${role}-before.png`, inputAtMs) ||
-      !matchedFrame(after, `desktop-fixed-${role}-after.png`, sampleAtMs) ||
+      !matchedFrame(before, `desktop-fixed-${role}-before.png`, schedule.before) ||
+      !matchedFrame(after, `desktop-fixed-${role}-after.png`, schedule.after) ||
       before.signature !== trace.source.signature || !fraction(before.difference) || before.difference > .01 ||
       !Array.isArray(events) || visit.documentTravelPx !== 0 || after.endMs > trace.cost.elapsedMs) return false;
   if (role === 'idle') return events.length === 0 && !probe && before.signature === after.signature;
   const [event] = events;
   return events.length === 1 && event?.trusted === true && event.deltaY === 600 &&
-    Number.isFinite(event.ms) && event.ms >= before.endMs && event.ms < before.ms + 700 &&
+    (schedule.version === 1 || same(event.point, probe?.input?.point)) &&
+    Number.isFinite(event.ms) && event.ms >= before.endMs &&
+    (schedule.version === 1 ? event.ms < before.ms + 700 : Math.abs(event.ms - schedule.wheel) <= 300) &&
     probe?.status === 'sampled' && probe.event?.trusted === true && probe.input?.kind === 'wheel' &&
     probe.input.deltaY === event.deltaY && same(probe.input.point, trace.viewport.map(n => Math.floor(n / 2))) &&
     probe.context?.nestedMaxScrollY === null && probe.context.visibleScrollRegion === false &&
@@ -57,16 +68,24 @@ function matchedVisit(visit, role, trace) {
       (i ? s.ms > all[i - 1].ms : s.ms === 0));
 }
 
-export function fixedTrialGap(trace) {
+function matchedOpening(visit, idle, schedule) {
+  if (schedule.version === 1)
+    return Math.abs(visit.readyMs - idle.readyMs) <= 200 && Math.abs(visit.loadMs - idle.loadMs) <= 200;
+  return Number.isFinite(visit.openingMs) && visit.loadMs <= visit.openingMs &&
+    Math.abs(visit.openingMs - schedule.opening) <= 300 && Math.abs(visit.openingMs - idle.openingMs) <= 200 &&
+    fraction(visit.openingDifference) && visit.openingDifference <= .01;
+}
+
+export function fixedTrialGap(trace, entry) {
   const { cost, trials, change } = trace;
+  const schedule = trace.version === 1 ? standard : fixedSchedule(entry);
   if (cost?.contexts !== probeLimits.contexts || cost.forward !== 2 || cost.reverse !== 0 ||
-      !Number.isInteger(cost.elapsedMs) || cost.elapsedMs > probeLimits.elapsedMs)
+      trace.version !== schedule.version || !Number.isInteger(cost.elapsedMs) || cost.elapsedMs > schedule.limit)
     return 'The fixed opening trial did not fit the probe budget. Review the scope before retrying.';
   if (!Array.isArray(trials) || trials.length !== 3 ||
-      !fixedVisits.every((role, i) => matchedVisit(trials[i], role, trace)) ||
+      !fixedVisits.every((role, i) => matchedVisit(trials[i], role, trace, schedule)) ||
       new Set(trials.map(t => t.id)).size !== 3 ||
-      !trials.every(t => Math.abs(t.readyMs - trials[0].readyMs) <= 200 &&
-        Math.abs(t.loadMs - trials[0].loadMs) <= 200 && Math.abs(t.before.ms - trials[0].before.ms) <= 200 &&
+      !trials.every(t => matchedOpening(t, trials[0], schedule) && Math.abs(t.before.ms - trials[0].before.ms) <= 200 &&
         Math.abs(t.after.ms - trials[0].after.ms) <= 200) ||
       Math.abs(trials[1].events[0].ms - trials[2].events[0].ms) > 200)
     return 'The idle and wheel visits did not match.';
@@ -88,7 +107,7 @@ export function fixedSceneGap(run, viewport, evidence) {
       evidence.settings.deviceScaleFactor !== 1 || trace?.channel !== evidence.settings.channel ||
       trace?.browser !== evidence.browser || trace?.target !== evidence.target))
     return 'The desktop wheel grant or capture conditions do not match.';
-  if (trace?.status !== 'verified' || trace.version !== 1 || trace.profile !== 'desktop' ||
+  if (trace?.status !== 'verified' || trace.profile !== 'desktop' ||
       run.status !== 'captured' || !run.captureId || trace.captureId !== run.captureId ||
       run.consent?.status !== 'not-observed' || !same(run.scrollOffset, [0, 0]) ||
       !sample || entry.identity.profile !== 'desktop' || !same(trace.identity, entry.identity) ||
@@ -100,7 +119,7 @@ export function fixedSceneGap(run, viewport, evidence) {
       !run.samples.some(s => s.inViewport) || trace.measurement !== digest(JSON.stringify(run.samples)) ||
       run.checkpoints?.[0]?.screenshot !== 'desktop-fixed-repeat-before.png')
     return 'The fixed scene does not match the measured opening.';
-  return fixedTrialGap(trace);
+  return fixedTrialGap(trace, entry);
 }
 
 export async function verifyFixedFrames(evidence, directory) {

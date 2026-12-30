@@ -209,6 +209,8 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
     run => run.fixedScene.change.repeated = 0,
     run => run.fixedScene.change.idle = 1,
     run => run.fixedScene.cost.contexts++,
+    run => run.fixedScene.cost.elapsedMs = 15001,
+    run => run.fixedScene.version = 2,
   ]) {
     const stale = structuredClone(saved);
     corrupt(stale.runs.desktop);
@@ -243,8 +245,16 @@ test('a late fixed opening uses the same settled scene on each visit and on repl
   const replay = structuredClone(result);
   await verifyFixedFrames(replay, root);
   assert.deepEqual(assessCoverage(replay), assessCoverage(result));
-  replay.runs.desktop.fixedScene.trials[1].before.ms = 1800;
-  assert.equal(assessCoverage(replay).profiles.desktop.wheelReveal.status, 'unverified');
+  for (const corrupt of [
+    trace => trace.trials[1].before.ms = 1800,
+    trace => trace.trials[1].events[0].ms = trace.trials[1].before.endMs,
+    trace => trace.cost.elapsedMs = 30001,
+    trace => trace.version = 1,
+  ]) {
+    const stale = structuredClone(replay);
+    corrupt(stale.runs.desktop.fixedScene);
+    assert.equal(assessCoverage(stale).profiles.desktop.wheelReveal.status, 'unverified');
+  }
 });
 
 test('a stale but correctly hashed sidecar does not discard or upgrade compatible core evidence', async t => {

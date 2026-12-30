@@ -121,12 +121,12 @@ async function observePaint(page) {
   };
 }
 
-async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefore = false, positioned = false } = {}) {
+async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefore = false, positioned = false, directWheel = false } = {}) {
   const point = await page.evaluate(fallback => {
     const v = visualViewport;
     return (v ? [v.offsetLeft + v.width / 2, v.offsetTop + v.height / 2] : fallback.map(n => n / 2)).map(Math.floor);
   }, viewport);
-  if (kind === 'wheel' && !positioned) await page.mouse.move(...point);
+  if (kind === 'wheel' && !positioned && !directWheel) await page.mouse.move(...point);
   const beforeScreenshot = recordBefore ? await screenshot(`before-${kind}`) : null;
   const recorder = await page.evaluateHandle(({ point: [x, y], kind }) => {
     const events = [];
@@ -204,7 +204,7 @@ async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefor
     const context = await recorder.evaluate(probe => probe.context);
     const fixedCandidate = context.maxScrollY === 0 && (context.nestedMaxScrollY ?? 0) === 0 &&
       context.visibleScrollRegion === false;
-    const stopPaint = fixedCandidate ? await observePaint(page) : null;
+    const stopPaint = fixedCandidate && !directWheel ? await observePaint(page) : null;
     let before, input, paintStable;
     const samples = [];
     try {
@@ -220,7 +220,7 @@ async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefor
     const event = await recorder.evaluate(probe => probe.event());
     return {
       status: 'sampled', input, event, context,
-      ...(fixedCandidate && { paintStable }),
+      ...(stopPaint && { paintStable }),
       samples: [before, ...samples].map(({ ms, ...sample }) => ({ ms: ms - before.ms, ...sample })),
       ...(recordBefore && { beforeScreenshot }),
       screenshot: await screenshot(kind),
@@ -236,7 +236,16 @@ export function wheelProbe(page, viewport, screenshot, options) {
     const deltaY = 600;
     if (options?.beforeWheel) await options.beforeWheel();
     options?.budget?.take('forward');
-    await page.mouse.wheel(0, deltaY);
+    if (options?.directWheel) {
+      const session = await page.context().newCDPSession(page);
+      try {
+        await session.send('Input.dispatchMouseEvent', {
+          type: 'mouseWheel', x: point[0], y: point[1], deltaX: 0, deltaY,
+        });
+      } finally {
+        await session.detach();
+      }
+    } else await page.mouse.wheel(0, deltaY);
     return { kind: 'wheel', device: 'mouse', point, deltaY };
   }, options);
 }

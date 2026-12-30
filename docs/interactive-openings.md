@@ -67,6 +67,15 @@ Read the request list and input log for each case. The three ordinary profile
 visits use desktop, tablet, and mobile. Only `--wheel-reveal` permits three
 extra desktop visits. The idle visit receives no input. Each of the other
 two visits must receive one trusted wheel event. No visit may receive a click.
+The fixed trial sends the wheel at the center without first moving the
+pointer. This keeps hover effects out of the opening comparison.
+
+The usual probe budget is 15 seconds. If the recorded opening changes
+substantially after the early sample, the fixed trial schedules all three
+visits from the last stable sample, with a deadline for the opening check.
+It verifies the same landmarks before it measures the page, saves the frame
+and sends the wheel. This path allows up to 30 seconds with the same visit
+and input limits. An opening that cannot fit remains unverified.
 
 Check `profiles.desktop.wheelReveal` in `coverage`. The active scene changes
 from Morning to Evening without document travel. The same change must remain
@@ -76,6 +85,9 @@ after input invalidates the result. The probe must block a reload before
 the server receives another document request. A modal or opaque cover at
 arrival must prevent input. The fixed trial treats large foreground images
 and gradients as potential covers even if hit tests reach the controls.
+It can admit an empty decorative layer with a single repeating local blob
+image if at least 99.9% of its pixels are fully transparent. An unreadable
+image cannot qualify.
 The probe hides DOM text with a temporary highlight and then assigns a
 fresh color to the same text ranges. At least 16 pixels in one landmark
 must change when hidden and show that color when marked. This excludes
