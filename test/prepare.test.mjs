@@ -437,7 +437,23 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   sheet.data.fill(255);
   await writeFile(sheetPath, PNG.sync.write(sheet));
   await checkArt('changed-sheet', 'unverified');
+  const forged = structuredClone(manifest);
+  forged.roles.art.binding.sheetSha256 = createHash('sha256').update(await readFile(sheetPath)).digest('hex');
+  await writeFile(join(packets, 'packets.json'), JSON.stringify(forged));
+  await checkArt('rehashed-sheet', 'unverified');
+  await writeFile(join(packets, 'packets.json'), JSON.stringify(manifest));
   await writeFile(sheetPath, original);
+  const detailsPath = join(packets, manifest.roles.details.sheet);
+  const detailsSheet = await readFile(detailsPath);
+  await respond('details', [valid]);
+  await writeFile(detailsPath, changed);
+  await compose('substituted-details');
+  const audit = JSON.parse(await readFile(join(directory, 'substituted-details/audit.json')));
+  assert.equal(audit.roles.details.reason, 'packet-mismatch');
+  assert.equal(audit.roles.art.status, 'accepted');
+  assert.doesNotMatch(await readFile(join(directory, 'substituted-details/prompt.md'), 'utf8'), /Fine strokes/);
+  await writeFile(detailsPath, detailsSheet);
+  await respond('details', []);
   const sources = [...desktop.checkpoints, ...mobile.checkpoints];
   for (const frame of sources) await writeFile(join(directory, frame.screenshot), changed);
   await checkArt('changed-sources', 'unverified');
@@ -459,7 +475,7 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   ].map(change => change && { ...valid, detail: 'Rejected', ...change })]);
   await writeFile(join(directory, 'art.json'), '{');
   await respond('behavior', [valid], { role: 'art' });
-  await respond('structure', [{ ...valid, field: 'opening', confidence: 'observed', evidence: ['facts'], detail: 'Aligned groups' }]);
+  await respond('structure', [{ ...valid, field: 'opening', confidence: 'observed', evidence: ['desktop-initial', 'facts'], detail: 'Aligned groups' }]);
   const scroll = { ...valid, field: 'typographicExit', phase: 'scroll', detail: 'Text moves left' };
   await respond('openingScroll', [[a, b], [a, hold], [a, a]].map(evidence => ({ ...scroll, evidence })));
   await compose('mixed');
@@ -469,7 +485,7 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.equal(roles.behavior.reason, 'wrong-role');
   assert.equal(roles.typography.reason, 'missing-response');
   assert.deepEqual(roles.details.accepted, [valid]);
-  assert.deepEqual(roles.structure.accepted, [{ ...valid, field: 'opening', confidence: 'observed', evidence: ['facts'], detail: 'Aligned groups' }]);
+  assert.deepEqual(roles.structure.accepted, [{ ...valid, field: 'opening', confidence: 'observed', evidence: ['desktop-initial', 'facts'], detail: 'Aligned groups' }]);
   assert.deepEqual(roles.openingScroll.accepted, [{ ...scroll, evidence: [a, b] }]);
   assert.deepEqual(roles.details.rejected.map(row => row.reason), ['wrong-profile', 'unknown-citation', 'unknown-field',
     'potential-measurement-conflict', 'unsafe-detail', 'unsafe-detail', 'invalid-confidence', 'wrong-phase', 'invalid-schema']);

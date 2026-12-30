@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import pngjs from 'pngjs';
 import { runVisualAgent } from './agent-runner.mjs';
+import { loadFixedOpening } from './brief-agent-evidence.mjs';
 import { specialistFacts } from './specialist-facts.mjs';
 import { specialistPlanner } from './specialist-plan.mjs';
 import { accentColors, detailTraits, mediaTraits, subjectPoses } from './portable-spec.mjs';
@@ -17,6 +18,7 @@ import { navigationInstructions } from './editorial-state.mjs';
 const { PNG } = pngjs;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export const specialistVersion = 2;
+export const visualRoles = new Set(['art', 'structure', 'typography', 'details']);
 export const specialistConfidences = Object.freeze(['observed', 'inferred']);
 const views = ['desktop', 'tablet', 'mobile'];
 export const specialistModel = 'openai/gpt-6.2-sol-ultrafast';
@@ -101,9 +103,13 @@ export function validateSkills(skills) {
   }
 }
 
-async function decodeScenes(dir, names) {
+async function decodeScenes(dir, names, fixed) {
   const images = new Map(), omissions = [];
   for (const id of names) {
+    if (id === fixed?.id) {
+      images.set(id, fixed.png);
+      continue;
+    }
     const path = join(dir, `${id}.png`);
     let bytes;
     try {
@@ -188,7 +194,7 @@ function capturedScreens(capture) {
   const screens = new Set();
   const missing = new Set();
   for (const [profile, run] of Object.entries(capture.runs)) {
-    if (!views.includes(profile) || run.status !== 'captured') continue;
+    if (!views.includes(profile) || run.status !== 'captured' || run.fixedScene) continue;
     for (const checkpoint of run.checkpoints) {
       if (!checkpoint.screenshot) missing.add(`${profile}-${checkpoint.action}`);
     }
@@ -254,14 +260,17 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
   facts.typography = { profiles: Object.fromEntries(views.map(name =>
     [name, portableTypography(capture.runs[name])])) };
   const { screens, missing } = capturedScreens(capture);
+  const opening = await loadFixedOpening(capture, directory);
   const frames = hero?.frames ?? [];
   const packets = { version: specialistVersion, roles: {}, plan };
   for (const { id: role, instructions: question } of skills) {
     const { image, fields, compose = gridSheet, sceneOnly, heroPhase } = roles[role];
     const timeline = heroPhase ? frames.filter(frame => frame.phase === heroPhase ||
       (heroPhase === 'scroll' && frame.phase === 'hold')) : [];
-    const candidates = heroPhase ? timeline.map(frame => frame.id) : image.filter(id => screens.has(id));
-    const { images, omissions } = await decodeScenes(directory, candidates);
+    const visual = visualRoles.has(role);
+    const fixed = visual ? opening : null;
+    const candidates = heroPhase ? timeline.map(frame => frame.id) : image.filter(id => screens.has(id) || id === fixed?.id);
+    const { images, omissions } = await decodeScenes(directory, candidates, fixed);
     if (!heroPhase) for (const id of image) {
       if (missing.has(id) && !screens.has(id)) omissions.push({ id, reason: 'missing' });
     }
@@ -281,17 +290,17 @@ export async function prepareSpecialists({ capture, measured, directory, out, sk
       continue;
     }
     const sheet = `${role}.png`;
-    if (role === 'art') {
+    if (visual) {
       packet.binding = { sources: ids.map(id => {
         const { width, height, data } = images.get(id);
-        const frame = artFrame(capture, id);
+        const frame = role === 'art' && artFrame(capture, id);
         return { id, width, height, pixelsSha256: sha256(data), ...(frame && { frame }) };
       }) };
-      packet.pairSource = sha256(JSON.stringify(packet.binding.sources));
+      if (role === 'art') packet.pairSource = sha256(JSON.stringify(packet.binding.sources));
     }
-    if (out) {
+    if (out || packet.binding) {
       const bytes = PNG.sync.write(compose(ids.map(name => ({ name, image: images.get(name) }))));
-      await writeFile(join(out, sheet), bytes, { mode: 0o600 });
+      if (out) await writeFile(join(out, sheet), bytes, { mode: 0o600 });
       if (packet.binding) packet.binding.sheetSha256 = sha256(bytes);
     }
     const scenes = heroPhase ? sequence.map(frame => ({ ...frame, profile: 'desktop', viewport: desktop.viewport })) : ids.map(id => {
@@ -346,6 +355,10 @@ function roleInstructions(role, question, facts, ids, hostFields) {
       JSON.stringify({ version: specialistVersion, role, findings: [{ profile: 'desktop', field: fields[0], confidence: 'observed',
         detail: 'Qualitative visual description', evidence: heroPhase ? ['frame-id', 'another-frame-id'] : ['scene-id'], phase: heroPhase }] }),
       'One profile per finding. Omit unsupported findings instead of using null. An empty array means abstention.',
+      ...(role === 'structure' ? ['Use the mobile field only for the mobile profile.'] : []),
+      ...(visualRoles.has(role) ? [
+        'Describe only the named profile. Cite an image for every finding. For opening composition and visible occlusion, use observed and cite the initial image. Box intersections alone do not establish occlusion.',
+      ] : []),
       `Cite ${heroPhase ? `two to ${maxCitations} distinct ${heroPhase} frames` : `one to ${maxCitations} distinct ${sources}`} for that profile.`,
       `Use plain prose without numbers, commands or links, at most ${detailLimit} characters.`,
       ...(role === 'details' ? [

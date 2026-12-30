@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import pngjs from 'pngjs';
+import { verifyFixedFrames } from './fixed-scene.mjs';
 import { portableTypography } from './typography.mjs';
 
 const { PNG } = pngjs;
@@ -13,10 +14,27 @@ const pct = x => Number.isFinite(x) && x >= 0 && x <= 100 ? x : null;
 const pick = (x, values) => values.includes(x) ? x : null;
 const px = x => typeof x === 'string' && /^-?\d+(?:\.\d+)?px$/.test(x) ? n(Number(x.slice(0, -2))) : null;
 
+export async function loadFixedOpening(capture, directory) {
+  const run = capture.runs?.desktop;
+  if (!directory || run?.status !== 'captured' || !run.fixedScene ||
+      run.checkpoints?.length !== 1 || run.checkpoints[0]?.action !== 'initial') return null;
+  const bytes = await verifyFixedFrames({ ...capture, runs: { ...capture.runs } }, directory);
+  if (!bytes) return null;
+  const file = run.checkpoints[0].screenshot;
+  try {
+    const png = PNG.sync.read(bytes);
+    if (png.width !== run.viewport[0] || png.height !== run.viewport[1]) return null;
+    return { id: 'desktop-initial', file, png, profile: 'desktop', state: 'initial', timeMs: null, scrollY: 0 };
+  } catch {
+    return null;
+  }
+}
+
 export async function loadFrames(capture, directory) {
   return (await Promise.all(agentProfiles.flatMap(profile => {
     const run = capture.runs?.[profile];
     if (run?.status !== 'captured') return [];
+    if (run.fixedScene) return profile === 'desktop' ? [loadFixedOpening(capture, directory)] : [];
     return ['arrival', 'initial'].map(async state => {
       const source = state === 'arrival' ? run.arrival : run.checkpoints?.find(point => point.action === state);
       const id = `${profile}-${state}`, file = `${id}.png`;
