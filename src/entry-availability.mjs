@@ -39,7 +39,8 @@ export function entryGeometry(fixedScene = false) {
   const cover = covers.length;
   const paintedCover=[...document.querySelectorAll('body *')].filter(e=>{
     const s=getComputedStyle(e), r=e.getBoundingClientRect();
-    if(s.position!=='fixed'||s.pointerEvents!=='none'||!(Number(s.zIndex)>0)||!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
+    const layer = fixedScene ? ['fixed', 'absolute'].includes(s.position) : s.position === 'fixed' && Number(s.zIndex) > 0;
+    if (!layer || s.pointerEvents !== 'none' || !e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
     const intersection=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left))*Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
     const color=s.backgroundColor.match(/^rgba?\(([^)]+)\)/)?.[1].split(',').map(Number);
     const alpha=color?.length===4?color[3]:color?.length===3?1:0;
