@@ -234,6 +234,13 @@ should visit only the two missing profiles. A fresh comparison must run
 its own trials. The mixed case replaces a desktop frame and checks that
 the tablet measurements still reach `reuse`.
 
+Pass a second installed package directory to create a checkpoint with
+the earlier CLI. The current CLI must preserve its original desktop visit.
+
+```sh
+node --test-name-pattern='^legacy captured opening$' scripts/journey-matrix/wheel-entry.mjs "$package" "$basePackage"
+```
+
 ## Check a fixed opening panel with the installed CLI
 
 Install the checkout dependencies and Chromium as above. Pass the installed

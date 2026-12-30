@@ -141,6 +141,18 @@ async function resume(t, fixture, dir, flags, original) {
 
 describe('fixed opening', () => {
   test.after(async () => assert.ok(!(await readdir(root)).includes('opencode.called'), 'unexpected model call'));
+  if (process.argv[3]) test('legacy captured opening', async t => {
+    const fixture = await serveOpenings(t, { recordInputs: true });
+    const dir = join(root, 'legacy');
+    const flags = ['--wheel-reveal'];
+    const base = resolve(process.argv[3], 'src/cli.mjs');
+    await partial(exec(process.execPath, [base, 'extract', `${fixture.origin}/active`, ...flags, '--out', dir], { cwd: root }));
+    const { profiles } = await json(dir, 'manifest.json');
+    assert.equal(profiles.desktop.eligible, true);
+    assert.equal(profiles.desktop.fixedOpeningAttemptId, undefined);
+    checkVisits(fixture, 'active', 6, 2);
+    await resume(t, fixture, dir, flags, (await json(dir, 'desktop-run.json')).run);
+  });
   for (const [name, route, flags] of cases) test(name, async t => {
     const fixture = await serveOpenings(t, { recordInputs: true });
     const { origin, visits, inputs } = fixture;

@@ -317,6 +317,17 @@ test('resume carries only the verified fixed opening across interrupted checkpoi
     const options = { wheelReveal: true, ...flags };
     let source = join(root, mode);
     const first = await fixedCheckpoint(source, target, options);
+    if (mode !== 'ordered') {
+      const file = join(source, 'manifest.json');
+      const legacy = JSON.parse(await readFile(file));
+      delete legacy.profiles.desktop.fixedOpeningAttemptId;
+      legacy.profiles.desktop.provenance = 'reused';
+      await writeFile(file, JSON.stringify(legacy));
+      const ambiguous = await startAttempt(target, join(root, `ambiguous-${mode}`), options, source);
+      assert.equal(await ambiguous.restore('desktop'), null);
+      legacy.profiles.desktop.provenance = 'captured';
+      await writeFile(file, JSON.stringify(legacy));
+    }
     for (const pass of [1, 2]) {
       const out = join(root, `${mode}-${pass}`);
       const next = await startAttempt(target, out, options, source);

@@ -321,7 +321,9 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
 
   async function restore(name) {
     const row = previous?.profiles[name];
-    if (row?.status !== 'captured' || (!row.eligible && !row.fixedOpeningAttemptId)) return null;
+    if (row?.status !== 'captured') return null;
+    const originalWheel = name === 'desktop' && row.provenance === 'captured' && previous.options.wheelReveal;
+    if (!row.eligible && !row.fixedOpeningAttemptId && !originalWheel) return null;
     const settings = profileSettings(name, options);
     if (!isDeepStrictEqual(settings, profileSettings(name, previous.options))) return null;
     const runFile = `${name}-run.json`;
@@ -331,11 +333,15 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     const { run, files } = snapshot;
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
         !isDeepStrictEqual(snapshot.settings, settings)) return null;
+    const restored = { ...row, provenance: 'reused' };
     if (run.fixedScene || row.fixedOpeningAttemptId) {
-      if (row.provenance === 'captured' && row.fixedOpeningAttemptId !== previous.attemptId) return null;
-      if (!matchesFixedOpening(snapshot, manifest, row.artifacts, row.fixedOpeningAttemptId)) return null;
+      if (row.provenance === 'captured') {
+        restored.fixedOpeningAttemptId ??= previous.attemptId;
+        if (restored.fixedOpeningAttemptId !== previous.attemptId) return null;
+      }
+      if (!matchesFixedOpening(snapshot, manifest, row.artifacts, restored.fixedOpeningAttemptId)) return null;
       rejectVideo(snapshot, settings.motionVideo ? new Map([[snapshot.settings, ['motionVideo']]]) : undefined);
-    } else if (compatible && !compatible(name, snapshot, settings)) return null;
+    } else if (!row.eligible || (compatible && !compatible(name, snapshot, settings))) return null;
     if (row.eligible && captureGaps(name, run, options).length) return null;
     if (settings.motionVideo) {
       if (!Array.isArray(files) || !isDeepStrictEqual(files.filter(file => videoFile.test(file)).sort(), videoFiles(name, run).sort()) ||
@@ -364,7 +370,7 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
       }
     }
     for (const [file, data] of copies) await writeFile(join(out, file), data, privateFile);
-    manifest.profiles[name] = { ...row, artifacts, provenance: 'reused' };
+    manifest.profiles[name] = { ...restored, artifacts };
     await save();
     return run;
   }
