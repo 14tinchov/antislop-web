@@ -221,7 +221,7 @@ async function fixedStage(page, identity, timeOrigin, monitor) {
 async function checkLandmarkPaint(page, png, landmarks) {
   const hidden = PNG.sync.read(await page.screenshot({
     timeout: 1800,
-    style: 'h1,button,a[href],input,select,textarea,[role=button] {transition:none!important;opacity:0!important}',
+    style: 'h1,button,a[href],input,select,textarea,[role=button] {-webkit-text-fill-color:transparent!important}',
   }));
   const visible = landmarks.some(([, [x, y, w, h]]) => {
     const region = [Math.max(0, x), Math.max(0, y), Math.min(png.width, x + w), Math.min(png.height, y + h)];
