@@ -229,19 +229,28 @@ async function checkLandmarkPaint(page, png, landmarks) {
     }
     CSS.highlights.set(key, text);
   }, key);
-  let hidden;
+  const color = key.slice(-6);
+  const marker = Buffer.from(color, 'hex');
+  const render = async fill => PNG.sync.read(await page.screenshot({
+    timeout: 1800, style: `::highlight(${key}) {color:${fill}!important}`,
+  }));
   try {
-    hidden = PNG.sync.read(await page.screenshot({
-      timeout: 1800, style: `::highlight(${key}) {color:transparent!important}`,
-    }));
+    const hidden = await render('transparent');
+    const marked = await render(`#${color}`);
+    for (const [, [x, y, w, h]] of landmarks) {
+      const left = Math.max(0, x), right = Math.min(png.width, x + w);
+      const top = Math.max(0, y), bottom = Math.min(png.height, y + h);
+      let painted = 0;
+      for (let row = top; row < bottom; row++) for (let col = left; col < right; col++) {
+        const i = (row * png.width + col) * 4;
+        if (marked.data[i] !== marker[0] || marked.data[i + 1] !== marker[1] || marked.data[i + 2] !== marker[2]) continue;
+        if (marker.some((_, c) => Math.abs(png.data[i + c] - hidden.data[i + c]) > 18) && ++painted >= 16) return;
+      }
+    }
+    throw new Refusal('No exposed landmark contributed visible paint.');
   } finally {
     await page.evaluate(key => CSS.highlights.delete(key), key);
   }
-  const visible = landmarks.some(([, [x, y, w, h]]) => {
-    const region = [Math.max(0, x), Math.max(0, y), Math.min(png.width, x + w), Math.min(png.height, y + h)];
-    return paintedFraction(png, hidden, region) >= .02;
-  });
-  if (!visible) throw new Refusal('No exposed landmark contributed visible paint.');
 }
 
 async function fixedTrial(page, role, trace, source, budget, out, measure) {

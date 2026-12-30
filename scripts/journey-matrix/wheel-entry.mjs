@@ -18,7 +18,7 @@ const cases = [
   ['limited', 'active', []],
   ['full', 'active', ['--full']],
   ...['active', 'inert', 'particles', 'ambient', 'drift', 'dialog', 'opaque',
-    'gradient-auto', 'gradient-0', 'gradient-10', 'pseudo-body', 'pseudo-button', 'pseudo-loading',
+    'gradient-auto', 'gradient-0', 'gradient-10', 'pseudo-body', 'pseudo-button', 'pseudo-loading', 'pseudo-animated',
     'interrupted', 'replaced', 'reload']
     .map(route => [route, route, ['--wheel-reveal']]),
 ];

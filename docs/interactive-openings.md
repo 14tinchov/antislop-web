@@ -76,9 +76,10 @@ after input invalidates the result. The probe must block a reload before
 the server receives another document request. A modal or opaque cover at
 arrival must prevent input. The fixed trial treats large foreground images
 and gradients as potential covers even if hit tests reach the controls.
-It also compares each scene with a screenshot that hides only landmark text.
-At least one landmark must show a change in its region. Hiding the entire
-button would also hide the opaque overlay in `pseudo-button`.
+The probe hides DOM text with a temporary highlight and then assigns a
+fresh color to the same text ranges. At least 16 pixels in one landmark
+must change when hidden and show that color when marked. This excludes
+motion behind the text and generated text on an opaque loader.
 
 The command also checks limited mode, `--full` alone, and an attempt to add
 wheel permission on resume. None may start a trial. A measured first transition

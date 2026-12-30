@@ -21,10 +21,13 @@ const pages = new Map([
   ['ordinary', content],
   ['active', active],
   ['reload', active + `<script>addEventListener('wheel', () => location.reload());</script>`],
-  ...['body', 'button', 'loading'].map(owner => [`pseudo-${owner}`, active + `<style id="veil">
-    ${owner === 'loading' ? 'button' : owner}::after {content:"${owner === 'loading' ? 'Loading...' : ''}";
+  ...['body', 'button', 'loading', 'animated'].map(owner => [`pseudo-${owner}`, active + `<style id="veil">
+    ${owner === 'body' ? 'body' : 'button'}::after {content:"${['loading', 'animated'].includes(owner) ? 'Loading...' : ''}";
     font-size:36px;position:fixed;inset:0;pointer-events:none;
-    z-index:10;background:linear-gradient(white,white)}</style>
+    z-index:10;background:linear-gradient(white,white)}
+    ${owner === 'animated' ? `button::after {background:white repeating-linear-gradient(120deg,#aaa 0px 10px,#555 10px 20px)
+      0 40px / 100px 15px no-repeat;animation:load 1.1s infinite linear}
+      @keyframes load {to {background-position:90px 40px}}` : ''}</style>
     <script>addEventListener('wheel', () => document.querySelector('#veil').remove());</script>`]),
   ...['auto', '0', '10'].map(z => [`gradient-${z}`, active + `<div id="veil" style="position:fixed;inset:0;
     pointer-events:none;z-index:${z};background:linear-gradient(white,white)"></div>
