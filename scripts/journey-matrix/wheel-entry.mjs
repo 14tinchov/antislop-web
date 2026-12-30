@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { promisify } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 import { serveOpenings } from '../../test-support/interactive-opening.mjs';
 import { workspace } from './packages.mjs';
@@ -23,7 +24,7 @@ const cases = [
     .map(route => [route, route, ['--wheel-reveal']]),
 ];
 
-describe('fixed opening', { concurrency: 2 }, () => {
+describe('fixed opening', () => {
   for (const [name, route, flags] of cases) test(name, async t => {
     const { origin, visits, inputs } = await serveOpenings(t, { recordInputs: true });
     const dir = join(root, name);
@@ -33,6 +34,11 @@ describe('fixed opening', { concurrency: 2 }, () => {
     const { desktop, tablet, mobile } = JSON.parse((await run(process.execPath, [cli, 'coverage', dir])).stdout).profiles;
     const proof = desktop.wheelReveal;
     t.diagnostic(JSON.stringify({ visits, inputs, proof }));
+    if (proof.cost?.contexts) {
+      const { runs } = JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
+      t.diagnostic(JSON.stringify(runs.desktop.fixedScene.trials.map(({ role, readyMs, loadMs, before, after, events }) =>
+        ({ role, readyMs, loadMs, before: before.ms, input: events[0]?.ms, after: after.ms }))));
+    }
     assert.equal(visits.length, requests, 'offline coverage');
     const blocked = ['limited', 'full', 'dialog', 'opaque'].includes(name) || /^(gradient|pseudo)-/.test(name);
     assert.equal(requests, blocked ? 3 : 6);
@@ -62,6 +68,7 @@ describe('fixed opening', { concurrency: 2 }, () => {
     } else {
       assert.notEqual(proof.status, 'measured');
       assert.ok(proof.reason);
+      if (name === 'inert') assert.match(proof.reason, /No repeatable local change/);
       assert.equal(desktop.opening.status, 'unverified');
     }
     if (name === 'limited') {
