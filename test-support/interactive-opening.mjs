@@ -17,6 +17,14 @@ const particles = `<style>
     border-radius: 50%; background: white; animation: float 2s linear infinite }
   @keyframes float { to { transform: translateX(90vw) } }
 </style>`;
+const texture = size => `<i style="position:absolute;inset:0;pointer-events:none"></i>
+  <script>
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 128;
+    tile.getContext('2d').fillRect(0, 0, ${size}, ${size});
+    tile.toBlob(blob => document.querySelector('i').style.backgroundImage =
+      'url(' + URL.createObjectURL(blob) + ')');
+  </script>`;
 const pages = new Map([
   ['ordinary', content],
   ['active', active],
@@ -32,7 +40,9 @@ const pages = new Map([
   ...['auto', '0', '10'].map(z => [`gradient-${z}`, active + `<div id="veil" style="position:fixed;inset:0;
     pointer-events:none;z-index:${z};background:linear-gradient(white,white)"></div>
     <script>addEventListener('wheel', () => document.querySelector('#veil').remove());</script>`]),
-  ['particles', active + particles],
+  ['particles', active + particles + texture(2) +
+    '<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">Details</aside></div>'],
+  ['opaque-tile', active + texture(128)],
   ['ambient', stage + content + particles],
   ['interrupted', active + `<script>
     addEventListener('wheel', () => {

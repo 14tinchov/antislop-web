@@ -173,6 +173,10 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   t.mock.method(openingClock, 'now', () => elapsed);
   t.mock.method(openingClock, 'wait', () => { elapsed += 6000; });
   const options = { profiles: { desktop: [960, 600] }, settleMs: 0, wheelReveal: true };
+  const blocked = await capture(new URL(`${origin}/opaque-tile`), root, options);
+  assert.equal(assessCoverage(blocked).profiles.desktop.wheelReveal.status, 'unverified');
+  assert.deepEqual(inputs, []);
+  assert.deepEqual(visits.splice(0), ['/opaque-tile']);
   const active = await capture(new URL(`${origin}/particles`), root, options);
   const { desktop } = assessCoverage(active).profiles;
   assert.equal(desktop.wheelReveal.status, 'measured', desktop.wheelReveal.reason);
