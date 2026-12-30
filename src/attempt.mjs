@@ -8,6 +8,7 @@ import { browserChannel, defaultProfiles } from './capture.mjs';
 import { compatibleCheckpoint, documentFailure, filterUnverifiedJourneys, rejectVideo, validateResume, videoGap } from './capture-scope.mjs';
 import { mobileOpeningGap, openingGap } from './coverage.mjs';
 import { privateOpeningPair, visualDelta } from './entry-availability.mjs';
+import { fixedSceneGap } from './fixed-scene.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput } from './scene-input.mjs';
 import { readRegular, validRecordingFile, videoFile, videoFiles } from './video-evidence.mjs';
@@ -89,6 +90,8 @@ function validate(manifest, target, requested) {
   }
   for (const [name, row] of Object.entries(manifest.profiles)) {
     if (!names.includes(name) || !['failed', 'captured'].includes(row?.status) || typeof row.eligible !== 'boolean' ||
+        (row.fixedOpeningAttemptId !== undefined && (name !== 'desktop' || row.status !== 'captured' ||
+          typeof row.fixedOpeningAttemptId !== 'string' || !row.fixedOpeningAttemptId)) ||
         !['captured', 'reused'].includes(row.provenance) || typeof row.browser !== 'string' || !row.browser ||
         !isDeepStrictEqual(row.viewport, options.profiles[name]) || !record(row.artifacts) ||
         !Object.entries(row.artifacts).every(([file, value]) => profileFile(name, file) && digest(value))) {
@@ -105,6 +108,18 @@ function profileSettings(name, options) {
   if (name === 'mobile' && options.mobileOpening) keys.push('mobileOpening');
   if (name === 'desktop' && options.pointerFollow) keys.push('pointerFollow');
   return { viewport: options.profiles[name], ...Object.fromEntries(keys.map(key => [key, options[key]])) };
+}
+
+function matchesFixedOpening({ name, run, browser, files }, { target, options }, artifacts, attemptId) {
+  if (name !== 'desktop' || !attemptId || run.entryAvailability?.identity?.attemptId !== attemptId ||
+      documentFailure(run.documentNavigation) || !Array.isArray(files)) return false;
+  const trace = run.orderedScroll;
+  if (options.fullScroll ? trace?.status !== 'unavailable' || trace.termination !== 'error' : trace) return false;
+  const settings = { ...options, deviceScaleFactor: 1 };
+  if (fixedSceneGap(run, options.profiles.desktop, { target, settings, browser, runs: { desktop: run } })) return false;
+  const { source, trials } = run.fixedScene;
+  return [source, ...trials.flatMap(t => [t.before, t.after])].every(({ image, paint }) =>
+    files.includes(image) && artifacts[image]?.sha256 === paint);
 }
 
 async function reviewOpening(directory, name, evidence, manifest) {
@@ -258,6 +273,11 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     settleMs: requested.settleMs ?? previous?.options.settleMs ?? 2900,
     screenshotTimeoutMs: requested.screenshotTimeoutMs ?? previous?.options.screenshotTimeoutMs ?? 8000 };
   if (previous?.options.openingAttempts !== undefined) options.openingAttempts ??= 1;
+  if (previous?.profiles.desktop?.fixedOpeningAttemptId) {
+    if (!options.wheelReveal) throw new Error('Repeat --wheel-reveal to resume a confirmed desktop opening.');
+    if (!isDeepStrictEqual(profileSettings('desktop', options), profileSettings('desktop', previous.options)))
+      throw new Error('--resume requires the same desktop settings for a confirmed opening.');
+  }
   const manifest = { version: 1, attemptId: randomUUID(), previousAttemptId: previous?.attemptId ?? null,
     target, options, state: 'capturing', profiles: {}, derived: {} };
   await mkdir(dirname(resolve(out)), { recursive: true });
@@ -274,9 +294,10 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     const viewport = options.profiles[name];
     const files = (await readdir(out)).filter(file => profileFile(name, file));
     const runFile = `${name}-run.json`;
-    const snapshot = JSON.stringify({ name, target, settings: profileSettings(name, options), browser, files, run });
-    await writeFile(join(out, runFile), snapshot, privateFile);
-    const artifacts = { [runFile]: { sha256: hash(snapshot) } };
+    const snapshot = { name, target, settings: profileSettings(name, options), browser, files, run };
+    const encoded = JSON.stringify(snapshot);
+    await writeFile(join(out, runFile), encoded, privateFile);
+    const artifacts = { [runFile]: { sha256: hash(encoded) } };
     let eligible = captureGaps(name, run, options).length === 0;
     if (eligible && options.motionVideo && name !== 'tablet') {
       eligible = isDeepStrictEqual(files.filter(file => videoFile.test(file)).sort(), videoFiles(name, run).sort());
@@ -291,14 +312,16 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
       await writeFile(join(out, revealFile), data, privateFile);
       artifacts[revealFile] = { sha256: hash(data) };
     }
-    manifest.profiles[name] = { status: run.status, eligible,
+    const fixed = run.fixedScene && matchesFixedOpening(snapshot, manifest, artifacts, manifest.attemptId);
+    if (run.fixedScene && !fixed) eligible = false;
+    manifest.profiles[name] = { status: run.status, eligible, ...(fixed && { fixedOpeningAttemptId: manifest.attemptId }),
       provenance: 'captured', viewport, browser, artifacts };
     await save();
   }
 
   async function restore(name) {
     const row = previous?.profiles[name];
-    if (!row?.eligible || row.status !== 'captured') return null;
+    if (row?.status !== 'captured' || (!row.eligible && !row.fixedOpeningAttemptId)) return null;
     const settings = profileSettings(name, options);
     if (!isDeepStrictEqual(settings, profileSettings(name, previous.options))) return null;
     const runFile = `${name}-run.json`;
@@ -306,10 +329,14 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     if (!bytes) return null;
     const snapshot = JSON.parse(bytes);
     const { run, files } = snapshot;
-    if (run.fixedScene && !options.wheelReveal) return null;
-    if (compatible && !compatible(name, snapshot, settings)) return null;
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
-        !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
+        !isDeepStrictEqual(snapshot.settings, settings)) return null;
+    if (run.fixedScene || row.fixedOpeningAttemptId) {
+      if (row.provenance === 'captured' && row.fixedOpeningAttemptId !== previous.attemptId) return null;
+      if (!matchesFixedOpening(snapshot, manifest, row.artifacts, row.fixedOpeningAttemptId)) return null;
+      rejectVideo(snapshot, settings.motionVideo ? new Map([[snapshot.settings, ['motionVideo']]]) : undefined);
+    } else if (compatible && !compatible(name, snapshot, settings)) return null;
+    if (row.eligible && captureGaps(name, run, options).length) return null;
     if (settings.motionVideo) {
       if (!Array.isArray(files) || !isDeepStrictEqual(files.filter(file => videoFile.test(file)).sort(), videoFiles(name, run).sort()) ||
           !isDeepStrictEqual([...files, runFile].sort(), Object.keys(row.artifacts).filter(file => file !== revealFile).sort())) return null;
@@ -375,7 +402,6 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     return diagnosis;
   }
 
-  const allowFixedTrial = !previous || isDeepStrictEqual(profileSettings('desktop', options), profileSettings('desktop', previous.options));
-  return { attemptId: manifest.attemptId, options, allowFixedTrial, restore, checkpoint, finish,
+  return { attemptId: manifest.attemptId, options, allowFixedTrial: !previous, restore, checkpoint, finish,
     get browser() { return manifest.profiles.desktop.browser; } };
 }

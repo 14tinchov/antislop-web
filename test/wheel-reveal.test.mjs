@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { startAttempt } from '../src/attempt.mjs';
+import { captureGaps, startAttempt } from '../src/attempt.mjs';
 import { capture } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { openingClock } from '../src/entry-availability.mjs';
@@ -205,6 +205,9 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   assert.ok(generationInput(ungranted).diagnosis);
   for (const corrupt of [
     run => run.fixedScene.captureId = 'stale',
+    run => run.wheel.beforeScreenshot = run.fixedScene.trials[1].before.image,
+    run => run.wheel.screenshot = run.fixedScene.trials[1].after.image,
+    run => run.wheel.event.trusted = false,
     run => run.samples[0].tag = 'other',
     run => run.fixedScene.source.sampleId++,
     run => run.fixedScene.trials[2].before.signature = 'e'.repeat(64),
@@ -268,6 +271,97 @@ test('a late fixed opening uses the same settled scene on each visit and on repl
     const stale = structuredClone(replay);
     corrupt(stale.runs.desktop.fixedScene);
     assert.equal(assessCoverage(stale).profiles.desktop.wheelReveal.status, 'unverified');
+  }
+});
+
+async function fixedCheckpoint(directory, target, options) {
+  const first = await startAttempt(target, directory, options, undefined, 'desktop=600x400');
+  const { wheelReveal, ...run } = evidence().runs.desktop;
+  const { viewport, captureId, samples } = run;
+  const identity = { attemptId: first.attemptId, profile: 'desktop', viewport, openingUrl: target, timeOrigin: 110 };
+  const frame = { url: target, timeOrigin: 110, viewport, scroll: [0, 0], ready: 'complete', paintTransition: 0,
+    blockingModal: false, cover: 1, paintedCover: 0, exposed: 1 };
+  run.finalUrl = target;
+  run.entryAvailability = { identity, status: 'unresolved', sawCover: true, selected: null,
+    samples: [0, 1].map(id => ({ id, image: `desktop-availability-${id}.png`, comparable: true, delta: 0,
+      phase: 'loading-candidate', before: { ...frame, clock: 100 + id }, after: { ...frame, clock: 100 + id } })),
+    recovery: { termination: 'exhausted', maxAttempts: 1,
+      attempts: [{ firstSample: 0, sampleCount: 2, status: 'unresolved', selected: null }] } };
+  const digest = data => createHash('sha256').update(data).digest('hex');
+  const trials = wheelReveal.trials.map(({ id, reset, before, after, events, probe }, i) => {
+    const role = ['idle', 'wheel', 'repeat'][i];
+    return { id, role, ...reset, before: { ...before, difference: 0, image: `desktop-fixed-${role}-before.png` },
+      after: { ...after, image: `desktop-fixed-${role}-after.png` }, events, probe, documentTravelPx: 0 };
+  });
+  const source = { sampleId: 1, image: 'desktop-availability-1.png', signature: trials[0].before.signature };
+  for (const item of [source, ...trials.flatMap(t => [t.before, t.after])]) {
+    item.paint = digest(item.image);
+    await writeFile(join(directory, item.image), item.image);
+  }
+  run.fixedScene = { version: 1, status: 'verified', profile: 'desktop', browser: 'test', channel: first.options.channel,
+    identity, viewport, captureId, target, trials, source, measurement: digest(JSON.stringify(samples)),
+    cost: wheelReveal.cost, change: { idle: 0, wheel: .5, repeat: .5, repeated: .5 } };
+  const { before, after, probe } = trials[2];
+  run.checkpoints = [{ action: 'initial', screenshot: before.image }];
+  run.wheel = { ...probe, beforeScreenshot: before.image, screenshot: after.image };
+  if (first.options.fullScroll) run.orderedScroll = { status: 'unavailable', termination: 'error', reason: 'Opening only' };
+  await first.checkpoint('desktop', run, 'test');
+  return first;
+}
+
+test('resume carries only the verified fixed opening across interrupted checkpoints without another trial', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'fixed-resume-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = 'https://test.invalid/';
+  for (const [mode, flags] of [['limited', {}], ['ordered', { fullScroll: true }], ['video', { motionVideo: true }]]) {
+    const options = { wheelReveal: true, ...flags };
+    let source = join(root, mode);
+    const first = await fixedCheckpoint(source, target, options);
+    for (const pass of [1, 2]) {
+      const out = join(root, `${mode}-${pass}`);
+      const next = await startAttempt(target, out, options, source);
+      const run = await next.restore('desktop');
+      assert.equal(run?.entryAvailability.identity.attemptId, first.attemptId, mode);
+      assert.equal(next.allowFixedTrial, false);
+      const row = JSON.parse(await readFile(join(out, 'manifest.json'))).profiles.desktop;
+      assert.equal(row.provenance, 'reused');
+      assert.equal(row.eligible, mode === 'limited');
+      const gaps = captureGaps('desktop', run, next.options);
+      assert.equal(gaps.some(gap => gap.includes('full scroll')), mode !== 'limited');
+      assert.equal(gaps.some(gap => gap.includes('video')), mode === 'video');
+      source = out;
+    }
+  }
+});
+
+test('fixed resume refuses incompatible scope and cannot replay stale frames or another visit', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'fixed-stale-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = 'https://test.invalid/', options = { wheelReveal: true };
+  const source = join(root, 'source');
+  await fixedCheckpoint(source, target, options);
+  await assert.rejects(startAttempt(target, join(root, 'missing-grant'), {}, source), /wheel-reveal/);
+  await assert.rejects(startAttempt(target, join(root, 'viewport'), options, source, 'desktop=610x400'), /desktop/);
+  const manifest = JSON.parse(await readFile(join(source, 'manifest.json')));
+  const snapshot = JSON.parse(await readFile(join(source, 'desktop-run.json')));
+  for (const [key, change] of [
+    ['visit', run => { run.fixedScene.identity.attemptId = run.entryAvailability.identity.attemptId = 'other'; }],
+    ['target', run => { run.fixedScene.target = 'https://other.invalid/'; }],
+    ['unexpected-journey', run => { run.orderedScroll = { status: 'captured' }; }],
+    ['frame', null],
+  ]) {
+    const copy = structuredClone(snapshot);
+    change?.(copy.run);
+    const files = { 'desktop-run.json': JSON.stringify(copy) };
+    if (!change) files['desktop-fixed-repeat-before.png'] = 'replaced';
+    for (const [file, bytes] of Object.entries(files)) {
+      await writeFile(join(source, file), bytes);
+      manifest.profiles.desktop.artifacts[file].sha256 = createHash('sha256').update(bytes).digest('hex');
+    }
+    await writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
+    const next = await startAttempt(target, join(root, key), options, source);
+    assert.equal(await next.restore('desktop'), null, key);
+    assert.equal(next.allowFixedTrial, false, key);
   }
 });
 

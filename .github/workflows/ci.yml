@@ -51,7 +51,7 @@ jobs:
         run: node scripts/journey-matrix/wheel-reveal.mjs "$package"
       - name: Check fixed openings and navigation limits
         if: matrix.check == 'wheel-entry'
-        run: node --test-name-pattern='active|inert|gradient-auto|pseudo-animated|reload' scripts/journey-matrix/wheel-entry.mjs "$package"
+        run: node --test-name-pattern='^(active|inert|active-video|gradient-auto|pseudo-animated|reload)$' scripts/journey-matrix/wheel-entry.mjs "$package"
       - name: Verify pointer response through the installed CLI
         if: matrix.check == 'pointer'
         run: node scripts/journey-matrix/pointer-follow.mjs "$package"

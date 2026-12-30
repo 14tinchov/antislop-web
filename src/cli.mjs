@@ -388,6 +388,9 @@ async function main() {
   const fullScroll = mode !== 'limited';
   const reference = referenceRequired
     ? await readEvidence(values.reference, command === 'compare' ? { motionVideo } : undefined) : null;
+  if (command === 'compare' && (values['wheel-reveal'] === true) !== (reference.settings?.wheelReveal === true)) {
+    throw new Error('Match --wheel-reveal to the reference before comparing.');
+  }
   if (command === 'compare' && (fullScroll !== (reference.settings?.fullScroll === true) ||
       motionVideo !== (reference.settings?.motionVideo === true))) {
     throw new Error(reference.settings?.fullScroll === true

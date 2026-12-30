@@ -28,6 +28,7 @@ const texture = size => `<i style="position:absolute;inset:0;pointer-events:none
 const pages = new Map([
   ['ordinary', content],
   ['active', active],
+  ['mixed-opening', active + '<style>@media (width: 768px) { #stage { display: none } }</style>'],
   ['reload', active + `<script>addEventListener('wheel', () => location.reload());</script>`],
   ...['body', 'button', 'loading', 'animated'].map(owner => [`pseudo-${owner}`, active + `<style id="veil">
     ${owner === 'body' ? 'body' : 'button'}::after {content:"${['loading', 'animated'].includes(owner) ? 'Loading...' : ''}";
