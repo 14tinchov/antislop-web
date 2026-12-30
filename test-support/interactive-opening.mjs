@@ -9,10 +9,29 @@ const evening = `function evening() {
   document.querySelector('h1').textContent = 'Evening';
 }`;
 
+const active = stage + content + `<script>${evening}
+  addEventListener('wheel', evening);
+</script>`;
+const particles = `<style>
+  #stage::after { content: ""; position: absolute; top: 60%; width: 8px; height: 8px;
+    border-radius: 50%; background: white; animation: float 2s linear infinite }
+  @keyframes float { to { transform: translateX(90vw) } }
+</style>`;
 const pages = new Map([
   ['ordinary', content],
-  ['active', stage + content + `<script>${evening}
-    addEventListener('wheel', evening);
+  ['active', active],
+  ['particles', active + particles],
+  ['ambient', stage + content + particles],
+  ['interrupted', active + `<script>
+    addEventListener('wheel', () => {
+      const dialog = document.body.appendChild(document.createElement('dialog'));
+      dialog.textContent = 'Choose an option';
+      dialog.showModal();
+    });
+  </script>`],
+  ['replaced', active + `<script>
+    addEventListener('wheel', () => location.replace(URL.createObjectURL(
+      new Blob([document.documentElement.outerHTML], {type: 'text/html'}))));
   </script>`],
   ['inert', stage + content],
   ['choice', stage + `<h1 id="heading">Morning</h1>
@@ -43,9 +62,14 @@ const pages = new Map([
   ['missing', content + '<img hidden src="/missing.png" alt="">'],
 ]);
 
-export async function serveOpenings(t) {
+export async function serveOpenings(t, { recordInputs = false } = {}) {
   const visits = [];
+  const inputs = [];
   const server = createServer(({ url }, res) => {
+    if (recordInputs && url.startsWith('/input/')) {
+      inputs.push(url.slice('/input/'.length));
+      return res.writeHead(204).end();
+    }
     const body = pages.get(url.slice(1));
     if (!body) return res.writeHead(url === '/favicon.ico' ? 204 : 404).end();
     visits.push(url);
@@ -63,10 +87,13 @@ export async function serveOpenings(t) {
         }
         @media (orientation: portrait) { #silent, #audio { display: block } }
       </style>
-      <body>${body}</body>`);
+      <body>${recordInputs ? `<script>
+        for (const type of ['click', 'wheel']) addEventListener(type, event =>
+          navigator.sendBeacon('/input/${visits.length}/' + innerWidth + '/' + type + '/' + event.isTrusted), true);
+      </script>` : ''}${body}</body>`);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
-  return { origin: `http://127.0.0.1:${server.address().port}`, visits };
+  return { origin: `http://127.0.0.1:${server.address().port}`, visits, inputs };
 }

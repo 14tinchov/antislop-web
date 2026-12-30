@@ -171,7 +171,7 @@ export function generationInput(evidence) {
     const run = runs[name];
     if (run?.status !== 'captured') continue;
     const viewport = requested ? requested[name] : run.viewport;
-    const gap = generationGap(run, viewport);
+    const gap = generationGap(run, viewport, evidence);
     if (gap) runs[name] = { status: 'failed', reason: gap };
   }
   const capture = { ...evidence, runs };

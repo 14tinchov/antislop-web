@@ -234,6 +234,7 @@ async function scrollProbe(page, viewport, screenshot, kind, send, { recordBefor
 export function wheelProbe(page, viewport, screenshot, options) {
   return scrollProbe(page, viewport, screenshot, 'wheel', async point => {
     const deltaY = 600;
+    if (options?.beforeWheel) await options.beforeWheel();
     options?.budget?.take('forward');
     await page.mouse.wheel(0, deltaY);
     return { kind: 'wheel', device: 'mouse', point, deltaY };

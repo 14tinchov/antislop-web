@@ -8,9 +8,8 @@ can count as cover. A heading and button beside that layer in the DOM do
 not exempt it. Both can be visible above it.
 
 `observeEntry` needs two stable comparisons without cover or a paint transition.
-If the opening stays unresolved, [capture](../src/capture.mjs) rejects the
-profile before the usual gesture measurements. Clearing `cover` would also
-admit the inert twin.
+By default, [capture](../src/capture.mjs) rejects unresolved profiles before
+the usual gesture measurements. Clearing `cover` would also admit the inert twin.
 
 In v0.0.3 the dialog received all 25 hits but its visible button made the
 observer return `available-candidate`. The current observer treats that
@@ -53,6 +52,32 @@ The test advances the observer clock and animation positions to compare
 the same moments. It does not measure wall time or exercise CLI permissions.
 The fixture disables overscroll so browser bounce cannot change the image
 at zero document travel.
+
+## Check the installed wheel permission
+
+Use the clean installation above. Run the following command from the checkout.
+The [check](../scripts/journey-matrix/wheel-entry.mjs) uses the installed CLI and a
+local server. It keeps each extraction in a separate private directory.
+
+```sh
+node scripts/journey-matrix/wheel-entry.mjs "$pkg"
+```
+
+Read the request list and input log for each case. The three ordinary profile
+visits use desktop, tablet, and mobile. Only `--wheel-reveal` permits three
+extra desktop visits. The idle visit receives no input. Each of the other
+two visits must receive one trusted wheel event. No visit may receive a click.
+
+Check `profiles.desktop.wheelReveal` in `coverage`. The active scene changes
+from Morning to Evening without document travel. The same change must remain
+measurable with moving particles. The inert scene, particles alone, and
+automatic color change must stay unverified. A dialog or a new document
+after input invalidates the result. A modal or opaque cover at arrival
+must prevent input.
+
+The command also checks limited mode, `--full` alone, and an attempt to add
+wheel permission on resume. None may start a trial. A measured first transition
+does not establish native scroll, a complete journey, or video coverage.
 
 ## Decision table
 

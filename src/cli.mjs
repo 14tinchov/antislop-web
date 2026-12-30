@@ -8,6 +8,7 @@ import { gzip, gunzip } from 'node:zlib';
 import { capture } from './capture.mjs';
 import { filterUnverifiedJourneys, validateProjection } from './capture-scope.mjs';
 import { captureGaps, privateOpeningReviews, profilesFor, screenshotDigests, startAttempt } from './attempt.mjs';
+import { verifyFixedFrames } from './fixed-scene.mjs';
 import { readRegular } from './video-evidence.mjs';
 import { compare, fingerprint, generationInput, portableBrief } from './style.mjs';
 
@@ -59,6 +60,7 @@ async function readEvidence(directory, permissions) {
 async function decodeEvidence(raw, directory, permissions) {
   const evidence = JSON.parse(await promisify(gunzip)(raw));
   if (evidence?.version !== 1 || !evidence.runs) throw new Error('Unsupported evidence version.');
+  await verifyFixedFrames(evidence, directory);
   return filterUnverifiedJourneys(evidence, directory, permissions);
 }
 

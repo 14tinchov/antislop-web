@@ -49,6 +49,9 @@ jobs:
       - name: Verify wheel reveals through the installed CLI
         if: matrix.check == 'wheel'
         run: node scripts/journey-matrix/wheel-reveal.mjs "$package"
+      - name: Compare active and inert fixed openings
+        if: matrix.check == 'wheel'
+        run: node --test-name-pattern='active|inert' scripts/journey-matrix/wheel-entry.mjs "$package"
       - name: Verify pointer response through the installed CLI
         if: matrix.check == 'pointer'
         run: node scripts/journey-matrix/pointer-follow.mjs "$package"

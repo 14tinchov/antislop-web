@@ -13,7 +13,7 @@ import { captureNarrativeVideo } from './narrative-recording.mjs';
 import { consentPanels, observeConsent, observeNamedNavigation } from './editorial-state.mjs';
 import { measureHeading } from './painted-text-contrast.mjs';
 import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
-import { captureWheelReveal, openingProbeBudget } from './wheel-reveal-probe.mjs';
+import { captureFixedScene, captureWheelReveal, openingProbeBudget } from './wheel-reveal-probe.mjs';
 import { capturePointerFollow } from './pointer-follow-probe.mjs';
 import { watchArtwork } from './artwork.mjs';
 
@@ -456,11 +456,14 @@ export async function capture(target, out, options = {}, attempt) {
         const openedAt = Date.now();
         const fontsReady = await settle(page);
         await page.waitForTimeout(Math.max(0, settleMs - (Date.now() - openedAt)));
+        const fixedTrial = name === 'desktop' && wheelReveal === true && attempt?.allowFixedTrial !== false;
+        let lastOpening;
         const save = async (sample, png) => {
           sample.image = `${name}-availability-${sample.id}.png`;
           await writeFile(join(out, sample.image), png);
+          if (fixedTrial) lastOpening = png;
         };
-        const checkOpening = !!attempt || openingAttempts !== undefined;
+        const checkOpening = !!attempt || openingAttempts !== undefined || fixedTrial;
         const incompatibleOpening = 'Opening URL, document, viewport or scroll position changed.';
         const compatible = sample => {
           sample.url = page.url();
@@ -490,6 +493,29 @@ export async function capture(target, out, options = {}, attempt) {
         await saveAvailability();
         opening = false;
         if (entryAvailability.status !== 'available-candidate') {
+          if (fixedTrial && entryAvailability.status === 'unresolved') {
+            const captureId = randomUUID();
+            const { fixedScene, measurement } = await captureFixedScene({
+              page, target, entry: entryAvailability, original: lastOpening, contextOptions, isolateLocal,
+              channel, captureId, out, measure: async tab => ({
+                ...await tab.evaluate(inspect), typography: await captureTypography(tab),
+                fontsReady: await tab.evaluate(() => document.fonts.status === 'loaded'),
+              }),
+            });
+            const common = { captureId, fixedScene, entryAvailability, checkpoints,
+              failures: [...failures], pageErrors: [...pageErrors], captureWarnings: [...captureWarnings] };
+            if (!measurement) {
+              runs[name] = { ...common, status: 'failed', reason: fixedScene.reason };
+              continue;
+            }
+            const { before, after, probe } = fixedScene.trials[2];
+            checkpoints.push({ action: 'initial', screenshot: before.image, changes: [] });
+            runs[name] = { ...common, ...measurement, status: 'captured', finalUrl: openingUrl,
+              consent: { status: 'not-observed' }, hover: { status: 'not-requested' }, assets: [...assets.values()],
+              wheel: { ...probe, beforeScreenshot: before.image, screenshot: after.image },
+              ...(fullScroll && { orderedScroll: { status: 'unavailable', termination: 'error', reason: 'Opening only' } }) };
+            continue;
+          }
           if (name === 'tablet' && openingAttempts === undefined && entryAvailability.status === 'unresolved') {
             const recovery = await probeViewportRecovery(page, { initial: entryAvailability, save: async (phase, sample, png) => {
               sample.image = `${name}-viewport-${phase}-${sample.id}.png`;

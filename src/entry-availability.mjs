@@ -1,6 +1,6 @@
 import { PNG } from 'pngjs';
 
-export function entryGeometry() {
+export function entryGeometry(fixedScene = false) {
   const area = innerWidth * innerHeight;
   const hits = new Map();
   const modalSelector = ':modal,[aria-modal="true" i]';
@@ -35,7 +35,8 @@ export function entryGeometry() {
         && section.innerText.trim().length > 0;
     });
   };
-  const cover = [...hits].filter(([e,count])=>count>=20&&!exposed.some(control=>e.contains(control))&&!narrativeCarrier(e)).length;
+  const covers = [...hits].filter(([e,count])=>count>=20&&!exposed.some(control=>e.contains(control))&&!narrativeCarrier(e));
+  const cover = covers.length;
   const paintedCover=[...document.querySelectorAll('body *')].filter(e=>{
     const s=getComputedStyle(e), r=e.getBoundingClientRect();
     if(s.position!=='fixed'||s.pointerEvents!=='none'||!(Number(s.zIndex)>0)||!e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;
@@ -52,7 +53,23 @@ export function entryGeometry() {
     if(!Number.isFinite(timing.endTime)||intersection<area*.65||!['absolute','fixed'].includes(s.position)||s.pointerEvents!=='none')return false;
     return animation.effect.getKeyframes().some(frame=>['opacity','visibility','clipPath','backgroundColor'].some(key=>key in frame));
   }).length;
-  return {blockingModal,paintedCover,paintTransition,clock:performance.now(),timeOrigin:performance.timeOrigin,viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],ready:document.readyState,cover,exposed:exposed.length,height:(document.scrollingElement??document.documentElement).scrollHeight};
+  const frame = {blockingModal,paintedCover,paintTransition,clock:performance.now(),timeOrigin:performance.timeOrigin,viewport:[innerWidth,innerHeight],scroll:[scrollX,scrollY],ready:document.readyState,cover,exposed:exposed.length,height:(document.scrollingElement??document.documentElement).scrollHeight};
+  if (fixedScene && cover === 1) {
+    const [[stage]] = covers;
+    const box = el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    };
+    frame.stage = {
+      box: box(stage), tag: stage.localName,
+      centered: stage.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2)),
+      desktop: matchMedia('(pointer:fine) and (hover:hover)').matches && navigator.maxTouchPoints === 0,
+      scale: visualViewport.scale,
+      landmarks: exposed.filter(el => !el.matches('main,[role=main]'))
+        .map(el => [el.localName, box(el), (el.innerText || el.ariaLabel || '').slice(0, 512)]),
+    };
+  }
+  return frame;
 }
 
 export function visualDelta(a,b) {

@@ -5,11 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { startAttempt } from '../src/attempt.mjs';
+import { capture } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
+import { openingClock } from '../src/entry-availability.mjs';
+import { sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
+import { generationInput } from '../src/style.mjs';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
 import { openingProbeBudget } from '../src/wheel-reveal-probe.mjs';
 import { classifyWheelReveal, portableReveal } from '../src/wheel-reveal.mjs';
+import { serveOpenings } from '../test-support/interactive-opening.mjs';
 
 function evidence(captureId = 'run') {
   const viewport = [600, 400];
@@ -144,6 +149,75 @@ test('discovery and confirmation cannot each spend a new probe budget', () => {
     assert.throws(() => budget.take(item), /budget exhausted/);
     assert.equal(budget.cost()[item], limit);
   }
+});
+
+test('equal amounts of paint in different places or different colors do not repeat the same change', () => {
+  const frame = (left, channel = 0) => {
+    const data = Buffer.alloc(40 * 20 * 4);
+    for (let y = 0; y < 20; y++) for (let x = left; x < left + 10; x++) data[(y * 40 + x) * 4 + channel] = 255;
+    return { width: 40, height: 20, data };
+  };
+  const base = frame(0), action = frame(10);
+  const compare = (repeat, idle = base) => sceneChange([[base, idle], [base, action], [base, repeat]]);
+  assert.equal(compare(action).repeated, .5);
+  assert.equal(compare(action, action).repeated, 0);
+  assert.equal(compare(frame(20)).repeated, 0);
+  assert.equal(compare(frame(10, 1)).repeated, 0);
+});
+
+test('a fixed opening needs its own repeated wheel evidence, not a panel replacement or an idle frame', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'fixed-reveal-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { origin, inputs, visits } = await serveOpenings(t, { recordInputs: true });
+  let elapsed = 0;
+  t.mock.method(openingClock, 'now', () => elapsed);
+  t.mock.method(openingClock, 'wait', () => { elapsed += 6000; });
+  const options = { profiles: { desktop: [960, 600] }, settleMs: 0, wheelReveal: true };
+  const active = await capture(new URL(`${origin}/particles`), root, options);
+  const { desktop } = assessCoverage(active).profiles;
+  assert.equal(desktop.wheelReveal.status, 'measured', desktop.wheelReveal.reason);
+  assert.equal(desktop.opening.status, 'measured');
+  assert.equal(desktop.wheelReveal.response, 'fixed-scene-changed');
+  assert.equal(desktop.wheelReveal.documentTravelPx, 0);
+  assert.equal(desktop.scroll.status, 'unverified');
+  assert.equal(classifyWheelReveal(active).trigger, 'unverified');
+  assert.equal(generationInput(active).measured.profiles.desktop.status, 'observed');
+  assert.equal(active.runs.desktop.samples.find(s => s.tag === 'h1').text, 'Morning');
+  assert.deepEqual(visits, Array(4).fill('/particles'));
+  assert.equal(inputs.length, 2);
+  assert.ok(inputs.every(input => input.endsWith('/960/wheel/true')));
+  const saved = JSON.parse(JSON.stringify(active));
+  await verifyFixedFrames(saved, root);
+  assert.deepEqual(assessCoverage(saved), assessCoverage(active));
+  const ungranted = structuredClone(saved);
+  delete ungranted.settings.wheelReveal;
+  assert.equal(assessCoverage(ungranted).profiles.desktop.opening.status, 'unverified');
+  assert.ok(generationInput(ungranted).diagnosis);
+  for (const corrupt of [
+    run => run.fixedScene.captureId = 'stale',
+    run => run.samples[0].tag = 'other',
+    run => run.fixedScene.source.sampleId++,
+    run => run.fixedScene.trials[2].before.signature = 'e'.repeat(64),
+    run => run.fixedScene.trials[1].events[0].trusted = false,
+    run => run.fixedScene.trials[1].probe.samples[2].scrollY = 1,
+    run => run.fixedScene.trials[0].events.push({ trusted: true }),
+    run => run.fixedScene.trials.pop(),
+    run => run.fixedScene.change.repeated = 0,
+    run => run.fixedScene.change.idle = 1,
+    run => run.fixedScene.cost.contexts++,
+  ]) {
+    const stale = structuredClone(saved);
+    corrupt(stale.runs.desktop);
+    const phases = assessCoverage(stale).profiles.desktop;
+    assert.equal(phases.opening.status, 'unverified', String(corrupt));
+    assert.equal(phases.wheelReveal.status, 'unverified', String(corrupt));
+    assert.ok(generationInput(stale).diagnosis, String(corrupt));
+  }
+  await writeFile(join(root, desktop.wheelReveal.after), await readFile(join(root, desktop.wheelReveal.before)));
+  await verifyFixedFrames(saved, root);
+  assert.equal(assessCoverage(saved).profiles.desktop.wheelReveal.status, 'unverified');
+  assert.ok(generationInput(saved).diagnosis);
+  assert.equal(visits.length, 4);
 });
 
 test('a stale but correctly hashed sidecar does not discard or upgrade compatible core evidence', async t => {
