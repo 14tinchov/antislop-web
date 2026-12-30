@@ -145,6 +145,8 @@ try {
   await assert.rejects(extract('expanded', '--resume', 'opt-out', '--full'), { code: 1 });
   await assert.rejects(run('compare', url, '--reference', 'reference', '--out', 'implicit-compare'), { code: 1 });
   await assert.rejects(run('compare', url, '--reference', 'full', '--out', 'implicit-full-compare'), { code: 1 });
+  await assert.rejects(run('compare', url, '--reference', 'limited', '--wheel-reveal', '--out', 'expanded-wheel'),
+    { code: 1, stderr: /Match --wheel-reveal/ });
   assert.equal(visits, before);
   for (const [reference, flag] of [['reference', '--motion-video'], ['full', '--full']]) {
     const candidate = `${reference}-candidate`;

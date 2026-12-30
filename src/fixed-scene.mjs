@@ -121,7 +121,12 @@ export function fixedSceneGap(run, viewport, evidence) {
       !run.samples.some(s => s.inViewport) || trace.measurement !== digest(JSON.stringify(run.samples)) ||
       run.checkpoints?.[0]?.screenshot !== 'desktop-fixed-repeat-before.png')
     return 'The fixed scene does not match the measured opening.';
-  return fixedTrialGap(trace, entry);
+  const gap = fixedTrialGap(trace, entry);
+  if (gap) return gap;
+  const { before, after, probe } = trace.trials[2];
+  if (!same(run.wheel, { ...probe, beforeScreenshot: before.image, screenshot: after.image }))
+    return 'The wheel response does not match the confirmation visit.';
+  return null;
 }
 
 export async function verifyFixedFrames(evidence, directory) {

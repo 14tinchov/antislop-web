@@ -218,6 +218,29 @@ The matrix rejects both blanket abstention and completion based on zero
 range. Measured wheel response does not establish journey completion.
 A static page and a gate beyond the observation window remain indistinguishable.
 
+## Check a fixed scene across capture modes
+
+```sh
+node scripts/journey-matrix/wheel-entry.mjs "$package"
+```
+
+Compare the active and inert routes. With `--wheel-reveal`, both receive
+two gestures across three extra desktop visits. Only the active route
+should export the initial layout. Neither route completes a scroll journey.
+The log includes request paths, input events, file sizes and trial timing.
+
+The interruption case stops the CLI after the desktop checkpoint. Resume
+should visit only the two missing profiles. A fresh comparison must run
+its own trials. The mixed case replaces a desktop frame and checks that
+the tablet measurements still reach `reuse`.
+
+Pass a second installed package directory to create a checkpoint with
+the earlier CLI. The current CLI must preserve its original desktop visit.
+
+```sh
+node --test-name-pattern='^legacy captured opening$' scripts/journey-matrix/wheel-entry.mjs "$package" "$basePackage"
+```
+
 ## Check a fixed opening panel with the installed CLI
 
 Install the checkout dependencies and Chromium as above. Pass the installed

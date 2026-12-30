@@ -240,7 +240,12 @@ visits. Check `profiles.desktop.wheelReveal.cost` for the actual counts.
 For a fixed scene, the probe compares the same opening before each trial
 and checks for a repeated visual change beyond idle motion. This result
 describes the first response only. It does not establish a panel replacement
-or a complete journey.
+or a complete journey. `export-spec` can still use the layout measured
+before the confirming gesture. Check `orderedScroll`, `motionVideo` and
+`narrativeVideo` separately in `coverage`.
+
+Match `--wheel-reveal` to the reference on each
+`compare` command. A mismatch stops the command before navigation.
 
 Read `profiles.desktop.wheelReveal` in `coverage`. Only a repeatable change
 to a visible central panel with a matching idle control reaches `reuse`.
@@ -353,6 +358,9 @@ The previous directory stays intact.
 To change only the mobile size, add `--viewport mobile=400x860` to the
 second command. If you used `--gesture-frames`, repeat it on resume.
 Repeat `--wheel-reveal` to keep compatible panel observations.
+For a confirmed fixed opening, a compatible resume reuses the desktop
+measurement without sending another wheel gesture. Missing traversal or
+video stays unverified. Other profiles may still need new visits.
 Missing or stale panel evidence leaves that observation unverified without
 invalidating the rest of the capture.
 Repeat `--mobile-opening` to reuse compatible mobile frames. If the original
