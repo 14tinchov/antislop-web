@@ -40,6 +40,7 @@ function omission(finding, role, packet, scenes) {
   if (!packet.fields.includes(field)) return 'unknown-field';
   if (!specialistConfidences.includes(confidence)) return 'invalid-confidence';
   if (!['desktop', 'mobile', 'tablet'].includes(profile)) return 'invalid-profile';
+  if (field === 'mobile' && profile !== 'mobile') return 'wrong-profile';
   if (phase !== limits.phase) return 'wrong-phase';
   if (!Array.isArray(evidence) || evidence.length < limits.minCitations || evidence.length > limits.maxCitations ||
       new Set(evidence).size !== evidence.length) return 'citation-count';

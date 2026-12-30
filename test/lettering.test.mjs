@@ -76,6 +76,8 @@ test('cited opening observations survive in their own prompt profile without exp
       cite('mobile', 'opening', 'Desktop heading behind the illustration'),
       { ...cite('desktop', 'opening', 'The illustration conceals the middle of the heading', ['facts']), confidence: 'inferred' },
       cite('desktop', 'opening', 'The phone layout stacks the heading above the illustration'),
+      cite('desktop', 'mobile', 'Borrowed portrait layout'),
+      cite('mobile', 'mobile', 'Artwork below the heading'),
     ],
     art: [cite('desktop', 'media', 'dominant'), cite('mobile', 'media', 'contained')],
     typography: [cite('desktop', 'classification', 'serif'), cite('mobile', 'classification', 'serif', ['desktop-initial'])],
@@ -93,16 +95,18 @@ test('cited opening observations survive in their own prompt profile without exp
     ['desktop', 'retained', 'unsupported'], ['mobile', 'retained', 'unsupported'],
     ['mobile', 'unsupported', 'rejected'], ['mobile', 'unsupported', 'rejected'],
     ['desktop', 'unsupported', 'rejected'], ['desktop', 'unsupported', 'rejected'],
+    ['desktop', 'unsupported', 'rejected'], ['mobile', 'retained', 'unsupported'],
   ]);
   assert.equal(roles.structure.trace.rows[0].claim, 'visible-occlusion');
   assert.equal(roles.structure.trace.rows[1].claim, undefined);
   assert.deepEqual(roles.structure.rejected.map(row => row.reason),
-    ['unverified-opening', 'wrong-profile', 'unverified-opening', 'wrong-profile']);
+    ['unverified-opening', 'wrong-profile', 'unverified-opening', 'wrong-profile', 'wrong-profile']);
   assert.deepEqual(roles.typography.trace.rows.map(row => row.prompt), ['retained', 'unsupported']);
   assert.deepEqual(roles.details.trace.rows.map(row => row.prompt), ['retained', 'retained', 'unsupported']);
   assert.deepEqual(roles.art.trace.rows.map(row => row.prompt), ['retained', 'retained']);
   assert.deepEqual(interpretations.map(item => [item.profile, item.detail]), [
     ['desktop', proposals.structure[0].detail], ['mobile', proposals.structure[1].detail],
+    ['mobile', 'Artwork below the heading'],
     ['desktop', 'dominant'], ['mobile', 'contained'], ['desktop', 'small-button-at-header-right'],
     ['mobile', 'Arrow at the bottom center'], ['desktop', 'serif'],
   ]);
