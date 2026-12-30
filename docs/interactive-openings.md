@@ -76,6 +76,9 @@ after input invalidates the result. The probe must block a reload before
 the server receives another document request. A modal or opaque cover at
 arrival must prevent input. The fixed trial treats large foreground images
 and gradients as potential covers even if hit tests reach the controls.
+It also compares each scene with a screenshot that hides the landmarks.
+At least one landmark must change its visible region. This rejects the
+opaque pseudo-element in the `pseudo` control.
 
 The command also checks limited mode, `--full` alone, and an attempt to add
 wheel permission on resume. None may start a trial. A measured first transition

@@ -214,8 +214,20 @@ async function fixedStage(page, identity, timeOrigin, monitor) {
   if (!stage?.desktop || stage.scale !== 1 || !stage.centered || !stage.landmarks.length ||
       state.ready !== 'complete' || continuity?.moved || !same(scroll, [0, 0]) || !same(viewport, identity.viewport))
     throw new Refusal('No stable desktop wheel target at the opening position.');
-  return { clock, events: continuity?.events, signature: hash(JSON.stringify(stage)),
+  return { clock, events: continuity?.events, signature: hash(JSON.stringify(stage)), landmarks: stage.landmarks,
     geometry: [height, stage.tag, stage.box] };
+}
+
+async function checkLandmarkPaint(page, png, landmarks) {
+  const hidden = PNG.sync.read(await page.screenshot({
+    timeout: 1800,
+    style: 'h1,button,a[href],input,select,textarea,[role=button] {transition:none!important;opacity:0!important}',
+  }));
+  const visible = landmarks.some(([, [x, y, w, h]]) => {
+    const region = [Math.max(0, x), Math.max(0, y), Math.min(png.width, x + w), Math.min(png.height, y + h)];
+    return paintedFraction(png, hidden, region) >= .02;
+  });
+  if (!visible) throw new Refusal('No exposed landmark contributed visible paint.');
 }
 
 async function fixedTrial(page, role, trace, source, budget, out, measure) {
@@ -267,6 +279,8 @@ async function fixedTrial(page, role, trace, source, budget, out, measure) {
     await writeFile(join(out, image), bytes);
     const png = PNG.sync.read(bytes);
     if (!same([png.width, png.height], viewport)) throw new Refusal('The opening viewport changed.');
+    await checkLandmarkPaint(page, png, end.landmarks);
+    if ((await check(before)).signature !== end.signature) throw new Refusal('The scene changed during the paint check.');
     const frame = { ms: start.clock, endMs: end.clock, signature: start.signature, image, paint: hash(bytes) };
     if (before) {
       frame.difference = paintedFraction(source, png);
@@ -308,10 +322,11 @@ export async function captureFixedScene({ page, target, entry, original, context
     const sample = privateOpeningPair(entry)?.[1];
     if (!sample || !original || new URL(identity.openingUrl).origin !== target.origin)
       throw new Refusal('No comparable same-origin fixed opening with exposed content.');
-    const { signature, geometry } = await fixedStage(page, identity, identity.timeOrigin);
+    const { signature, geometry, landmarks } = await fixedStage(page, identity, identity.timeOrigin);
     trace.source = { signature, geometry, sampleId: sample.id, image: sample.image, paint: hash(original) };
     const source = PNG.sync.read(original);
     if (!same([source.width, source.height], trace.viewport)) throw new Refusal('The opening viewport changed.');
+    await checkLandmarkPaint(page, source, landmarks);
     async function visit(role) {
       budget.take('contexts');
       const context = await browser.newContext(contextOptions);

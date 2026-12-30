@@ -18,7 +18,7 @@ const cases = [
   ['limited', 'active', []],
   ['full', 'active', ['--full']],
   ...['active', 'inert', 'particles', 'ambient', 'drift', 'dialog', 'opaque',
-    'gradient-auto', 'gradient-0', 'gradient-10', 'interrupted', 'replaced', 'reload']
+    'gradient-auto', 'gradient-0', 'gradient-10', 'pseudo', 'interrupted', 'replaced', 'reload']
     .map(route => [route, route, ['--wheel-reveal']]),
 ];
 
@@ -33,7 +33,7 @@ describe('fixed opening', { concurrency: 2 }, () => {
     const proof = desktop.wheelReveal;
     t.diagnostic(JSON.stringify({ visits, inputs, proof }));
     assert.equal(visits.length, requests, 'offline coverage');
-    const blocked = ['limited', 'full', 'dialog', 'opaque'].includes(name) || name.startsWith('gradient-');
+    const blocked = ['limited', 'full', 'dialog', 'opaque', 'pseudo'].includes(name) || name.startsWith('gradient-');
     assert.equal(requests, blocked ? 3 : 6);
     assert.ok(inputs.every(input => input.endsWith('/1440/wheel/true')));
     assert.equal(new Set(inputs.map(input => input.split('/')[0])).size, inputs.length);
