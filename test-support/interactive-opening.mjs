@@ -43,6 +43,7 @@ const pages = new Map([
   ['particles', active + particles + texture(2) +
     '<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">Details</aside></div>'],
   ['opaque-tile', active + texture(128)],
+  ['scaled-tile', active + `<div style="position:absolute;inset:0;pointer-events:none;transform-origin:0 0;transform:scale(300)">${texture(4)}</div>`],
   ['visible-dialog-child', active + `<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">
     <div style="visibility:visible;position:fixed;inset:10%;background:white;pointer-events:none">Continue</div>
   </aside></div>`],

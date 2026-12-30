@@ -78,7 +78,7 @@ export function entryGeometry(fixedScene = false, verifiedTile = null) {
       const size = style.backgroundSize;
       if (url && location.origin !== 'null' && new URL(url).origin === location.origin && style.position === 'absolute' &&
           style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundRepeat === 'repeat' &&
-          (size === 'auto' || /^\d+(?:\.\d+)?px$/.test(size)) && style.filter === 'none' && style.backdropFilter === 'none' &&
+          (size === 'auto' || /^\d+(?:\.\d+)?px$/.test(size)) && unscaled(layer) &&
           style.boxShadow === 'none' && style.borderImageSource === 'none' &&
           ['Top','Right','Bottom','Left'].every(side => style[`border${side}Width`] === '0px') &&
           layer.matches('div,span,i,b,em,strong') && !layer.shadowRoot && !layer.childNodes.length &&
@@ -89,6 +89,18 @@ export function entryGeometry(fixedScene = false, verifiedTile = null) {
     }
   }
   return frame;
+
+  function unscaled(layer) {
+    for (let el = layer; el; el = el.parentElement) {
+      const css = getComputedStyle(el);
+      if (css.scale !== 'none' || css.rotate !== 'none' || css.zoom !== '1' ||
+          css.filter !== 'none' || css.backdropFilter !== 'none' || css.perspective !== 'none') return false;
+      if (css.transform === 'none') continue;
+      const matrix = new DOMMatrixReadOnly(css.transform);
+      if (!matrix.is2D || matrix.a !== 1 || matrix.d !== 1 || matrix.b || matrix.c) return false;
+    }
+    return true;
+  }
 
   async function sparseTile(url, size) {
     try {
