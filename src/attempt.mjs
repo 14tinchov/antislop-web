@@ -186,7 +186,7 @@ export function captureGaps(name, run, options, { checkOpening = true } = {}) {
   if (run.status !== 'captured') {
     const recovery = run.entryAvailability?.recovery;
     return [recovery?.termination === 'exhausted'
-      ? `${run.reason}. Opening attempts exhausted (${recovery.attempts.length}/${recovery.maxAttempts}).`
+      ? `${run.reason.replace(/\.$/, '')}. Opening attempts exhausted (${recovery.attempts.length}/${recovery.maxAttempts}).`
       : run.reason];
   }
   const opening = checkOpening && openingGap(run, options.profiles[name]);
@@ -219,6 +219,7 @@ function profileFile(name, file) {
     /^(arrival|initial|after-one-screen|middle|bottom|reduced-motion|focus|hover|menu)\.png$/.test(tail) ||
     /^(availability-\d+|viewport-(return|landscape)-\d+|hero-(entry|scroll|hold)-\d+)\.png$/.test(tail) ||
     /^(before-)?(wheel|touch-swipe)\.png$/.test(tail) ||
+    (name === 'desktop' && /^fixed-(idle|wheel|repeat)-(before|after)\.png$/.test(tail)) ||
     /^(ordered-)?consent-(before|after)\.png$/.test(tail) ||
     /^navigation-(early|intermediate|settled|return)\.png$/.test(tail) ||
     /^painted-(initial|hold|hover|(forward|reverse)-(active|settled))\.png$/.test(tail) ||
@@ -305,6 +306,7 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     if (!bytes) return null;
     const snapshot = JSON.parse(bytes);
     const { run, files } = snapshot;
+    if (run.fixedScene && !options.wheelReveal) return null;
     if (compatible && !compatible(name, snapshot, settings)) return null;
     if (snapshot.name !== name || snapshot.target !== target || snapshot.browser !== row.browser ||
         !isDeepStrictEqual(snapshot.settings, settings) || captureGaps(name, run, options).length) return null;
@@ -373,5 +375,7 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     return diagnosis;
   }
 
-  return { attemptId: manifest.attemptId, options, restore, checkpoint, finish, get browser() { return manifest.profiles.desktop.browser; } };
+  const allowFixedTrial = !previous || isDeepStrictEqual(profileSettings('desktop', options), profileSettings('desktop', previous.options));
+  return { attemptId: manifest.attemptId, options, allowFixedTrial, restore, checkpoint, finish,
+    get browser() { return manifest.profiles.desktop.browser; } };
 }

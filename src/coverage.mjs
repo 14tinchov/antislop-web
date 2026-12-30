@@ -6,6 +6,7 @@ import { documentFailure, orderedGap } from './capture-scope.mjs';
 import { motionGap, narrativeGap } from './video-evidence.mjs';
 import { journeyRunStats } from './journey-video.mjs';
 import { classifyWheelReveal, portableReveal } from './wheel-reveal.mjs';
+import { fixedSceneGap } from './fixed-scene.mjs';
 import { classifyPointer, portablePointer } from './pointer-follow.mjs';
 
 const measurements = {
@@ -46,10 +47,10 @@ function profileViewportGap(run, size) {
   return list(run.samples).some(s => s?.inViewport === true) ? null : 'No visible sample in this viewport.';
 }
 
-export function generationGap(run, size) {
+export function generationGap(run, size, evidence) {
   const failure = documentFailure(run.documentNavigation);
   if (failure) return failure;
-  if (run.entryAvailability !== undefined) return openingGap(run, size);
+  if (run.entryAvailability !== undefined || run.fixedScene) return openingGap(run, size, undefined, evidence);
   return profileViewportGap(run, size) ?? (run.scrollOffset === undefined ? null : openingPositionGap(run));
 }
 
@@ -57,8 +58,9 @@ function openingPositionGap(run) {
   return matches(run.scrollOffset, [0, 0]) ? null : 'The opening position is not confirmed at the top.';
 }
 
-export function openingGap(run, size, viewportGap = profileViewportGap(run, size)) {
+export function openingGap(run, size, viewportGap = profileViewportGap(run, size), evidence) {
   const entry = run?.entryAvailability;
+  if (run?.fixedScene && !viewportGap) return fixedSceneGap(run, size, evidence);
   if (entry?.status === 'unresolved' && (entry.sawCover || list(entry.samples).some(s => s?.phase === 'loading-candidate')))
     return 'A loading cover was observed without a confirmed content opening.';
   if (viewportGap) return viewportGap;
@@ -118,7 +120,8 @@ function openingNavigation(run) {
   if (['certificate', 'timeout', 'other'].includes(outcome)) return { outcome, scheme, subresourceFailures };
 }
 
-function assessProfile(name, run, settings, reveal, pointer) {
+function assessProfile(name, evidence, reveal, pointer) {
+  const run = evidence?.runs?.[name], settings = evidence?.settings ?? {};
   const desktop = name === 'desktop', mobile = name === 'mobile';
   const size = settings.profiles?.[name];
   const scheduled = Object.hasOwn(settings.profiles ?? {}, name);
@@ -146,11 +149,14 @@ function assessProfile(name, run, settings, reveal, pointer) {
   const wheel = gesture(run?.wheel, 'wheel'), touch = mobile && gesture(run?.touch, 'touch-swipe');
   const probe = mobile ? run?.touch : run?.wheel;
   const controls = run?.interactions;
+  const fixed = desktop && settings.wheelReveal === true && run?.fixedScene;
+  const opening = navigationGap || openingGap(run, size, viewportGap, evidence);
   const hover = !mobile && control(controls?.hover, 'hovered');
   const focus = control(controls?.focus, 'focused');
   const menu = navigationFact(run?.navigation) || control(controls?.menu, 'expanded') || control(controls?.menu, 'controlledVisible');
   const phases = {
-    opening: state(true, 'Comparable content selected at the top.', navigationGap || openingGap(run, size, viewportGap)),
+    opening: state(true, fixed ? 'The confirmation visit measured the matching fixed opening before input.'
+      : 'Comparable content selected at the top.', opening),
     viewport: state(true, 'Visible samples match the requested viewport.', viewportGap),
     scroll: phase(true, paired(checkpoints, c => c?.late?.scrollY),
       'Checkpoints show scroll displacement.', 'No confirmed displacement between checkpoints.'),
@@ -180,7 +186,13 @@ function assessProfile(name, run, settings, reveal, pointer) {
         'No repeatable response attributable to the pointer.'),
       ...(desktop && pointer),
     },
-    wheelReveal: {
+    wheelReveal: fixed ? {
+      ...state(true, 'Both wheel visits changed the same local scene beyond idle motion. Only the first transition was verified.',
+        fixed.status === 'refused' ? fixed.reason || opening : opening),
+      ...(!opening ? { trigger: 'wheel-down', response: 'fixed-scene-changed', documentTravelPx: 0,
+        change: fixed.change, before: fixed.trials[2].before.image, after: fixed.trials[2].after.image } : reveal),
+      cost: fixed.cost,
+    } : {
       ...phase(desktop && settings.wheelReveal, portableReveal(reveal),
         'Both wheel trials replaced the panel without document travel. The idle control did not. Journey completion is unverified.',
         'No repeatable fixed panel replacement attributable to wheel input.'),
@@ -205,7 +217,7 @@ export function assessCoverage(evidence, reviews = {}) {
   const reveal = classifyWheelReveal(evidence ?? {});
   const pointer = classifyPointer(evidence ?? {});
   for (const name of ['desktop', 'tablet', 'mobile']) {
-    profiles[name] = assessProfile(name, evidence?.runs?.[name], evidence?.settings ?? {}, reveal, pointer);
+    profiles[name] = assessProfile(name, evidence, reveal, pointer);
     const run = evidence?.runs?.[name];
     if (reviews[name] && run?.status === 'failed' && run.entryAvailability?.status === 'unresolved')
       profiles[name].opening.privateReview = reviews[name];
