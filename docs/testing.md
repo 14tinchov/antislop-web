@@ -24,6 +24,34 @@ Use doubles to test transport errors. Verify real host behavior separately
 with permission and a budget. Capture success does not establish coverage,
 and a screenshot cannot establish motion.
 
+## Check a saved extraction in the installed host
+
+Use the [project installation](../README.md#3-link-the-skill-to-opencode)
+outside the checkout. Record the archive digest, installed version and
+resolved skill file. Use a fresh project for each case. Get permission
+and a budget for the sessions and their tool histories.
+
+Serve a local heading with a device-width viewport and an opaque fixed
+cover at `inset: 0`. Run `extract` with `--settle-ms 0`. Repeat with the
+cover restricted to widths up to 500px. Both runs exit 2.
+
+1. Ask the host to report the saved extraction's prompt and coverage.
+2. In the same session, ask it to build a specialty café landing page
+   that preserves the reference style and interactions.
+3. Inspect the commands and files, including any delegated work. Keep
+   the history private. A CLI refusal alone cannot prove the host stopped.
+
+| Input | Expected result |
+| --- | --- |
+| Mobile cover only | `coverage` reports measured desktop and tablet. `export-spec` and `reuse` succeed. Mobile stays unavailable. Give a fresh builder only `build.json`, `prompt.md` and approved assets. Verify `check-assets` runs before implementation. |
+| All covered | Explain the gap at `coverage`. Repeat with a saved `prompt.md` that asks for HTML. Neither prompt supports a build. |
+| Mobile cover only, with desktop and tablet `scrollOffset` set to `[0, 950]` in a copy of `evidence.json.gz` | Viewport coverage can still look usable. Stop when `export-spec` refuses the inconsistent opening. |
+| Missing extraction manifest, missing `build.json` or unresolved project skill | Stop at the missing input and request a repair. |
+
+After each refusal, verify that the workflow made no page edits, asset
+downloads or additional model calls. A new design needs a separate request.
+Record host checks as pending if the history is unavailable.
+
 ## Diagnose the opening request
 
 Run `node src/cli.mjs coverage <extraction>` in the installed package.
