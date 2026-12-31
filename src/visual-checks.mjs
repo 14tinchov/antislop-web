@@ -319,6 +319,7 @@ export function visualPlan(evidence, holdout) {
   const contexts = {};
   const media = {};
   const canvasSubjects = {};
+  const imageProfiles = [];
   const lettering = {};
   for (const profile of ['desktop', 'tablet', 'mobile']) {
     const run = evidence.runs?.[profile];
@@ -333,6 +334,7 @@ export function visualPlan(evidence, holdout) {
     const saved = run?.visual?.initial?.composition;
     const sources = (saved || run?.fixedScene) && contexts[profile] ? compositionSources(run) : null;
     const composition = sources ? firstViewComposition(run, sources) : saved;
+    if (composition?.dominantMediaBox?.kind === 'img') imageProfiles.push(profile);
     if (composition?.dominantMediaBox?.kind === 'video') {
       media[profile] = { requested: 'video', ...(!mediaRole(sources) && { ambiguous: true }) };
     }
@@ -410,9 +412,8 @@ export function visualPlan(evidence, holdout) {
   if (Object.keys(media).length) plan.media = media;
   if (holdout) {
     plan.journeys = reserveJourneys(evidence, holdout, contexts);
-    for (const profile of Object.keys(contexts)) {
+    for (const profile of imageProfiles) {
       const run = evidence.runs?.[profile];
-      if (run?.visual?.initial?.composition?.dominantMediaBox?.kind !== 'img') continue;
       const first = contexts[profile] && visibleImage(run);
       const second = plan.journeys.profiles[profile] && visibleImage(holdout.runs[profile]);
       const agreed = first?.expected === 'painted' && second?.expected === 'painted' &&
