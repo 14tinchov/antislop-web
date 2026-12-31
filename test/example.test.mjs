@@ -456,7 +456,9 @@ test('the local example preserves responsive heading sizes without exporting sou
     desktop.heroVisual.ambientTimes = ambientTimes;
     await save(replay);
     assert.equal(ambient(await review()).presence, 'failed');
-    assert.ok(report.checks.every(row => row.status === 'passed'));
+    assert.deepEqual(report.checks.filter(row => row.status !== 'passed')
+      .map(row => [row.profile, row.property, row.status, row.reason]),
+    [['tablet', 'visibleSubject', 'unverified', 'Missing independent agreement on visible artwork']]);
     const entry = report.journeys.filter(row => row.phase === 'entry');
     assert.ok(entry.some(row => row.profile === 'mobile' && row.status === 'unverified'));
     assert.ok(entry.some(row => row.profile === 'desktop' && row.status === 'passed'));

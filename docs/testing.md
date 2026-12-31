@@ -69,6 +69,50 @@ Record host checks as pending if the history is unavailable.
    the required image hashes. If no profile was observed, expect only a
    recapture diagnosis and exit status 2.
 
+## Review an illustrated opening
+
+Before generation, freeze the reference and a second capture of the same URL.
+Keep the plan, renders, and expected findings private. Give the builder only
+the approved portable instructions and business assets.
+
+```sh
+node "$package/src/cli.mjs" visual-plan "$reference" --holdout "$second" > plan.json
+node "$package/src/cli.mjs" human-review "$candidate" --plan plan.json --out blind
+node "$package/src/cli.mjs" human-review "$candidate" --plan plan.json --notes blind/worksheet.json --out reviewed
+```
+
+Have a reviewer independent of the builder fill in `blind/worksheet.json`
+before the last command. For each row, cite the region and paired frame or
+trace IDs in `note`. Keep the machine result alongside the human finding.
+An undecided row stays open. An entirely unverified run fails qualification.
+
+Run these local controls from the checkout against the clean installation.
+Each prints the private evidence directory.
+
+```sh
+node scripts/journey-matrix/illustrated-opening.mjs "$package"
+node scripts/journey-matrix/opening-response.mjs "$package"
+```
+
+Compare the independent baseline, one change, and its restoration at
+1440×900, 768×1024, and 390×844. Require the baseline and restoration to
+match for each applicable criterion. A difference elsewhere does not count.
+
+| Criterion and region | Baseline | Single change and required finding |
+| --- | --- | --- |
+| Visible subject and crop, center | Recognizable apple with leaf inside the frame | Empty image in the same box. Subject missing. Require an automated failure. |
+| Title overlap, center | Apple covers part of the readable title. Isolate each layer to check the intersection. | Title covers apple. Occlusion order reversed. |
+| Focal color, fruit silhouette | Broad red fill | Thin outline. Focal color weight lost. |
+| Control roles, top corners | Orchard left, Menu right | Same boxes, opposite purposes. Control roles switched. |
+| First wheel response, desktop center | Two trusted inputs on separate visits change the scene beyond idle at zero travel | Disable the response, with and without particles. Input response missing on desktop. |
+
+The image check tests visible paint, not identity. Review the actual subject,
+legibility, crop, and color by eye. For a new brief, name the replacement
+subject and the expected positions before generation. Do not score private
+review frames as measurements. A skipped gesture, mismatched trials, or
+reused visit cannot establish a missing response. A local response alone
+does not establish a scroll path or a portable animation.
+
 ## Diagnose the opening request
 
 Run `node src/cli.mjs coverage <extraction>` in the installed package.

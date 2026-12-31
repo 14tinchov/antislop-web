@@ -7,6 +7,7 @@ import { scrollPlan, compareScroll } from './scroll-checks.mjs';
 import { controlPlan, compareControls } from './control-checks.mjs';
 import { ambientObservation, portableLettering } from './portable-spec.mjs';
 import { classifyWheelReveal, portableReveal, revealVersion } from './wheel-reveal.mjs';
+import { fixedResponse } from './fixed-scene.mjs';
 import { classifyPointer, commonPointer, comparePointer, portablePointer } from './pointer-follow.mjs';
 
 const roles = new Set(['h1', 'h2', 'header', 'nav', 'main', 'button', 'p', 'img', 'video']);
@@ -24,16 +25,17 @@ function conditions(evidence, profile) {
   const run = evidence.runs?.[profile];
   const settings = evidence.settings;
   const initial = run?.checkpoints?.filter(point => point.action === 'initial');
+  const fixed = profile === 'desktop' && run?.fixedScene && fixedResponse(evidence) === 'responded';
   if (evidence.version !== 1 || !evidence.browser || !settings?.profiles?.[profile] ||
       !settings.channel || !Number.isFinite(settings.deviceScaleFactor) ||
       !Number.isFinite(settings.firstViewWaitMs) || !settings.checkScrollDelayMs ||
       run?.status !== 'captured' || run.capped !== false || run.fontsReady !== true ||
-      run.entryAvailability?.status !== 'available-candidate' ||
+      (!fixed && run.entryAvailability?.status !== 'available-candidate') ||
       !['not-observed', 'dismissed-comparable'].includes(run.consent?.status) ||
       !run.samples?.some(sample => sample.inViewport) || run.viewport?.length !== 2 ||
       !isDeepStrictEqual(run.viewport, settings.profiles[profile]) ||
       !isDeepStrictEqual(run.scrollOffset, [0, 0]) || initial?.length !== 1 ||
-      !stableFrame(initial[0], run.viewport, 0)) return null;
+      (!fixed && !stableFrame(initial[0], run.viewport, 0))) return null;
   const { channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs } = settings;
   return structuredClone({
     browser: evidence.browser, channel, deviceScaleFactor, firstViewWaitMs, checkScrollDelayMs,
@@ -102,10 +104,40 @@ function provenance(run) {
 }
 
 function reserveReveal(reference, holdout) {
+  if (reference.runs.desktop.fixedScene) {
+    if (![reference, holdout].every(e => fixedResponse(e) === 'responded')) return null;
+    const scheduleVersion = reference.runs.desktop.fixedScene.version;
+    if (holdout.runs.desktop.fixedScene.version !== scheduleVersion) return null;
+    const visits = [reference, holdout].flatMap(e => e.runs.desktop.fixedScene.trials.map(t => t.id));
+    return new Set(visits).size === 6 ? { kind: 'fixed', scheduleVersion, visits } : null;
+  }
   const expected = classifyWheelReveal(holdout);
   if (!portableReveal(expected) || !isDeepStrictEqual(expected, classifyWheelReveal(reference))) return null;
   const visits = [reference, holdout].flatMap(e => e.runs.desktop.wheelReveal.trials.map(t => t.id));
   return new Set(visits).size === 6 ? { version: revealVersion, expected, visits } : null;
+}
+
+function compareFixed(plan, evidence, contextGap) {
+  const { visits, scheduleVersion } = plan.journeys.wheelReveal;
+  const { desktop } = evidence.runs;
+  const context = plan.contexts.desktop;
+  const actual = fixedResponse(evidence);
+  const check = { profile: 'desktop', phase: 'wheelReveal', role: 'fixed-opening',
+    dimension: 'visual', property: 'response', expected: 'responded' };
+  if (!context || !plan.journeys.profiles.desktop || !Array.isArray(visits) ||
+      visits.length !== 6 || new Set(visits).size !== 6 || !actual ||
+      desktop.fixedScene.version !== scheduleVersion ||
+      (actual === 'responded' && contextGap) ||
+      desktop.fixedScene.trials.some(t => visits.includes(t.id)) ||
+      plan.journeys.profiles.desktop.sources.includes(provenance(desktop)) ||
+      context.browser !== evidence.browser || context.channel !== evidence.settings.channel ||
+      context.deviceScaleFactor !== evidence.settings.deviceScaleFactor ||
+      context.firstViewWaitMs !== evidence.settings.firstViewWaitMs ||
+      !isDeepStrictEqual(context.checkScrollDelayMs, evidence.settings.checkScrollDelayMs) ||
+      !isDeepStrictEqual(context.viewport, evidence.settings.profiles.desktop))
+    return { ...check, status: 'unverified', reason: 'Missing independent matched desktop trials' };
+  return { ...check, actual, status: actual === 'responded' ? 'passed' : 'failed',
+    ...(actual === 'no-response' && { reason: 'Input response missing on desktop' }) };
 }
 
 function compareReveal(plan, evidence, reason) {
@@ -157,7 +189,9 @@ function compareJourneys(plan, evidence, contexts) {
     if (profile === 'desktop') {
       if (Object.hasOwn(plan.journeys, 'pointerFollow'))
         rows.push(...comparePointer(plan.journeys.pointerFollow, evidence, reason));
-      if (Object.hasOwn(plan.journeys, 'wheelReveal'))
+      if (plan.journeys.wheelReveal?.kind === 'fixed')
+        rows.push(compareFixed(plan, evidence, reason));
+      else if (Object.hasOwn(plan.journeys, 'wheelReveal'))
         rows.push(...compareReveal(plan.journeys.wheelReveal, evidence, reason));
       for (const check of compareAmbient(expected?.ambient, actual?.ambient, reason)) {
         rows.push({ profile, dimension: 'visual', ...check });
@@ -264,11 +298,28 @@ function letteringDelivery(expected, actual) {
   return result;
 }
 
+function visibleImage(run) {
+  const subject = run?.visibleSubject;
+  if (!subject || !run.captureId || !run.visual?.initial?.rendered ||
+      run.visual.initial.composition?.dominantMediaBox?.kind !== 'img') return null;
+  const role = mediaRole(compositionSources(run));
+  if (role?.kind !== 'img' || role.sample.replacedMedia?.source !== 'image' || !role.sample.state ||
+      !isDeepStrictEqual(subject.viewportBox, role.sample.viewportBox)) return null;
+  const { viewportBox, changed, total } = subject;
+  const [x, y, width, height] = viewportBox;
+  if (!Number.isSafeInteger(total) || total <= 0 ||
+      total !== (Math.floor(x + width) - Math.ceil(x)) * (Math.floor(y + height) - Math.ceil(y)) ||
+      !Number.isSafeInteger(changed) || changed < 0 || changed > total) return null;
+  const expected = changed === 0 ? 'missing' : changed >= total * .01 ? 'painted' : null;
+  return { expected, nodeState: { viewportBox, state: role.sample.state }, changed, total };
+}
+
 export function visualPlan(evidence, holdout) {
   const checks = [];
   const contexts = {};
   const media = {};
   const canvasSubjects = {};
+  const imageProfiles = [];
   const lettering = {};
   for (const profile of ['desktop', 'tablet', 'mobile']) {
     const run = evidence.runs?.[profile];
@@ -281,8 +332,9 @@ export function visualPlan(evidence, holdout) {
     add('html', 'backgroundColor', run?.background?.[0]);
     add('body', 'backgroundColor', run?.background?.[1]);
     const saved = run?.visual?.initial?.composition;
-    const sources = saved && contexts[profile] ? compositionSources(run) : null;
+    const sources = (saved || run?.fixedScene) && contexts[profile] ? compositionSources(run) : null;
     const composition = sources ? firstViewComposition(run, sources) : saved;
+    if (composition?.dominantMediaBox?.kind === 'img') imageProfiles.push(profile);
     if (composition?.dominantMediaBox?.kind === 'video') {
       media[profile] = { requested: 'video', ...(!mediaRole(sources) && { ambiguous: true }) };
     }
@@ -304,7 +356,7 @@ export function visualPlan(evidence, holdout) {
       if (role === 'dominantMediaBox' && composition[role].kind === 'canvas') {
         const subject = run.canvasSubject;
         const unique = mediaRole(sources);
-        const luma = unique && run.visual.initial.rendered && isDeepStrictEqual(subject?.viewportBox, source.viewportBox)
+        const luma = unique && run.visual?.initial?.rendered && isDeepStrictEqual(subject?.viewportBox, source.viewportBox)
           ? subject?.luma : null;
         const value = luma === 'flat' ? 'flat' : structuredLuma(luma) ? 'structured' : null;
         if (value) canvasSubjects[profile] = structuredClone(luma);
@@ -358,7 +410,19 @@ export function visualPlan(evidence, holdout) {
   if (Object.keys(canvasSubjects).length) plan.canvasSubjects = canvasSubjects;
   if (Object.keys(lettering).length) plan.lettering = lettering;
   if (Object.keys(media).length) plan.media = media;
-  if (holdout) plan.journeys = reserveJourneys(evidence, holdout, contexts);
+  if (holdout) {
+    plan.journeys = reserveJourneys(evidence, holdout, contexts);
+    for (const profile of imageProfiles) {
+      const run = evidence.runs?.[profile];
+      const first = contexts[profile] && visibleImage(run);
+      const second = plan.journeys.profiles[profile] && visibleImage(holdout.runs[profile]);
+      const agreed = first?.expected === 'painted' && second?.expected === 'painted' &&
+        isDeepStrictEqual(first.nodeState, second.nodeState);
+      checks.push({ profile, state: 'initial', role: 'dominantMediaBox', property: 'visibleSubject',
+        tolerance: 0, expected: agreed ? 'painted' : null, nodeState: agreed ? first.nodeState : null,
+        ...(agreed && { referencePixels: [first.changed, second.changed], total: first.total }) });
+    }
+  }
   return plan;
 }
 
@@ -382,11 +446,17 @@ export function compareVisual(plan, candidateEvidence) {
     const { profile, expected, tolerance } = check;
     if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('Invalid visual tolerance');
     const context = plan.contexts?.[profile];
-    const observation = observations.get(identity(check));
+    const subject = check.property === 'visibleSubject';
+    const observation = subject ? candidate.contexts[profile] && visibleImage(candidateEvidence.runs[profile])
+      : observations.get(identity(check));
     const actual = observation?.expected ?? null;
     let reason;
     if (!context || !candidate.contexts[profile]) reason = 'Incomplete initial capture';
     else if (!isDeepStrictEqual(context, candidate.contexts[profile])) reason = 'Capture conditions differ';
+    else if (subject && (!plan.journeys?.profiles?.[profile]?.sources || expected !== 'painted'))
+      reason = 'Missing independent agreement on visible artwork';
+    else if (subject && plan.journeys.profiles[profile].sources.includes(provenance(candidateEvidence.runs[profile])))
+      reason = 'Reused reference profile';
     else if (!check.nodeState || !observation?.nodeState) reason = 'Missing or ambiguous role or state';
     else if (!isDeepStrictEqual(check.nodeState, observation.nodeState)) reason = 'Node state differs';
     else if (expected == null || actual == null) reason = 'Missing measurement';
@@ -400,7 +470,8 @@ export function compareVisual(plan, candidateEvidence) {
     }
     const passed = typeof expected === 'number' && typeof actual === 'number'
       ? Math.abs(actual - expected) <= tolerance : actual === expected;
-    checks.push({ ...check, actual, status: passed ? 'passed' : 'failed' });
+    checks.push({ ...check, actual, status: passed ? 'passed' : 'failed',
+      ...(subject && { actualPixels: observation.changed, ...(!passed && { reason: 'Subject missing' }) }) });
   }
   const report = { version: 1, checks, excluded };
   if (plan.lettering) {

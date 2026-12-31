@@ -8,9 +8,10 @@ import { captureGaps, startAttempt } from '../src/attempt.mjs';
 import { capture } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { openingClock } from '../src/entry-availability.mjs';
-import { fixedSchedule, sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
+import { fixedResponse, fixedSchedule, sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
 import { generationInput } from '../src/style.mjs';
+import { worksheet } from '../src/human-review.mjs';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
 import { openingProbeBudget } from '../src/wheel-reveal-probe.mjs';
 import { classifyWheelReveal, portableReveal } from '../src/wheel-reveal.mjs';
@@ -176,6 +177,7 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   for (const route of ['/opaque-tile', '/scaled-tile']) {
     const blocked = await capture(new URL(route, origin), root, options);
     assert.equal(assessCoverage(blocked).profiles.desktop.wheelReveal.status, 'unverified');
+    assert.equal(fixedResponse(blocked), null);
     assert.deepEqual(inputs, []);
     assert.deepEqual(visits.splice(0), [route]);
   }
@@ -188,6 +190,10 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   assert.equal(desktop.wheelReveal.status, 'measured', desktop.wheelReveal.reason);
   assert.equal(desktop.opening.status, 'measured');
   assert.equal(desktop.wheelReveal.response, 'fixed-scene-changed');
+  assert.equal(fixedResponse(active), 'responded');
+  const offCenter = structuredClone(active);
+  offCenter.runs.desktop.fixedScene.trials[1].events[0].point = [0, 0];
+  assert.equal(fixedResponse(offCenter), null);
   assert.equal(desktop.wheelReveal.documentTravelPx, 0);
   assert.equal(desktop.scroll.status, 'unverified');
   assert.equal(classifyWheelReveal(active).trigger, 'unverified');
@@ -199,6 +205,19 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   const saved = JSON.parse(JSON.stringify(active));
   await verifyFixedFrames(saved, root);
   assert.deepEqual(assessCoverage(saved), assessCoverage(active));
+  const canvas = structuredClone(saved);
+  const run = canvas.runs.desktop;
+  run.samples = [{ tag: 'canvas', kind: 'media', inViewport: true, viewportBox: [0, 0, 960, 600], state: {}, paint: {} }];
+  run.fixedScene.measurement = createHash('sha256').update(JSON.stringify(run.samples)).digest('hex');
+  const canvasReport = compareVisual(visualPlan(canvas), canvas);
+  assert.equal(canvasReport.checks.find(row => row.property === 'subjectPresence').status, 'unverified');
+  run.samples[0].tag = 'img';
+  run.fixedScene.measurement = createHash('sha256').update(JSON.stringify(run.samples)).digest('hex');
+  const imagePlan = visualPlan(canvas, active);
+  const imageReport = compareVisual(imagePlan, canvas);
+  assert.equal(imageReport.checks.find(row => row.property === 'visibleSubject').status, 'unverified');
+  const criteria = worksheet(imagePlan, {}).rows.map(row => row.criterion);
+  for (const name of ['visible-subject', 'title-overlap', 'focal-color', 'control-roles']) assert.ok(criteria.includes(name));
   const ungranted = structuredClone(saved);
   delete ungranted.settings.wheelReveal;
   assert.equal(assessCoverage(ungranted).profiles.desktop.opening.status, 'unverified');
@@ -229,10 +248,63 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
     assert.ok(generationInput(stale).diagnosis, String(corrupt));
   }
   await writeFile(join(root, desktop.wheelReveal.after), await readFile(join(root, desktop.wheelReveal.before)));
+  const inconsistent = structuredClone(saved);
+  const confirmation = inconsistent.runs.desktop.fixedScene.trials[2];
+  confirmation.after.paint = confirmation.before.paint;
+  await verifyFixedFrames(inconsistent, root);
+  assert.equal(fixedResponse(inconsistent), null);
   await verifyFixedFrames(saved, root);
   assert.equal(assessCoverage(saved).profiles.desktop.wheelReveal.status, 'unverified');
+  assert.equal(fixedResponse(saved), null);
   assert.ok(generationInput(saved).diagnosis);
   assert.equal(visits.length, 4);
+});
+
+test('a missing fixed response requires matched trusted input and unchanged paint against idle', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'fixed-negative-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { origin, inputs } = await serveOpenings(t, { recordInputs: true });
+  let elapsed = 0;
+  t.mock.method(openingClock, 'now', () => elapsed);
+  t.mock.method(openingClock, 'wait', () => { elapsed += 6000; });
+  const options = { profiles: { desktop: [960, 600] }, settleMs: 0, wheelReveal: true };
+  for (const route of ['inert', 'ambient']) {
+    const result = await capture(new URL(`/${route}`, origin), root, options);
+    assert.equal(inputs.splice(0).length, 2);
+    const replay = JSON.parse(JSON.stringify(result));
+    await verifyFixedFrames(replay, root);
+    assert.equal(fixedResponse(replay), 'no-response', route);
+    assert.equal(replay.runs.desktop.status, 'failed');
+    assert.equal(assessCoverage(replay).profiles.desktop.wheelReveal.status, 'unverified');
+    assert.ok(generationInput(replay).diagnosis);
+    for (const corrupt of [
+      trace => trace.captureId = 'other',
+      trace => trace.trials.pop(),
+      trace => trace.trials[1].events = [],
+      trace => trace.trials[2].events[0].trusted = false,
+      trace => trace.trials[2].events[0].point = [0, 0],
+      trace => trace.trials[2].before.ms += 500,
+      trace => trace.trials[1].after.signature = 'a'.repeat(64),
+      trace => trace.change.wheel = .5,
+      trace => trace.change.repeated = .001,
+      trace => trace.change.idle = .5,
+    ]) {
+      const stale = structuredClone(replay);
+      corrupt(stale.runs.desktop.fixedScene);
+      assert.equal(fixedResponse(stale), null, String(corrupt));
+    }
+    const ungranted = structuredClone(replay);
+    delete ungranted.settings.wheelReveal;
+    assert.equal(fixedResponse(ungranted), null);
+    const mismatched = structuredClone(replay);
+    mismatched.runs.desktop.fixedScene.change.region[0]++;
+    await verifyFixedFrames(mismatched, root);
+    assert.equal(fixedResponse(mismatched), null);
+    await writeFile(join(root, replay.runs.desktop.fixedScene.trials[2].after.image), 'stale');
+    await verifyFixedFrames(replay, root);
+    assert.equal(fixedResponse(replay), null);
+    assert.equal(replay.runs.desktop.status, 'failed');
+  }
 });
 
 test('a late fixed opening uses the same settled scene on each visit and on replay', async t => {
