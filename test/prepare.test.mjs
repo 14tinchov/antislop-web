@@ -526,7 +526,8 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   const media = (profile, detail, confidence = 'observed') => ({
     profile, field: 'media', detail, confidence, evidence: [`${profile}-initial`],
   });
-  const desktopArt = ['wide-shot', 'contained', 'three-quarter-view', 'dominant', 'high-contrast', 'clear-left'];
+  const desktopArt = ['wide-shot', 'crop-bottom', 'three-quarter-view', 'dominant', 'high-contrast',
+    'subject-over-headline', 'teal-fill'];
   const mobileArt = ['close-up', 'crop-right', 'front-view', 'partial', 'clear-above'];
   const proposals = [
     { ...valid, field: 'surfaces', detail: 'Pearl sheen' },
@@ -541,6 +542,8 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     { ...media('mobile', 'low-contrast'), evidence: ['desktop-initial'] },
     media('desktop', 'Red Roadster car with private slogan'),
     media('desktop', 'https://roadster.example/car.jpg'),
+    media('mobile', 'subject-over-headline', 'inferred'),
+    { ...media('mobile', 'blue-fill'), evidence: ['facts'] },
   ];
   await respond('art', proposals);
   await compose('art');
@@ -596,9 +599,12 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.match(instructions, /- mobile: .*lighting: unverified;/);
   assert.match(instructions, /original asset brief/i);
   assert.match(instructions, /subject.*business brief/i);
+  assert.match(instructions, /- desktop: .*paint.*in front of.*headline/i);
+  assert.doesNotMatch(instructions, /- mobile: .*in front of/i);
+  assert.doesNotMatch(exported, /blue-fill/);
   for (const [profile, expected] of [
-    ['desktop', ['framing: wide shot (observed)', 'crop: contained', 'perspective: three quarter view',
-      'lighting: side light (inferred)', 'painted scale: dominant', 'contrast: high contrast', 'text clearance: clear left']],
+    ['desktop', ['framing: wide shot (observed)', 'crop: crop bottom', 'perspective: three quarter view',
+      'lighting: side light (inferred)', 'painted scale: dominant', 'contrast: high contrast', 'focal color: teal fill']],
     ['mobile', ['framing: close up', 'crop: crop right', 'perspective: front view', 'lighting: unverified',
       'painted scale: partial', 'contrast: unverified', 'text clearance: clear above']],
   ]) {
@@ -627,6 +633,15 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     return prose.split('## Original asset brief')[1].split('##')[0];
   };
   const edgeBrief = await reuseArt('edges', readings);
+  assert.doesNotMatch(edgeBrief, /Extend the painted subject/);
+  assert.match(instructions, /- desktop: .*Extend the painted subject/);
+  const conflict = await reuseArt('layers', [
+    reading('desktop', 'subject-over-headline'), reading('desktop', 'text-overlay'),
+    reading('desktop', 'teal-fill'), reading('desktop', 'blue-fill'),
+  ]);
+  assert.match(conflict, /- desktop: .*text clearance: unverified; focal color: unverified/);
+  assert.doesNotMatch(conflict, /Paint part of the subject|Use the focal fill/);
+  assert.throws(() => validateSpec({ ...spec, interpretations: [reading('desktop', 'subject-over-headline', 'inferred')] }));
   assert.equal(await reuseArt('stacked', readings, '--stack', 'HTML'), edgeBrief);
   const reordered = [reading('desktop', 'soft-light', 'inferred'), ...readings.slice().reverse(), readings[0]];
   assert.equal(await reuseArt('reordered', reordered), edgeBrief);

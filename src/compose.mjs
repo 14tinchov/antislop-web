@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { detailTraits, isMediaDetail, mediaTraits, misplacedDetail, observationLabel, projectObservation, validSubjectPair } from './portable-spec.mjs';
+import { detailTraits, isMediaDetail, mediaTraits, misplacedDetail, observationLabel, projectObservation, requiresVisiblePaint, validSubjectPair } from './portable-spec.mjs';
 import { prepareSpecialists, specialistConfidences, specialistVersion, visualRoles } from './specialists.mjs';
 import { adaptationInstructions, ambientInstructions, cropInstructions, generationInput, letteringInstructions, portableBrief, promptFor } from './style.mjs';
 import { revealInstructions } from './wheel-reveal.mjs';
@@ -77,6 +77,7 @@ function omission(finding, role, packet, scenes) {
   if (role === 'art' && field === 'media') {
     if (!evidence.some(id => scenes.get(id)?.state === 'initial')) return 'missing-opening-scene';
     if (!isMediaDetail(detail)) return 'unknown-media-trait';
+    if (requiresVisiblePaint(observationLabel(detail)) && confidence !== 'observed') return 'unverified-opening';
   }
   if (visualRoles.has(role) && !evidence.some(id => scenes.has(id))) return 'missing-visual-scene';
 }
@@ -298,7 +299,13 @@ function assetBrief(spec) {
         const descriptions = items.map(({ value, confidence }) => `${value.replaceAll('-', ' ')} (${confidence})`);
         return `${trait}: ${descriptions.join(', ') || 'unverified'}`;
       });
-      return `- ${profile}: ${lines.join('; ')}.`;
+      const labels = new Set(traits.flatMap(({ items }) =>
+        items.filter(item => item.confidence === 'observed').map(item => item.value)));
+      const instructions = [];
+      if (labels.has('subject-over-headline')) instructions.push('Paint part of the subject in front of the headline, visibly crossing the letters while keeping the words readable. Overlapping empty boxes does not count.');
+      if (labels.has('crop-bottom')) instructions.push('Extend the painted subject beyond the bottom edge of the opening so that the edge visibly cuts it off.');
+      if (traits.some(({ trait, items }) => trait === 'focal color' && items.length)) instructions.push('Use the focal fill on a substantial area of the subject, not just a thin outline or the background.');
+      return [`- ${profile}: ${lines.join('; ')}.`, ...instructions].join(' ');
     }),
   ];
 }

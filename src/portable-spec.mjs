@@ -122,7 +122,8 @@ export const mediaTraits = {
   lighting: ['soft-light', 'hard-light', 'side-light', 'light-from-left', 'light-from-right', 'front-light', 'backlight', 'rim-light'],
   'painted scale': ['small', 'partial', 'dominant'],
   contrast: ['low-contrast', 'medium-contrast', 'high-contrast'],
-  'text clearance': ['clear-left', 'clear-right', 'clear-above', 'clear-below', 'clear-center', 'text-overlay'],
+  'text clearance': ['clear-left', 'clear-right', 'clear-above', 'clear-below', 'clear-center', 'text-overlay', 'subject-over-headline'],
+  'focal color': [...accentColors, 'teal', 'brown', 'gray', 'pink'].map(color => `${color}-fill`),
 };
 
 export const detailTraits = {
@@ -149,6 +150,7 @@ const phaseFor = role => role === 'openingReveal' ? 'entry' : role === 'openingS
 
 export const observationLabel = detail => detail.trim().toLowerCase().replace(/\.$/, '').replaceAll(' ', '-');
 export const isMediaDetail = detail => observations.art.media.includes(observationLabel(detail));
+export const requiresVisiblePaint = label => label === 'subject-over-headline' || mediaTraits['focal color'].includes(label);
 
 function validDetail(field, value, state) {
   if (state !== undefined && state !== 'initial') return false;
@@ -169,6 +171,7 @@ function validObservation(item, measured) {
       !profiles.includes(profile) || measured[profile]?.status !== 'observed' ||
       !['observed', 'inferred'].includes(confidence) || phase !== phaseFor(role)) return false;
   if (role === 'details') return validDetail(field, value, state);
+  if (role === 'art' && field === 'media' && requiresVisiblePaint(value) && confidence !== 'observed') return false;
   return typeof role === 'string' && Object.hasOwn(observations, role) &&
     typeof field === 'string' && Object.hasOwn(observations[role], field) && observations[role][field].includes(value);
 }
