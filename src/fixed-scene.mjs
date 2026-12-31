@@ -157,7 +157,8 @@ export function fixedResponse(evidence) {
   if (run.status !== 'failed' || trace.status !== 'refused' || fixedSourceGap(run, viewport, evidence) ||
       fixedVisitGap(trace, run.entryAvailability)) return null;
   const { change, trials } = trace;
-  if (![change?.idle, change?.wheel, change?.repeat].every(fraction) || change.repeated !== 0 ||
+  if (![change?.idle, change?.wheel, change?.repeat, change?.repeated].every(fraction) ||
+      change.repeated > Math.min(change.idle, change.wheel, change.repeat) ||
       change.idle > .01 || Math.max(change.wheel, change.repeat) > Math.min(.01, 3 * change.idle) ||
       !centered() ||
       !trials.every(t => t.after.signature === t.before.signature)) return null;

@@ -35,6 +35,11 @@ for (const [active, inactive] of [['active', 'inert'], ['particles', 'ambient']]
     await check('baseline', 'passed');
     await capture(inactive, 'disabled');
     await check('disabled', 'failed');
+    const incompatible = JSON.parse(plan.stdout);
+    incompatible.journeys.wheelReveal.scheduleVersion = 2;
+    await writeFile(resolve(cwd, 'late-plan.json'), JSON.stringify(incompatible));
+    const late = await run('visual-check', 'disabled', '--plan', 'late-plan.json');
+    assert.equal(JSON.parse(late.stdout).journeys.find(row => row.phase === 'wheelReveal').status, 'unverified');
     await capture(active, 'restored');
     await check('restored', 'passed');
     await capture(active, 'skipped', false);

@@ -106,8 +106,10 @@ function provenance(run) {
 function reserveReveal(reference, holdout) {
   if (reference.runs.desktop.fixedScene) {
     if (![reference, holdout].every(e => fixedResponse(e) === 'responded')) return null;
+    const scheduleVersion = reference.runs.desktop.fixedScene.version;
+    if (holdout.runs.desktop.fixedScene.version !== scheduleVersion) return null;
     const visits = [reference, holdout].flatMap(e => e.runs.desktop.fixedScene.trials.map(t => t.id));
-    return new Set(visits).size === 6 ? { kind: 'fixed', visits } : null;
+    return new Set(visits).size === 6 ? { kind: 'fixed', scheduleVersion, visits } : null;
   }
   const expected = classifyWheelReveal(holdout);
   if (!portableReveal(expected) || !isDeepStrictEqual(expected, classifyWheelReveal(reference))) return null;
@@ -116,7 +118,7 @@ function reserveReveal(reference, holdout) {
 }
 
 function compareFixed(plan, evidence, contextGap) {
-  const { visits } = plan.journeys.wheelReveal;
+  const { visits, scheduleVersion } = plan.journeys.wheelReveal;
   const { desktop } = evidence.runs;
   const context = plan.contexts.desktop;
   const actual = fixedResponse(evidence);
@@ -124,6 +126,7 @@ function compareFixed(plan, evidence, contextGap) {
     dimension: 'visual', property: 'response', expected: 'responded' };
   if (!context || !plan.journeys.profiles.desktop || !Array.isArray(visits) ||
       visits.length !== 6 || new Set(visits).size !== 6 || !actual ||
+      desktop.fixedScene.version !== scheduleVersion ||
       (actual === 'responded' && contextGap) ||
       desktop.fixedScene.trials.some(t => visits.includes(t.id)) ||
       plan.journeys.profiles.desktop.sources.includes(provenance(desktop)) ||
