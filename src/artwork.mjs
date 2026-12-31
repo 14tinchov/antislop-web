@@ -32,16 +32,21 @@ export async function measureImage(page, sample, viewport, opening) {
     const [before, isolated, after] = [opening, hidden, restored].map(buffer => PNG.sync.read(buffer));
     if ([before, isolated, after].some(p => p.width !== viewport[0] || p.height !== viewport[1])) return;
     const [x, y, width, height] = viewportBox;
-    let changed = 0, total = 0;
+    let changed = 0, total = 0, identical = true;
     for (let row = Math.ceil(y); row < Math.floor(y + height); row++) {
       for (let col = Math.ceil(x); col < Math.floor(x + width); col++) {
         const i = (row * before.width + col) * 4;
         if (before.data.readUInt32LE(i) !== after.data.readUInt32LE(i)) return;
-        if (before.data.readUInt32LE(i) !== isolated.data.readUInt32LE(i)) changed++;
+        if (before.data.readUInt32LE(i) !== isolated.data.readUInt32LE(i)) {
+          identical = false;
+          if (Math.abs(before.data[i] - isolated.data[i]) >= 24 ||
+              Math.abs(before.data[i + 1] - isolated.data[i + 1]) >= 24 ||
+              Math.abs(before.data[i + 2] - isolated.data[i + 2]) >= 24) changed++;
+        }
         total++;
       }
     }
-    return { viewportBox, changed, total };
+    if (identical || changed > 0) return { viewportBox, changed, total };
   } finally {
     await image.dispose();
   }

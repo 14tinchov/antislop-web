@@ -297,7 +297,8 @@ function letteringDelivery(expected, actual) {
 
 function visibleImage(run) {
   const subject = run?.visibleSubject;
-  if (!subject || !run.captureId || !run.visual?.initial?.rendered || !run.visual.initial.composition) return null;
+  if (!subject || !run.captureId || !run.visual?.initial?.rendered ||
+      run.visual.initial.composition?.dominantMediaBox?.kind !== 'img') return null;
   const role = mediaRole(compositionSources(run));
   if (role?.kind !== 'img' || role.sample.replacedMedia?.source !== 'image' || !role.sample.state ||
       !isDeepStrictEqual(subject.viewportBox, role.sample.viewportBox)) return null;
@@ -350,7 +351,7 @@ export function visualPlan(evidence, holdout) {
       if (role === 'dominantMediaBox' && composition[role].kind === 'canvas') {
         const subject = run.canvasSubject;
         const unique = mediaRole(sources);
-        const luma = unique && run.visual.initial.rendered && isDeepStrictEqual(subject?.viewportBox, source.viewportBox)
+        const luma = unique && run.visual?.initial?.rendered && isDeepStrictEqual(subject?.viewportBox, source.viewportBox)
           ? subject?.luma : null;
         const value = luma === 'flat' ? 'flat' : structuredLuma(luma) ? 'structured' : null;
         if (value) canvasSubjects[profile] = structuredClone(luma);
@@ -409,7 +410,7 @@ export function visualPlan(evidence, holdout) {
     for (const profile of Object.keys(contexts)) {
       const run = evidence.runs?.[profile];
       if (run?.visual?.initial?.composition?.dominantMediaBox?.kind !== 'img') continue;
-      const first = visibleImage(run);
+      const first = contexts[profile] && visibleImage(run);
       const second = plan.journeys.profiles[profile] && visibleImage(holdout.runs[profile]);
       const agreed = first?.expected === 'painted' && second?.expected === 'painted' &&
         isDeepStrictEqual(first.nodeState, second.nodeState);
@@ -442,7 +443,8 @@ export function compareVisual(plan, candidateEvidence) {
     if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('Invalid visual tolerance');
     const context = plan.contexts?.[profile];
     const subject = check.property === 'visibleSubject';
-    const observation = subject ? visibleImage(candidateEvidence.runs?.[profile]) : observations.get(identity(check));
+    const observation = subject ? candidate.contexts[profile] && visibleImage(candidateEvidence.runs[profile])
+      : observations.get(identity(check));
     const actual = observation?.expected ?? null;
     let reason;
     if (!context || !candidate.contexts[profile]) reason = 'Incomplete initial capture';

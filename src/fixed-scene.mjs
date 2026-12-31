@@ -170,32 +170,27 @@ async function readFrame(directory, frame) {
 }
 
 export async function verifyFixedFrames(evidence, directory) {
-  const { settings, runs } = evidence;
+  const { runs } = evidence;
   const run = runs.desktop;
   const trace = run?.fixedScene;
   if (!trace) return;
   try {
-    if (run.status !== 'captured') {
-      if (fixedResponse(evidence) !== 'no-response') return;
+    const response = fixedResponse(evidence);
+    if (!response && run.status !== 'captured') return;
+    if (response) {
       const source = PNG.sync.read(await readFrame(directory, trace.source));
       const pairs = [];
+      let opening;
       for (const { before, after } of trace.trials) {
-        const start = PNG.sync.read(await readFrame(directory, before));
+        const bytes = await readFrame(directory, before);
+        const start = PNG.sync.read(bytes);
         const end = PNG.sync.read(await readFrame(directory, after));
         if (!same([start.width, start.height], trace.viewport) || !same([end.width, end.height], trace.viewport) ||
             paintedFraction(source, start) !== before.difference) throw Error('Changed opening');
         pairs.push([start, end]);
+        if (before.image === run.checkpoints?.[0]?.screenshot) opening = bytes;
       }
       if (!same(sceneChange(pairs), trace.change)) throw Error('Changed wheel observation');
-      return;
-    }
-    if (!fixedSceneGap(run, settings?.profiles?.desktop, evidence)) {
-      const frames = [trace.source, ...trace.trials.flatMap(t => [t.before, t.after])];
-      let opening;
-      for (const frame of frames) {
-        const bytes = await readFrame(directory, frame);
-        if (frame.image === run.checkpoints[0].screenshot) opening = bytes;
-      }
       return opening;
     }
   } catch {}

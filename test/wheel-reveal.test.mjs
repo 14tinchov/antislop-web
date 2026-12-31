@@ -201,6 +201,12 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   const saved = JSON.parse(JSON.stringify(active));
   await verifyFixedFrames(saved, root);
   assert.deepEqual(assessCoverage(saved), assessCoverage(active));
+  const canvas = structuredClone(saved);
+  const run = canvas.runs.desktop;
+  run.samples = [{ tag: 'canvas', kind: 'media', inViewport: true, viewportBox: [0, 0, 960, 600], state: {}, paint: {} }];
+  run.fixedScene.measurement = createHash('sha256').update(JSON.stringify(run.samples)).digest('hex');
+  const canvasReport = compareVisual(visualPlan(canvas), canvas);
+  assert.equal(canvasReport.checks.find(row => row.property === 'subjectPresence').status, 'unverified');
   const ungranted = structuredClone(saved);
   delete ungranted.settings.wheelReveal;
   assert.equal(assessCoverage(ungranted).profiles.desktop.opening.status, 'unverified');
@@ -231,6 +237,11 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
     assert.ok(generationInput(stale).diagnosis, String(corrupt));
   }
   await writeFile(join(root, desktop.wheelReveal.after), await readFile(join(root, desktop.wheelReveal.before)));
+  const inconsistent = structuredClone(saved);
+  const confirmation = inconsistent.runs.desktop.fixedScene.trials[2];
+  confirmation.after.paint = confirmation.before.paint;
+  await verifyFixedFrames(inconsistent, root);
+  assert.equal(fixedResponse(inconsistent), null);
   await verifyFixedFrames(saved, root);
   assert.equal(assessCoverage(saved).profiles.desktop.wheelReveal.status, 'unverified');
   assert.equal(fixedResponse(saved), null);
