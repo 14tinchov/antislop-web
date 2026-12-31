@@ -1,3 +1,52 @@
+import { PNG } from 'pngjs';
+
+export async function measureImage(page, sample, viewport, opening) {
+  const { node, box, viewportBox, asset, paint } = sample;
+  const image = await page.evaluateHandle(index => document.body.querySelectorAll('*')[index], node);
+  const matches = offset => image.evaluate((el, expected) => {
+    if (!(el instanceof HTMLImageElement) || !el.isConnected || !el.complete || !el.naturalWidth ||
+        el.currentSrc !== expected.asset || scrollX || scrollY ||
+        innerWidth !== expected.viewport[0] || innerHeight !== expected.viewport[1]) return false;
+    const rect = el.getBoundingClientRect();
+    return [rect.x, rect.y, rect.width, rect.height].every((v, i) => Math.round(v * 100) / 100 === expected.box[i]) &&
+      getComputedStyle(el).objectPosition === expected.offset;
+  }, { box, asset, viewport, offset });
+  const shot = () => page.screenshot({ timeout: 2500, scale: 'css' });
+  try {
+    if (!await matches(paint.objectPosition)) return;
+    // Move only the replaced content. Hiding the element would also remove its border and background.
+    const offset = await image.evaluate(el => `${el.clientWidth + 1}px 0px`);
+    const animation = await image.evaluateHandle((el, objectPosition) =>
+      el.animate([{ objectPosition }, { objectPosition }], { duration: 1, fill: 'both' }), offset);
+    let hidden;
+    try {
+      if (!await matches(offset)) return;
+      hidden = await shot();
+      if (!await matches(offset)) return;
+    } finally {
+      await animation.evaluate(effect => effect.cancel());
+      await animation.dispose();
+    }
+    const restored = await shot();
+    if (!await matches(paint.objectPosition)) return;
+    const [before, isolated, after] = [opening, hidden, restored].map(buffer => PNG.sync.read(buffer));
+    if ([before, isolated, after].some(p => p.width !== viewport[0] || p.height !== viewport[1])) return;
+    const [x, y, width, height] = viewportBox;
+    let changed = 0, total = 0;
+    for (let row = Math.ceil(y); row < Math.floor(y + height); row++) {
+      for (let col = Math.ceil(x); col < Math.floor(x + width); col++) {
+        const i = (row * before.width + col) * 4;
+        if (before.data.readUInt32LE(i) !== after.data.readUInt32LE(i)) return;
+        if (before.data.readUInt32LE(i) !== isolated.data.readUInt32LE(i)) changed++;
+        total++;
+      }
+    }
+    return { viewportBox, changed, total };
+  } finally {
+    await image.dispose();
+  }
+}
+
 function artworkState() {
   const elements = document.querySelectorAll('img,video,canvas,svg');
   const subjects = [];

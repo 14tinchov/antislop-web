@@ -198,6 +198,24 @@ test('opening canvas checks compare spatial structure independently of color, su
   }
 });
 
+test('an independent illustration finding preserves the automated abstention', () => {
+  const plan = visualPlan(canvas());
+  const sheet = worksheet(plan, {});
+  const desktop = sheet.rows.filter(row => row.profile === 'desktop');
+  for (const row of desktop) Object.assign(row, { status: 'unverified', note: 'No comparable view.' });
+  const review = () => reconcile(plan, canvas('rotated'), {}, sheet);
+  assert.equal(review().blocking, true);
+  for (const criterion of ['visible-subject', 'title-overlap', 'focal-color', 'control-roles']) {
+    const note = `Desktop ${criterion}: compare the center of frames A and B.`;
+    Object.assign(desktop.find(row => row.criterion === criterion), { status: 'failed', note });
+    const row = review().rows.find(row => row.profile === 'desktop' && row.criterion === criterion);
+    assert.equal(row.human.note, note);
+    assert.equal(row.machine.status, criterion === 'visible-subject' ? 'unverified' : 'unsupported');
+    assert.equal(row.result, 'human-failed');
+    assert.equal(row.blocking, true);
+  }
+});
+
 test('canvas presence needs a structured reference, comparable state and evidence for one media role', () => {
   const reference = canvas();
   const verdict = (left, right) => compareVisual(visualPlan(left), right).checks

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual as same } from 'node:util';
+import { PNG } from 'pngjs';
+import { paintedFraction } from './animation-painted-probe.mjs';
 import { privateOpeningPair } from './entry-availability.mjs';
 import { readRegular } from './video-evidence.mjs';
 import { inputAtMs, probeLimits, sampleAtMs } from './wheel-reveal.mjs';
@@ -78,8 +80,8 @@ function matchedOpening(visit, idle, schedule) {
     fraction(visit.openingDifference) && visit.openingDifference <= .01;
 }
 
-export function fixedTrialGap(trace, entry) {
-  const { cost, trials, change } = trace;
+function fixedVisitGap(trace, entry) {
+  const { cost, trials } = trace;
   const schedule = trace.version === 1 ? standard : fixedSchedule(entry);
   if (cost?.contexts !== probeLimits.contexts || cost.forward !== 2 || cost.reverse !== 0 ||
       trace.version !== schedule.version || !Number.isInteger(cost.elapsedMs) || cost.elapsedMs > schedule.limit)
@@ -91,6 +93,13 @@ export function fixedTrialGap(trace, entry) {
         Math.abs(t.after.ms - trials[0].after.ms) <= 200) ||
       Math.abs(trials[1].events[0].ms - trials[2].events[0].ms) > 200)
     return 'The idle and wheel visits did not match.';
+  return null;
+}
+
+export function fixedTrialGap(trace, entry) {
+  const gap = fixedVisitGap(trace, entry);
+  if (gap) return gap;
+  const { trials, change } = trace;
   if (![change?.idle, change?.wheel, change?.repeat, change?.repeated].every(fraction) ||
       change.repeated < .02 || change.repeated < 3 * change.idle ||
       change.repeated > Math.min(change.wheel, change.repeat) ||
@@ -100,7 +109,7 @@ export function fixedTrialGap(trace, entry) {
   return null;
 }
 
-export function fixedSceneGap(run, viewport, evidence) {
+function fixedSourceGap(run, viewport, evidence) {
   const trace = run.fixedScene;
   const entry = run.entryAvailability;
   const source = trace?.source;
@@ -109,15 +118,24 @@ export function fixedSceneGap(run, viewport, evidence) {
       evidence.settings.deviceScaleFactor !== 1 || trace?.channel !== evidence.settings.channel ||
       trace?.browser !== evidence.browser || trace?.target !== evidence.target))
     return 'The desktop wheel grant or capture conditions do not match.';
-  if (trace?.status !== 'verified' || trace.profile !== 'desktop' ||
-      run.status !== 'captured' || !run.captureId || trace.captureId !== run.captureId ||
-      run.consent?.status !== 'not-observed' || !same(run.scrollOffset, [0, 0]) ||
+  if (trace?.profile !== 'desktop' || !run.captureId || trace.captureId !== run.captureId ||
       !sample || entry.identity.profile !== 'desktop' || !same(trace.identity, entry.identity) ||
       !Array.isArray(viewport) || viewport.length !== 2 || !viewport.every(n => Number.isInteger(n) && n > 0) ||
-      !same(trace.viewport, viewport) || !same(run.viewport, viewport) || !same(entry.identity.viewport, viewport) ||
-      !run.finalUrl || run.finalUrl !== entry.identity.openingUrl || source?.sampleId !== sample.id ||
+      !same(trace.viewport, viewport) || !same(entry.identity.viewport, viewport) || source?.sampleId !== sample.id ||
       source.image !== sample.image || source.image !== `desktop-availability-${sample.id}.png` ||
-      !hash(source.paint) || !hash(source.signature) || !Array.isArray(run.samples) ||
+      !hash(source.paint) || !hash(source.signature))
+    return 'The fixed scene does not match the measured opening.';
+  return null;
+}
+
+export function fixedSceneGap(run, viewport, evidence) {
+  const sourceGap = fixedSourceGap(run, viewport, evidence);
+  if (sourceGap) return sourceGap;
+  const { fixedScene: trace, entryAvailability: entry } = run;
+  if (trace.status !== 'verified' || run.status !== 'captured' ||
+      run.consent?.status !== 'not-observed' || !same(run.scrollOffset, [0, 0]) ||
+      !same(run.viewport, viewport) || !run.finalUrl || run.finalUrl !== entry.identity.openingUrl ||
+      !Array.isArray(run.samples) ||
       !run.samples.some(s => s.inViewport) || trace.measurement !== digest(JSON.stringify(run.samples)) ||
       run.checkpoints?.[0]?.screenshot !== 'desktop-fixed-repeat-before.png')
     return 'The fixed scene does not match the measured opening.';
@@ -129,19 +147,54 @@ export function fixedSceneGap(run, viewport, evidence) {
   return null;
 }
 
+export function fixedResponse(evidence) {
+  const run = evidence.runs?.desktop;
+  const trace = run?.fixedScene;
+  const viewport = evidence.settings?.profiles?.desktop;
+  if (!trace || !evidence.browser || !evidence.target || !evidence.settings?.channel) return null;
+  if (run.status === 'captured') return fixedSceneGap(run, viewport, evidence) ? null : 'responded';
+  if (run.status !== 'failed' || trace.status !== 'refused' || fixedSourceGap(run, viewport, evidence) ||
+      fixedVisitGap(trace, run.entryAvailability)) return null;
+  const { change, trials } = trace;
+  if (![change?.idle, change?.wheel, change?.repeat].every(fraction) || change.repeated !== 0 ||
+      change.idle > .01 || Math.max(change.wheel, change.repeat) > Math.min(.01, 3 * change.idle) ||
+      !trials.slice(1).every(t => same(t.events[0].point, t.probe.input.point)) ||
+      !trials.every(t => t.after.signature === t.before.signature)) return null;
+  return 'no-response';
+}
+
+async function readFrame(directory, frame) {
+  const bytes = await readRegular(directory, frame.image);
+  if (digest(bytes) !== frame.paint) throw Error('Changed frame');
+  return bytes;
+}
+
 export async function verifyFixedFrames(evidence, directory) {
   const { settings, runs } = evidence;
   const run = runs.desktop;
   const trace = run?.fixedScene;
-  if (!trace || run.status !== 'captured') return;
+  if (!trace) return;
   try {
+    if (run.status !== 'captured') {
+      if (fixedResponse(evidence) !== 'no-response') return;
+      const source = PNG.sync.read(await readFrame(directory, trace.source));
+      const pairs = [];
+      for (const { before, after } of trace.trials) {
+        const start = PNG.sync.read(await readFrame(directory, before));
+        const end = PNG.sync.read(await readFrame(directory, after));
+        if (!same([start.width, start.height], trace.viewport) || !same([end.width, end.height], trace.viewport) ||
+            paintedFraction(source, start) !== before.difference) throw Error('Changed opening');
+        pairs.push([start, end]);
+      }
+      if (!same(sceneChange(pairs), trace.change)) throw Error('Changed wheel observation');
+      return;
+    }
     if (!fixedSceneGap(run, settings?.profiles?.desktop, evidence)) {
       const frames = [trace.source, ...trace.trials.flatMap(t => [t.before, t.after])];
       let opening;
-      for (const { image, paint } of frames) {
-        const bytes = await readRegular(directory, image);
-        if (digest(bytes) !== paint) throw Error('Changed frame');
-        if (image === run.checkpoints[0].screenshot) opening = bytes;
+      for (const frame of frames) {
+        const bytes = await readFrame(directory, frame);
+        if (frame.image === run.checkpoints[0].screenshot) opening = bytes;
       }
       return opening;
     }

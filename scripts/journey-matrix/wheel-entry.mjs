@@ -5,6 +5,7 @@ import { copyFile, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 import { serveOpenings } from '../../test-support/interactive-opening.mjs';
@@ -12,6 +13,7 @@ import { workspace } from './packages.mjs';
 
 if (!process.argv[2]) throw Error('Pass the installed antislop-web package directory.');
 const cli = resolve(process.argv[2], 'src/cli.mjs');
+const { fixedResponse, verifyFixedFrames } = await import(pathToFileURL(resolve(process.argv[2], 'src/fixed-scene.mjs')));
 const exec = promisify(execFile);
 const root = await workspace();
 const run = (...args) => exec(process.execPath, [cli, ...args], { cwd: root });
@@ -62,11 +64,13 @@ async function inspect(t, dir, flags, measured) {
   assert.ok(!files.some(file => file.endsWith('.webm')));
   let bytes = 0;
   for (const file of files) bytes += (await stat(join(dir, file))).size;
-  const { settings, runs } = JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
+  const evidence = JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
+  await verifyFixedFrames(evidence, dir);
+  const { settings, runs } = evidence;
   assert.deepEqual(settings.profiles, { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] });
   if (measured) assert.equal(runs.desktop.samples.find(sample => sample.tag === 'h1').text, 'Morning');
   t.diagnostic(JSON.stringify({ dir, bytes, proof: profiles.desktop.wheelReveal }));
-  return { desktop: profiles.desktop, run: runs.desktop };
+  return { desktop: profiles.desktop, run: runs.desktop, response: fixedResponse(evidence) };
 }
 
 async function transfer(dir, measured, specDir = `${dir}-spec`) {
@@ -167,7 +171,11 @@ describe('fixed opening', () => {
     const requests = visits.length;
     const granted = flags.includes('--wheel-reveal');
     const measured = granted && ['active', 'particles'].includes(route);
-    const { desktop, run: original } = await inspect(t, dir, flags, measured);
+    const { desktop, run: original, response } = await inspect(t, dir, flags, measured);
+    const negative = granted && ['inert', 'ambient'].includes(route);
+    assert.equal(response, measured ? 'responded' : negative ? 'no-response' : null);
+    if (negative) assert.equal(original.status, 'failed');
+    if (response) t.diagnostic(JSON.stringify({ response, change: original.fixedScene.change }));
     const proof = desktop.wheelReveal;
     t.diagnostic(JSON.stringify({ visits, inputs }));
     if (proof.cost?.contexts) {

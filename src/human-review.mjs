@@ -13,7 +13,11 @@ const criteria = {
   'keyboard-focus': { prompt: 'Use Tab and Shift+Tab. Check order, visibility and focus return.' },
   gestures: { profile: 'mobile', prompt: 'Try permitted taps and swipes. Describe feedback and recovery.' },
   'art-direction': { state: 'initial', prompt: 'Compare framing, crop, lighting, perspective and visual weight. Only crop position is measured here.' },
-  'wheel-reveal': { phase: 'wheelReveal', profile: 'desktop', prompt: 'If permitted, compare the opening at rest and after one wheel input.' },
+  'visible-subject': { illustration: true, state: 'initial', prompt: 'Identify the visible subject and its crop. Cite the foreground region and paired renders, including the restored layer.' },
+  'title-overlap': { illustration: true, prompt: 'Read the headline. Cite the intersection and isolated layers showing which paint covers the other.' },
+  'focal-color': { illustration: true, prompt: 'Compare the area of the focal color, not just its hue. Cite the same region in both renders.' },
+  'control-roles': { illustration: true, prompt: 'Locate the brand and primary action by purpose. Cite each position in both renders.' },
+  'wheel-reveal': { phase: 'wheelReveal', profile: 'desktop', prompt: 'Cite the desktop region and paired idle and repeated wheel traces. Distinguish missing input from a missing response.' },
   'pointer-follow': { phase: 'pointerFollow', profile: 'desktop', prompt: 'Compare artwork at rest, on movement to the right edge, on return to center and after exit.' },
 };
 
@@ -26,6 +30,7 @@ const outcomes = {
 };
 
 const profiles = ['desktop', 'tablet', 'mobile'];
+const subject = row => row.property === 'visibleSubject' || row.property === 'subjectPresence';
 const nonblank = value => typeof value === 'string' && value.trim().length > 0;
 
 function prepareReview(plan, binding) {
@@ -57,6 +62,7 @@ function prepareReview(plan, binding) {
   for (const profile of requiredProfiles) {
     for (const [criterion, rule] of Object.entries(criteria)) {
       if (rule.profile && rule.profile !== profile) continue;
+      if (rule.illustration && !plan.checks.some(c => c.profile === profile && subject(c))) continue;
       if (['wheelReveal', 'pointerFollow'].includes(rule.phase) && !Object.hasOwn(plan.journeys ?? {}, rule.phase)) continue;
       rows.push({ profile, criterion, prompt: rule.prompt, status: 'pending', note: '' });
     }
@@ -94,6 +100,7 @@ function machineResult(report, { profile, criterion }) {
   const matches = row => {
     if (row.profile !== profile) return false;
     if (phase) return row.phase === phase;
+    if (subject(row) || criterion === 'visible-subject') return subject(row) && criterion === 'visible-subject';
     const crop = ['cropXPercent', 'cropYPercent'].includes(row.property);
     return row.state === state && crop === (criterion === 'art-direction');
   };

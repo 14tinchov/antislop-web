@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import { compositionSources, firstViewComposition, renderedFrame, renderedTone } from './visual.mjs';
+import { compositionSources, firstViewComposition, mediaRole, renderedFrame, renderedTone } from './visual.mjs';
 import { interactionProbes, runtimeMarkers, sceneGeometry, touchProbe, wheelProbe } from './probe.mjs';
 import { captureTypography } from './typography.mjs';
 import { captureHeroVisual, captureReducedAmbient } from './hero-visual.mjs';
@@ -15,7 +15,7 @@ import { measureHeading } from './painted-text-contrast.mjs';
 import { covered, entryGeometry, observeEntry, observeProfileOpening, probeViewportRecovery } from './entry-availability.mjs';
 import { captureFixedScene, captureWheelReveal, openingProbeBudget } from './wheel-reveal-probe.mjs';
 import { capturePointerFollow } from './pointer-follow-probe.mjs';
-import { watchArtwork } from './artwork.mjs';
+import { measureImage, watchArtwork } from './artwork.mjs';
 
 export const defaultProfiles = { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] };
 export const browserChannel = process.env.STYLE_CHROME === '1' ? 'chrome' : 'chromium';
@@ -576,6 +576,10 @@ export async function capture(target, out, options = {}, attempt) {
               } catch (error) { captureWarnings.add(`Visual PNG: ${error.message}`); }
             }
             visual[label] = { composition, rendered };
+            const role = mediaRole(sources);
+            if (rendered && role?.kind === 'img' && role.sample.replacedMedia?.source === 'image') {
+              evidence.visibleSubject = await measureImage(page, role.sample, evidence.viewport, png).catch(() => null);
+            }
           }
           checkpoints.push({ action: label, screenshot, early, late, changes, ...(scene ? { scene } : {}) });
           if (label === 'initial') paintedContrast = await measureHeading(page, panels).catch(() => ({ status: 'unavailable' }));
