@@ -152,13 +152,14 @@ export function fixedResponse(evidence) {
   const trace = run?.fixedScene;
   const viewport = evidence.settings?.profiles?.desktop;
   if (!trace || !evidence.browser || !evidence.target || !evidence.settings?.channel) return null;
-  if (run.status === 'captured') return fixedSceneGap(run, viewport, evidence) ? null : 'responded';
+  const centered = () => trace.trials.slice(1).every(t => same(t.events[0].point, t.probe.input.point));
+  if (run.status === 'captured') return fixedSceneGap(run, viewport, evidence) || !centered() ? null : 'responded';
   if (run.status !== 'failed' || trace.status !== 'refused' || fixedSourceGap(run, viewport, evidence) ||
       fixedVisitGap(trace, run.entryAvailability)) return null;
   const { change, trials } = trace;
   if (![change?.idle, change?.wheel, change?.repeat].every(fraction) || change.repeated !== 0 ||
       change.idle > .01 || Math.max(change.wheel, change.repeat) > Math.min(.01, 3 * change.idle) ||
-      !trials.slice(1).every(t => same(t.events[0].point, t.probe.input.point)) ||
+      !centered() ||
       !trials.every(t => t.after.signature === t.before.signature)) return null;
   return 'no-response';
 }

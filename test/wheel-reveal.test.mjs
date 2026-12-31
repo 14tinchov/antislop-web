@@ -190,6 +190,9 @@ test('a fixed opening needs its own repeated wheel evidence, not a panel replace
   assert.equal(desktop.opening.status, 'measured');
   assert.equal(desktop.wheelReveal.response, 'fixed-scene-changed');
   assert.equal(fixedResponse(active), 'responded');
+  const offCenter = structuredClone(active);
+  offCenter.runs.desktop.fixedScene.trials[1].events[0].point = [0, 0];
+  assert.equal(fixedResponse(offCenter), null);
   assert.equal(desktop.wheelReveal.documentTravelPx, 0);
   assert.equal(desktop.scroll.status, 'unverified');
   assert.equal(classifyWheelReveal(active).trigger, 'unverified');
