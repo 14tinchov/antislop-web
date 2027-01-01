@@ -66,7 +66,7 @@ const properties = {
   display: type, heading: type, body: type, control: { ...type, ...region }, headline: { ...region, ...type },
   media: { kind: ['keyword', oneOf('video')], box: region.box, clipped: region.clipped, viewportPct: region.viewportPct,
     headlineOverlap: ['keyword', oneOf('image-in-front')],
-    paintedViewportPct: ['%', value => positive(value) && value <= 100],
+    imageDifferencePct: ['%', value => nonnegative(value) && value <= 100],
     cropAlignment: ['%', value => only(value, ['axis', 'percent']) && ['x', 'y'].includes(value.axis) &&
       nonnegative(value.percent) && value.percent <= 100],
     candidates: region.candidates, sharedWith: ['role', oneOf('headline', 'control')] },
@@ -279,10 +279,10 @@ function validMeasurement(item) {
   if (!only(item, ['role', 'state', 'properties'])) return false;
   const { role, state, properties: values } = item;
   const schema = measurementSchema(role, state);
-  const image = values?.cropAlignment || values?.paintedViewportPct || values?.headlineOverlap;
+  const image = values?.cropAlignment || values?.imageDifferencePct || values?.headlineOverlap;
   if ((values?.kind || image) && (values.candidates || values.sharedWith)) return false;
   if (values?.kind && image) return false;
-  if (values?.headlineOverlap && !values.paintedViewportPct) return false;
+  if (values?.headlineOverlap && !values.imageDifferencePct) return false;
   return schema && record(values) && Object.keys(values).length > 0 && Object.entries(values).every(([key, entry]) => {
     if (!Object.hasOwn(schema, key) || !only(entry, ['unit', 'value'])) return false;
     const [unit, valid] = schema[key];

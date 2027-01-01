@@ -5,9 +5,13 @@ async function probeLetters(page, heading, shot) {
     const el = document.body.querySelectorAll('*')[node];
     if (!(el instanceof HTMLElement) || el.childElementCount || !el.textContent.trim()) return null;
     const css = getComputedStyle(el);
-    if (css.color !== type.color || css.webkitTextFillColor !== css.color ||
+    if (!/^rgb\(\d+, \d+, \d+\)$/.test(css.color) || css.color !== type.color || css.webkitTextFillColor !== css.color ||
         css.textShadow !== 'none' || css.textDecorationLine !== 'none' ||
         ['::before', '::after'].some(p => getComputedStyle(el, p).content !== 'none')) return null;
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.mixBlendMode !== 'normal' || style.opacity !== '1' || style.filter !== 'none') return null;
+    }
     const animation = el.animate([{ color: 'black' }, { color: 'white' }], { duration: 1, fill: 'both' });
     animation.pause();
     return animation;

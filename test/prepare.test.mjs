@@ -654,6 +654,14 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   ]);
   assert.match(conflict, /- desktop: .*text clearance: clear above \(observed\); headline stacking: unverified; focal color: unverified/);
   assert.match(conflict, /- mobile: .*headline stacking: text overlay \(inferred\)/);
+  const measured = buildSpec({ version: 1, profiles: { desktop: { status: 'observed', viewport: [1440, 900],
+    layout: { roles: { media: { box: [0, 0, 1440, 900], headlineOverlap: 'image-in-front', imageDifferencePct: 8 } } } } } });
+  const measuredBrief = reusePrompt(measured, 'Café').split('```json')[0];
+  assert.match(measuredBrief, /changed 8% of viewport pixels above the contrast threshold/);
+  assert.match(measuredBrief, /Place the painted illustration in front/);
+  const disputedBrief = reusePrompt({ ...measured, interpretations: [reading('desktop', 'text-overlay')] }, 'Café').split('```json')[0];
+  assert.match(disputedBrief, /Headline stacking is disputed/);
+  assert.doesNotMatch(disputedBrief, /Place the painted illustration in front|text overlay \(observed\)/);
   assert.doesNotMatch(conflict, /Paint part of the subject|broad fill|in front of/i);
   assert.throws(() => validateSpec({ ...spec, interpretations: [reading('desktop', 'subject-over-headline', 'inferred')] }));
   assert.equal(await reuseArt('stacked', readings, '--stack', 'HTML'), edgeBrief);

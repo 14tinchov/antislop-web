@@ -28,7 +28,8 @@ test('a transparent illustration loses its visible subject without changing its 
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400">
       <circle cx="200" cy="200" r="160" fill="crimson" opacity="${opacity}"/></svg>`;
     const html = `<!doctype html><meta name="viewport" content="width=device-width">
-      <h1 style="text-align:center;margin-top:45vh;${titleInFront ? 'position:relative;z-index:1' : ''}">Morning coffee</h1>
+      <h1 style="text-align:center;margin-top:45vh;${titleInFront ? 'position:relative;z-index:1;' : ''}
+        ${name === 'translucent' ? 'color:rgba(0,0,0,.5)' : ''}">Morning coffee</h1>
       <img style="position:absolute;left:15vw;top:20vh;width:70vw;height:60vh;${name === 'tinted' ? 'background:#f7edd966' : ''}"
        src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
     const evidence = { version: 1, browser: browser.version(), target: 'about:blank', settings, runs: {} };
@@ -85,5 +86,6 @@ test('a transparent illustration loses its visible subject without changing its 
   await writeFile(saved, JSON.stringify(command('visual-plan', reference, '--holdout', renders[1])));
   assert.deepEqual(subjects(renders[0]), unavailable);
   await render('behind', 1, true);
+  await render('translucent', 1, true);
   await render('tinted');
 });

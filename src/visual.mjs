@@ -225,9 +225,8 @@ export function openingLayout({ viewport, samples, capped, scrollOffset, hidden,
     const { changed, total, covered, headlineNode } = visibleSubject;
     const [x, y, w, h] = visibleSubject.viewportBox;
     const pixels = (Math.floor(x + w) - Math.ceil(x)) * (Math.floor(y + h) - Math.ceil(y));
-    if (total === pixels && Number.isSafeInteger(changed) && changed > 0 && changed <= total &&
-        round(100 * changed / (width * height)) > 0) {
-      roles.media.paintedViewportPct = round(100 * changed / (width * height));
+    if (total === pixels && Number.isSafeInteger(changed) && changed > 0 && changed <= total) {
+      roles.media.imageDifferencePct = round(100 * changed / (width * height));
       if (counts.headline === 1 && headlineNode === headline.node &&
           Number.isSafeInteger(covered) && covered > 1 && covered <= changed) {
         roles.media.headlineOverlap = 'image-in-front';
