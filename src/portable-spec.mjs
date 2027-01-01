@@ -65,6 +65,8 @@ const region = {
 const properties = {
   display: type, heading: type, body: type, control: { ...type, ...region }, headline: { ...region, ...type },
   media: { kind: ['keyword', oneOf('video')], box: region.box, clipped: region.clipped, viewportPct: region.viewportPct,
+    headlineOverlap: ['keyword', oneOf('image-in-front')],
+    paintedViewportPct: ['%', value => positive(value) && value <= 100],
     cropAlignment: ['%', value => only(value, ['axis', 'percent']) && ['x', 'y'].includes(value.axis) &&
       nonnegative(value.percent) && value.percent <= 100],
     candidates: region.candidates, sharedWith: ['role', oneOf('headline', 'control')] },
@@ -122,7 +124,8 @@ export const mediaTraits = {
   lighting: ['soft-light', 'hard-light', 'side-light', 'light-from-left', 'light-from-right', 'front-light', 'backlight', 'rim-light'],
   'painted scale': ['small', 'partial', 'dominant'],
   contrast: ['low-contrast', 'medium-contrast', 'high-contrast'],
-  'text clearance': ['clear-left', 'clear-right', 'clear-above', 'clear-below', 'clear-center', 'text-overlay', 'subject-over-headline'],
+  'text clearance': ['clear-left', 'clear-right', 'clear-above', 'clear-below', 'clear-center'],
+  'headline stacking': ['text-overlay', 'subject-over-headline'],
   'focal color': [...accentColors, 'teal', 'brown', 'gray', 'pink'].map(color => `${color}-fill`),
 };
 
@@ -276,8 +279,10 @@ function validMeasurement(item) {
   if (!only(item, ['role', 'state', 'properties'])) return false;
   const { role, state, properties: values } = item;
   const schema = measurementSchema(role, state);
-  if ((values?.kind || values?.cropAlignment) && (values.candidates || values.sharedWith)) return false;
-  if (values?.kind && values.cropAlignment) return false;
+  const image = values?.cropAlignment || values?.paintedViewportPct || values?.headlineOverlap;
+  if ((values?.kind || image) && (values.candidates || values.sharedWith)) return false;
+  if (values?.kind && image) return false;
+  if (values?.headlineOverlap && !values.paintedViewportPct) return false;
   return schema && record(values) && Object.keys(values).length > 0 && Object.entries(values).every(([key, entry]) => {
     if (!Object.hasOwn(schema, key) || !only(entry, ['unit', 'value'])) return false;
     const [unit, valid] = schema[key];

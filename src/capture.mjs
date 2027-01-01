@@ -578,7 +578,8 @@ export async function capture(target, out, options = {}, attempt) {
             visual[label] = { composition, rendered };
             const role = mediaRole(sources);
             if (rendered && role?.kind === 'img' && role.sample.replacedMedia?.source === 'image') {
-              evidence.visibleSubject = await measureImage(page, role.sample, evidence.viewport, png).catch(() => null);
+              evidence.visibleSubject = await measureImage(page, role.sample, evidence.viewport, png,
+                sources.counts.headline === 1 ? sources.headline : undefined).catch(() => null);
             }
           }
           checkpoints.push({ action: label, screenshot, early, late, changes, ...(scene ? { scene } : {}) });

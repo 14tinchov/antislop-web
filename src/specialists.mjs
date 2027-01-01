@@ -337,6 +337,9 @@ function roleInstructions(role, question, facts, ids, hostFields) {
     ...(Object.values(facts.profiles).some(p => p.consent?.status === 'dismissed-comparable') ? [
       'The settled opening may show content uncovered after explicit consent refusal. Do not treat a notice visible on arrival as a persistent editorial element.',
     ] : []),
+    ...(role === 'art' ? [
+      'Where the main painted subject and the largest headline letters visibly intersect, which covers the other? Ignore captions, navigation and all other text. Omit the stacking order if there is no visible intersection or the order is uncertain.',
+    ] : []),
     ...(role === 'details' ? [navigationObservation,
       'Distribute header findings across fineTypography, rulesAndBorders and smallControls. Keep citations.'] : []),
     ...(role === 'motion' && Object.values(facts.profiles).some(p => p.complexGraphics) ? [
@@ -369,7 +372,8 @@ function roleInstructions(role, question, facts, ids, hostFields) {
       ...(role === 'art' ? [
         'For the main painted subject, repeat the media field once per supported trait per profile. Cite the initial scene for that profile. A media box alone cannot establish painted scale or crop.',
         'For media, use exactly one label below as detail. Compare the subject with its background for contrast. Text clearance is the space left for copy. Omit unclear traits and never name the subject.',
-        'Use subject-over-headline only for visible foreground paint covering part of the headline letters. Use text-overlay for text in front. For focal color report only a broad, clearly visible fill on the subject, not its background or an accent. Both foreground overlap and focal color require observed evidence. For crop, inspect where painted content actually crosses a frame edge.',
+        'Report headline stacking separately from text clearance. Use subject-over-headline if the subject covers the letters or text-overlay if the letters cover the subject. Report at most one observed order per profile.',
+        'For focal color report only a broad, clearly visible fill on the subject, not its background or an accent. Cite observed evidence. For crop, inspect where painted content actually crosses a frame edge.',
         ...Object.entries(mediaTraits).map(([trait, labels]) => `${trait}: ${labels.join(', ')}`),
         'Use samePrimarySubject at most once per profile, only when you can see the same primary subject in two distinct poses with different accent colors. Omit uncertain identity. Use observed and cite exactly two scenes in order, never facts.',
         `For this field only, detail is an array in citation order. Choose two distinct poses from ${subjectPoses.join(', ')} and two distinct emphasis colors from ${accentColors.join(', ')}. Omit unsupported pairs. Example: [{"pose":"left","emphasis":"red"},{"pose":"right","emphasis":"cyan"}].`,

@@ -186,7 +186,7 @@ function gridMeasurement({ layout, box }) {
   return [{ box, columns, rows, rowGap: gap(layout.rowGap), columnGap: gap(layout.columnGap) }];
 }
 
-export function openingLayout({ viewport, samples, capped, scrollOffset, hidden }, identify) {
+export function openingLayout({ viewport, samples, capped, scrollOffset, hidden, visibleSubject }, identify) {
   if (capped || scrollOffset?.length !== 2 || scrollOffset.some(n => n !== 0) ||
       viewport?.length !== 2 || !viewport.every(n => Number.isFinite(n) && n > 0) || !samples) return null;
   const visible = samples.filter(s => validBox(s.viewportBox) && validBox(s.box));
@@ -220,6 +220,20 @@ export function openingLayout({ viewport, samples, capped, scrollOffset, hidden 
     };
   }
   const names = Object.keys(roles);
+  if (mediaRole(composition)?.kind === 'img' && visibleSubject &&
+      validBox(visibleSubject.viewportBox) && visibleSubject.viewportBox.every((n, i) => n === dominant.sample.viewportBox[i])) {
+    const { changed, total, covered, headlineNode } = visibleSubject;
+    const [x, y, w, h] = visibleSubject.viewportBox;
+    const pixels = (Math.floor(x + w) - Math.ceil(x)) * (Math.floor(y + h) - Math.ceil(y));
+    if (total === pixels && Number.isSafeInteger(changed) && changed > 0 && changed <= total &&
+        round(100 * changed / (width * height)) > 0) {
+      roles.media.paintedViewportPct = round(100 * changed / (width * height));
+      if (counts.headline === 1 && headlineNode === headline.node &&
+          Number.isSafeInteger(covered) && covered > 1 && covered <= changed) {
+        roles.media.headlineOverlap = 'image-in-front';
+      }
+    }
+  }
   const grids = visible.sort((a, b) => area(b.viewportBox) - area(a.viewportBox)).flatMap(gridMeasurement).slice(0, 3);
   if (!names.length && !grids.length && !hidden?.length) return null;
   const order = axis => [...names].sort((a, b) => roles[a].box[axis] - roles[b].box[axis]);
