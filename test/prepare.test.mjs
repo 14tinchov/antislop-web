@@ -527,7 +527,7 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     profile, field: 'media', detail, confidence, evidence: [`${profile}-initial`],
   });
   const desktopArt = ['wide-shot', 'crop-bottom', 'three-quarter-view', 'dominant', 'high-contrast',
-    'subject-over-headline', 'teal-fill'];
+    'clear-above', 'subject-over-headline', 'teal-fill'];
   const mobileArt = ['close-up', 'crop-right', 'front-view', 'partial', 'clear-above'];
   const proposals = [
     { ...valid, field: 'surfaces', detail: 'Pearl sheen' },
@@ -568,6 +568,11 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.deepEqual(proposals[winner.index], media('mobile', 'crop-right'));
   assert.deepEqual(winner.evidence, ['mobile-initial']);
   assert.doesNotMatch(JSON.stringify(rows), /Pearl sheen|invented|roadster|[a-f0-9]{64}/i);
+  await respond('art', ['clear-above', 'subject-over-headline', 'text-overlay'].map(detail => media('desktop', detail)));
+  await compose('disputed-layers');
+  const disputed = JSON.parse(await readFile(join(directory, 'disputed-layers/audit.json'))).roles.art.trace;
+  assert.deepEqual(disputed.rows.map(row => row.status), ['retained', 'disputed', 'disputed']);
+  await respond('art', proposals);
   const fineDetails = [
     ['rulesAndBorders', 'vertical-rule-between-columns'], ['rulesAndBorders', 'thin-border-around-media'],
     ['localTreatments', 'soft-shadow-under-card'], ['localTreatments', 'fine-grain-on-background'],
@@ -600,11 +605,14 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.match(instructions, /original asset brief/i);
   assert.match(instructions, /subject.*business brief/i);
   assert.match(instructions, /- desktop: .*paint.*in front of.*headline/i);
+  assert.match(instructions, /- desktop: .*rendered letters.*broad fill/i);
+  assert.match(instructions, /portrait.*painted scale/i);
   assert.doesNotMatch(instructions, /- mobile: .*in front of/i);
   assert.doesNotMatch(exported, /blue-fill/);
   for (const [profile, expected] of [
     ['desktop', ['framing: wide shot (observed)', 'crop: crop bottom', 'perspective: three quarter view',
-      'lighting: side light (inferred)', 'painted scale: dominant', 'contrast: high contrast', 'focal color: teal fill']],
+      'lighting: side light (inferred)', 'painted scale: dominant', 'contrast: high contrast', 'focal color: teal fill',
+      'text clearance: clear above', 'headline stacking: subject over headline']],
     ['mobile', ['framing: close up', 'crop: crop right', 'perspective: front view', 'lighting: unverified',
       'painted scale: partial', 'contrast: unverified', 'text clearance: clear above']],
   ]) {
@@ -612,6 +620,10 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
     for (const trait of expected) assert.ok(line?.includes(trait), `${profile} ${trait}`);
   }
   for (const token of [...desktopArt, ...mobileArt, 'side-light']) assert.ok(manifest.roles.art.hostPrompt.includes(token), token);
+  for (const question of [manifest.roles.art.prompt, manifest.roles.art.hostPrompt]) {
+    assert.match(question, /main painted subject.*largest headline letters/i);
+    assert.match(question, /ignore captions.*omit.*uncertain/i);
+  }
   assert.deepEqual(manifest.roles.art.fields, ['typography', 'palette', 'media', 'surfaces', 'samePrimarySubject']);
   const spec = JSON.parse(exported);
   const reading = (profile, value, confidence = 'observed') => ({ role: 'art', field: 'media', profile, value, confidence });
@@ -636,11 +648,13 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   assert.doesNotMatch(edgeBrief, /Extend the painted subject/);
   assert.match(instructions, /- desktop: .*Extend the painted subject/);
   const conflict = await reuseArt('layers', [
-    reading('desktop', 'subject-over-headline'), reading('desktop', 'text-overlay'),
+    reading('desktop', 'clear-above'), reading('desktop', 'subject-over-headline'), reading('desktop', 'text-overlay'),
+    reading('mobile', 'text-overlay', 'inferred'),
     reading('desktop', 'teal-fill'), reading('desktop', 'blue-fill'),
   ]);
-  assert.match(conflict, /- desktop: .*text clearance: unverified; focal color: unverified/);
-  assert.doesNotMatch(conflict, /Paint part of the subject|Use the focal fill/);
+  assert.match(conflict, /- desktop: .*text clearance: clear above \(observed\); headline stacking: unverified; focal color: unverified/);
+  assert.match(conflict, /- mobile: .*headline stacking: text overlay \(inferred\)/);
+  assert.doesNotMatch(conflict, /Paint part of the subject|broad fill|in front of/i);
   assert.throws(() => validateSpec({ ...spec, interpretations: [reading('desktop', 'subject-over-headline', 'inferred')] }));
   assert.equal(await reuseArt('stacked', readings, '--stack', 'HTML'), edgeBrief);
   const reordered = [reading('desktop', 'soft-light', 'inferred'), ...readings.slice().reverse(), readings[0]];
