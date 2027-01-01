@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { measureImage } from '../src/artwork.mjs';
 import { browserChannel, defaultProfiles, inspect } from '../src/capture.mjs';
-import { firstViewComposition, renderedTone } from '../src/visual.mjs';
+import { firstViewComposition, openingLayout, renderedTone } from '../src/visual.mjs';
 
 test('a transparent illustration loses its visible subject without changing its box', async t => {
   const root = await mkdtemp(join(tmpdir(), 'subject-'));
@@ -22,14 +22,16 @@ test('a transparent illustration loses its visible subject without changing its 
   t.after(() => browser.close());
   const settings = { channel: browserChannel, profiles: defaultProfiles, deviceScaleFactor: 1,
     firstViewWaitMs: 0, checkScrollDelayMs: [160, 440] };
-  async function render(name, opacity = 1) {
+  async function render(name, opacity = 1, titleInFront = false) {
     const dir = join(root, name);
     await mkdir(dir);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400">
       <circle cx="200" cy="200" r="160" fill="crimson" opacity="${opacity}"/></svg>`;
     const html = `<!doctype html><meta name="viewport" content="width=device-width">
-      <h1 style="text-align:center;margin-top:45vh">Morning coffee</h1>
-      <img style="position:absolute;left:15vw;top:20vh;width:70vw;height:60vh;background:#f7edd966"
+      <h1 style="text-align:center;margin-top:45vh;${titleInFront ? 'position:relative;z-index:1;' : ''}
+        ${name === 'translucent' ? 'color:rgba(0,0,0,.5)' : ''}
+        ${name === 'shadow' ? 'box-shadow:inset 0 0 0 60px currentColor' : ''}">Morning coffee</h1>
+      <img style="position:absolute;left:15vw;top:20vh;width:70vw;height:60vh;${name === 'tinted' ? 'background:#f7edd966' : ''}"
        src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
     const evidence = { version: 1, browser: browser.version(), target: 'about:blank', settings, runs: {} };
     for (const [profile, [width, height]] of Object.entries(defaultProfiles)) {
@@ -38,7 +40,11 @@ test('a transparent illustration loses its visible subject without changing its 
       const run = await page.evaluate(inspect);
       const opening = await page.screenshot({ path: join(dir, `${profile}-initial.png`) });
       const sample = run.samples.find(s => s.tag === 'img');
-      const visibleSubject = await measureImage(page, sample, run.viewport, opening);
+      const heading = run.samples.find(s => s.tag === 'h1');
+      const visibleSubject = await measureImage(page, sample, run.viewport, opening, heading);
+      const layout = openingLayout({ ...run, visibleSubject });
+      const supported = opacity && !titleInFront && !['tinted', 'shadow'].includes(name);
+      assert.equal(layout.roles.media.headlineOverlap, supported ? 'image-in-front' : undefined, `${name} ${profile}`);
       assert.ok(opening.equals(await page.screenshot()), 'isolation restores the opening');
       await page.close();
       evidence.runs[profile] = { ...run, captureId: randomUUID(), status: 'captured', fontsReady: true,
@@ -80,4 +86,8 @@ test('a transparent illustration loses its visible subject without changing its 
   assert.deepEqual(subjects(holdout), unavailable);
   await writeFile(saved, JSON.stringify(command('visual-plan', reference, '--holdout', renders[1])));
   assert.deepEqual(subjects(renders[0]), unavailable);
+  await render('behind', 1, true);
+  await render('translucent', 1, true);
+  await render('tinted');
+  await render('shadow');
 });

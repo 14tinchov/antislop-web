@@ -65,6 +65,8 @@ const region = {
 const properties = {
   display: type, heading: type, body: type, control: { ...type, ...region }, headline: { ...region, ...type },
   media: { kind: ['keyword', oneOf('video')], box: region.box, clipped: region.clipped, viewportPct: region.viewportPct,
+    headlineOverlap: ['keyword', oneOf('image-in-front')],
+    imageDifferencePct: ['%', value => nonnegative(value) && value <= 100],
     cropAlignment: ['%', value => only(value, ['axis', 'percent']) && ['x', 'y'].includes(value.axis) &&
       nonnegative(value.percent) && value.percent <= 100],
     candidates: region.candidates, sharedWith: ['role', oneOf('headline', 'control')] },
@@ -122,7 +124,9 @@ export const mediaTraits = {
   lighting: ['soft-light', 'hard-light', 'side-light', 'light-from-left', 'light-from-right', 'front-light', 'backlight', 'rim-light'],
   'painted scale': ['small', 'partial', 'dominant'],
   contrast: ['low-contrast', 'medium-contrast', 'high-contrast'],
-  'text clearance': ['clear-left', 'clear-right', 'clear-above', 'clear-below', 'clear-center', 'text-overlay'],
+  'text clearance': ['clear-left', 'clear-right', 'clear-above', 'clear-below', 'clear-center'],
+  'headline stacking': ['text-overlay', 'subject-over-headline'],
+  'focal color': [...accentColors, 'teal', 'brown', 'gray', 'pink'].map(color => `${color}-fill`),
 };
 
 export const detailTraits = {
@@ -149,6 +153,7 @@ const phaseFor = role => role === 'openingReveal' ? 'entry' : role === 'openingS
 
 export const observationLabel = detail => detail.trim().toLowerCase().replace(/\.$/, '').replaceAll(' ', '-');
 export const isMediaDetail = detail => observations.art.media.includes(observationLabel(detail));
+export const requiresVisiblePaint = label => label === 'subject-over-headline' || mediaTraits['focal color'].includes(label);
 
 function validDetail(field, value, state) {
   if (state !== undefined && state !== 'initial') return false;
@@ -169,6 +174,7 @@ function validObservation(item, measured) {
       !profiles.includes(profile) || measured[profile]?.status !== 'observed' ||
       !['observed', 'inferred'].includes(confidence) || phase !== phaseFor(role)) return false;
   if (role === 'details') return validDetail(field, value, state);
+  if (role === 'art' && field === 'media' && requiresVisiblePaint(value) && confidence !== 'observed') return false;
   return typeof role === 'string' && Object.hasOwn(observations, role) &&
     typeof field === 'string' && Object.hasOwn(observations[role], field) && observations[role][field].includes(value);
 }
@@ -273,8 +279,10 @@ function validMeasurement(item) {
   if (!only(item, ['role', 'state', 'properties'])) return false;
   const { role, state, properties: values } = item;
   const schema = measurementSchema(role, state);
-  if ((values?.kind || values?.cropAlignment) && (values.candidates || values.sharedWith)) return false;
-  if (values?.kind && values.cropAlignment) return false;
+  const image = values?.cropAlignment || values?.imageDifferencePct || values?.headlineOverlap;
+  if ((values?.kind || image) && (values.candidates || values.sharedWith)) return false;
+  if (values?.kind && image) return false;
+  if (values?.headlineOverlap && !values.imageDifferencePct) return false;
   return schema && record(values) && Object.keys(values).length > 0 && Object.entries(values).every(([key, entry]) => {
     if (!Object.hasOwn(schema, key) || !only(entry, ['unit', 'value'])) return false;
     const [unit, valid] = schema[key];

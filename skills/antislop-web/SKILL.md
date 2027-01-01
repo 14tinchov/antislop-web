@@ -157,6 +157,10 @@ explicit and use only measured profiles. Choose unused paths for `DESIGN`
 and `HANDOFF` under a private parent. Create only the parent. `export-spec`
 and `reuse` create their own output directories and reject existing ones.
 Include `--packets` and `--responses` together for approved specialist findings.
+For an illustrated opening, check the exported art findings for subject scale,
+crop, focal color and whether the subject covers the headline. A media box
+cannot establish these traits. Report missing traits as unverified. If the
+user needs them, request permission for the art review before generation.
 
 ```sh
 node "$ENGINE/src/cli.mjs" export-spec "$OUT" --out "$DESIGN"
