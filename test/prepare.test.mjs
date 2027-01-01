@@ -572,6 +572,10 @@ test('compose isolates role failures, keeps measurements and audits unsupported 
   await compose('disputed-layers');
   const disputed = JSON.parse(await readFile(join(directory, 'disputed-layers/audit.json'))).roles.art.trace;
   assert.deepEqual(disputed.rows.map(row => row.status), ['retained', 'disputed', 'disputed']);
+  assert.deepEqual(disputed.rows.map(row => row.prompt), ['retained', 'unsupported', 'unsupported']);
+  const direct = await readFile(join(directory, 'disputed-layers/prompt.md'), 'utf8');
+  assert.match(direct, /desktop: Headline stacking is disputed/);
+  assert.doesNotMatch(direct, /subject-over-headline|text-overlay/);
   await respond('art', proposals);
   const fineDetails = [
     ['rulesAndBorders', 'vertical-rule-between-columns'], ['rulesAndBorders', 'thin-border-around-media'],

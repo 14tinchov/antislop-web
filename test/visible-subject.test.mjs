@@ -29,7 +29,8 @@ test('a transparent illustration loses its visible subject without changing its 
       <circle cx="200" cy="200" r="160" fill="crimson" opacity="${opacity}"/></svg>`;
     const html = `<!doctype html><meta name="viewport" content="width=device-width">
       <h1 style="text-align:center;margin-top:45vh;${titleInFront ? 'position:relative;z-index:1;' : ''}
-        ${name === 'translucent' ? 'color:rgba(0,0,0,.5)' : ''}">Morning coffee</h1>
+        ${name === 'translucent' ? 'color:rgba(0,0,0,.5)' : ''}
+        ${name === 'shadow' ? 'box-shadow:inset 0 0 0 60px currentColor' : ''}">Morning coffee</h1>
       <img style="position:absolute;left:15vw;top:20vh;width:70vw;height:60vh;${name === 'tinted' ? 'background:#f7edd966' : ''}"
        src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
     const evidence = { version: 1, browser: browser.version(), target: 'about:blank', settings, runs: {} };
@@ -42,8 +43,8 @@ test('a transparent illustration loses its visible subject without changing its 
       const heading = run.samples.find(s => s.tag === 'h1');
       const visibleSubject = await measureImage(page, sample, run.viewport, opening, heading);
       const layout = openingLayout({ ...run, visibleSubject });
-      assert.equal(layout.roles.media.headlineOverlap, opacity && !titleInFront && name !== 'tinted' ? 'image-in-front' : undefined,
-        `${name} ${profile}`);
+      const supported = opacity && !titleInFront && !['tinted', 'shadow'].includes(name);
+      assert.equal(layout.roles.media.headlineOverlap, supported ? 'image-in-front' : undefined, `${name} ${profile}`);
       assert.ok(opening.equals(await page.screenshot()), 'isolation restores the opening');
       await page.close();
       evidence.runs[profile] = { ...run, captureId: randomUUID(), status: 'captured', fontsReady: true,
@@ -88,4 +89,5 @@ test('a transparent illustration loses its visible subject without changing its 
   await render('behind', 1, true);
   await render('translucent', 1, true);
   await render('tinted');
+  await render('shadow');
 });

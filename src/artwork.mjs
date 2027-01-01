@@ -6,7 +6,9 @@ async function probeLetters(page, heading, shot) {
     if (!(el instanceof HTMLElement) || el.childElementCount || !el.textContent.trim()) return null;
     const css = getComputedStyle(el);
     if (!/^rgb\(\d+, \d+, \d+\)$/.test(css.color) || css.color !== type.color || css.webkitTextFillColor !== css.color ||
-        css.textShadow !== 'none' || css.textDecorationLine !== 'none' ||
+        css.textShadow !== 'none' || css.textDecorationLine !== 'none' || css.boxShadow !== 'none' ||
+        css.backgroundImage !== 'none' || css.backgroundColor !== 'rgba(0, 0, 0, 0)' ||
+        css.webkitTextStrokeWidth !== '0px' || css.outlineStyle !== 'none' ||
         ['::before', '::after'].some(p => getComputedStyle(el, p).content !== 'none')) return null;
     for (let node = el; node; node = node.parentElement) {
       const style = getComputedStyle(node);
