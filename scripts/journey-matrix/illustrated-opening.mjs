@@ -47,7 +47,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const browser = await chromium.launch();
 try {
-  const capture = name => run('extract', url, '--settle-ms', '0', '--out', name);
+  const capture = name => run('extract', url, '--no-motion-video', '--settle-ms', '0', '--out', name);
   await capture('source');
   await capture('holdout');
   await writeFile(join(root, 'plan.json'), await run('visual-plan', 'source', '--holdout', 'holdout'));

@@ -497,7 +497,7 @@ export async function capture(target, out, options = {}, attempt) {
             const captureId = randomUUID();
             const { fixedScene, measurement } = await captureFixedScene({
               page, target, entry: entryAvailability, original: lastOpening, contextOptions, isolateLocal,
-              channel, captureId, out, measure: async tab => ({
+              channel, captureId, out, motionVideo, measure: async tab => ({
                 ...await tab.evaluate(inspect), typography: await captureTypography(tab),
                 fontsReady: await tab.evaluate(() => document.fonts.status === 'loaded'),
               }),

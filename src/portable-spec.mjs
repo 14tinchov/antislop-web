@@ -142,9 +142,47 @@ export const detailTraits = {
   iconography: { field: 'smallControls', labels: ['arrow-after-button-label', 'menu-icon-at-header-right'] },
 };
 
+export const artDirection = {
+  typography: ['serif', 'sans-serif', 'monospace', 'condensed-bold-uppercase', 'tiny-utility-type',
+    'wide-light-uppercase', 'high-contrast-serif', 'rounded-geometric-type', 'hand-lettered-display'],
+  palette: ['muted-cool-pastel', 'warm-dark-type', 'muted-warm-pastel', 'bright-primary-colors',
+    'earth-tones', 'monochrome-grays', 'light-type-on-dark', 'neon-accents'],
+  surfaces: ['watercolor-washes', 'broken-translucent-brushwork', 'paper-grain', 'scattered-flecks',
+    'atmospheric-depth', 'layered-full-bleed', 'flat-vector-shapes', 'crisp-line-art', 'photographic-texture',
+    'glossy-render', 'hard-edged-collage', 'smooth-gradient'],
+};
+
+export const sceneTraits = [
+  ...mediaTraits.framing, ...mediaTraits.perspective,
+  'camera-still', 'camera-push-in', 'camera-pull-back', 'camera-rotation', 'rise-to-overhead',
+  'pan-left', 'pan-right', 'tilt-up', 'tilt-down', 'depth-parallax',
+  'same-subject', 'subject-enters', 'subject-exits', 'subject-changes', 'subject-turns',
+  'floating-particles', 'background-shifts', 'scene-cut', 'cross-fade',
+  'light-brightens', 'light-dims', 'colors-warm', 'colors-cool', 'subject-grows', 'subject-shrinks',
+  'title-center', 'title-top', 'title-bottom', 'title-left', 'title-right', 'title-exits',
+  'caption-center', 'caption-left', 'caption-right', 'caption-bottom', 'caption-exits',
+  'action-panel', 'action-panel-exits', 'clear-view',
+];
+
+export function validSceneTraits(traits) {
+  return Array.isArray(traits) && traits.length > 0 && traits.length <= sceneTraits.length &&
+    new Set(traits).size === traits.length && Array.from(traits).every(label => sceneTraits.includes(label));
+}
+
+function validFixedOpening(opening) {
+  if (!only(opening, ['response', 'palette', 'steps', 'scenes'])) return false;
+  const { response, palette, steps, scenes } = opening;
+  return response === 'fixed-scene-changed' && Number.isSafeInteger(steps) && steps >= 1 && steps <= 17 &&
+    Array.isArray(palette) && palette.length >= 1 && palette.length <= 8 &&
+    Array.from(palette).every(value => typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value)) &&
+    (!('scenes' in opening) || (Array.isArray(scenes) && scenes.length >= 1 && scenes.length <= steps &&
+      Array.from(scenes).every((scene, index) => only(scene, ['ordinal', 'traits']) &&
+        scene.ordinal === index + 1 && validSceneTraits(scene.traits))));
+}
+
 const observations = {
   structure: { opening: ['one-column', 'two-column', 'centered', 'asymmetric', 'centered-headline', 'aligned-groups'] },
-  art: { typography: ['serif', 'sans-serif', 'monospace'], media: Object.values(mediaTraits).flat() },
+  art: { ...artDirection, media: Object.values(mediaTraits).flat() },
   typography: { classification: ['serif', 'sans-serif', 'monospace'] },
   openingReveal: { visualReveal: ['fade-in', 'scale-up', 'scale-down'] },
   openingScroll: { typographicExit: ['text-moves-left', 'text-moves-right', 'text-moves-up', 'text-moves-down'] },
@@ -259,11 +297,20 @@ export function projectObservation({ role, field, profile, phase, state, confide
   return validObservation(item, measured) ? item : null;
 }
 
-export function buildSpec(brief, interpretations = []) {
+export function buildSpec(brief, interpretations = [], fixedOpening) {
   if (brief?.version !== 1) throw new Error('Unsupported portable brief version. Expected version 1.');
   if (!only(brief.profiles, profiles)) throw new Error('Invalid portable brief profiles.');
   const measured = Object.fromEntries(Object.entries(brief.profiles).map(([name, run]) =>
     [name, projectProfile(run, brief.orderedScroll?.[name]?.architecture, name)]));
+  if (fixedOpening !== undefined) {
+    if (measured.desktop?.status !== 'observed' || !only(fixedOpening, ['response', 'palette', 'steps'])) {
+      throw new Error('Invalid portable spec. Expected a fixed opening for an observed desktop.');
+    }
+    const scenes = interpretations.filter(item => item.role === 'motion' && item.field === 'scene' &&
+      item.profile === 'desktop' && item.confidence === 'observed')
+      .map(({ ordinal, detail }) => ({ ordinal, traits: detail }));
+    measured.desktop.fixedOpening = { ...fixedOpening, ...(scenes.length && { scenes }) };
+  }
   for (const [profile, run] of Object.entries(measured)) {
     const pairs = interpretations.filter(item => item.role === 'art' && item.field === 'samePrimarySubject' &&
       item.profile === profile && item.confidence === 'observed');
@@ -328,7 +375,8 @@ function validScroll(track) {
 
 function validProfile([name, run]) {
   if (run?.status === 'unavailable') return only(run, ['status']);
-  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'layerPaths', 'ambient', 'wheelReveal', 'pointerFollow', 'lettering', 'samePrimarySubject']) && run.status === 'observed' &&
+  return only(run, ['status', 'viewport', 'measurements', 'channels', 'scroll', 'scrollReceipt', 'layerPaths', 'ambient', 'wheelReveal', 'pointerFollow', 'lettering', 'samePrimarySubject', 'fixedOpening']) && run.status === 'observed' &&
+    (!('fixedOpening' in run) || (name === 'desktop' && validFixedOpening(run.fixedOpening))) &&
     (!('samePrimarySubject' in run) || validSubjectPair(run.samePrimarySubject)) &&
     only(run.viewport, ['unit', 'value']) && run.viewport.unit === 'px' && pair(run.viewport.value, positive) &&
     Array.isArray(run.measurements) && run.measurements.every(validMeasurement) &&

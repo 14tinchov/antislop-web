@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,9 +8,12 @@ import { captureGaps, startAttempt } from '../src/attempt.mjs';
 import { capture } from '../src/capture.mjs';
 import { assessCoverage } from '../src/coverage.mjs';
 import { openingClock } from '../src/entry-availability.mjs';
-import { fixedResponse, fixedSchedule, sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
+import { fixedResponse, fixedSchedule, matchesPaint, openingPaint, sceneChange, verifyFixedFrames } from '../src/fixed-scene.mjs';
 import { buildSpec, validateSpec } from '../src/portable-spec.mjs';
-import { generationInput } from '../src/style.mjs';
+import { generationInput, portableBrief } from '../src/style.mjs';
+import { loadFixedStory } from '../src/fixed-story.mjs';
+import { prepareSpecialists } from '../src/specialists.mjs';
+import { assessResponses, reusePrompt } from '../src/compose.mjs';
 import { worksheet } from '../src/human-review.mjs';
 import { compareVisual, visualPlan } from '../src/visual-checks.mjs';
 import { openingProbeBudget } from '../src/wheel-reveal-probe.mjs';
@@ -307,18 +310,95 @@ test('a missing fixed response requires matched trusted input and unchanged pain
   }
 });
 
-test('a late fixed opening uses the same settled scene on each visit and on replay', async t => {
+test('late paint comparison distinguishes scattered detail from an equal-area replacement', () => {
+  const source = { width: 100, height: 100, data: Buffer.alloc(40000) };
+  const scattered = structuredClone(source);
+  const replaced = structuredClone(source);
+  for (let i = 0; i < 180; i++) {
+    scattered.data[4 * (i * 55)] = 255;
+    replaced.data[4 * (Math.floor(i / 12) * 100 + i % 12)] = 255;
+  }
+  const detail = openingPaint(source, scattered, 4);
+  const block = openingPaint(source, replaced, 4);
+  assert.equal(detail.difference, block.difference);
+  assert.equal(matchesPaint(detail, 4), true);
+  assert.equal(matchesPaint(block, 4), false);
+  assert.equal(matchesPaint(openingPaint(source, scattered, 3), 3), false);
+});
+
+async function lateOpening(t, lag, motionVideo = false) {
   const root = await mkdtemp(join(tmpdir(), 'late-reveal-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { origin, inputs, visits } = await serveOpenings(t, { recordInputs: true });
+  let settledAt;
+  const { origin, inputs, visits } = await serveOpenings(t, {
+    recordInputs: true, stageDelay: visit => visit === 2 ? settledAt + lag : 2400,
+  });
   let elapsed = 0;
   t.mock.method(openingClock, 'now', () => elapsed);
   t.mock.method(openingClock, 'wait', async page => {
+    settledAt = await page.evaluate(() => performance.now());
     await page.waitForTimeout(900);
     elapsed += 3600;
   });
   const result = await capture(new URL(`${origin}/delayed-stage`), root,
-    { profiles: { desktop: [960, 600] }, settleMs: 0, wheelReveal: true });
+    { profiles: { desktop: [960, 600] }, settleMs: 0, wheelReveal: true, motionVideo });
+  return { root, inputs, visits, result };
+}
+
+test('full capture records the continuation but stops at a stationary scene', async t => {
+  const { root, inputs, visits, result } = await lateOpening(t, 0, true);
+  const desktop = result.runs.desktop;
+  assert.equal(assessCoverage(result).profiles.desktop.wheelReveal.status, 'measured');
+  assert.equal(desktop.orderedScroll.status, 'unavailable');
+  assert.equal(desktop.fixedScene.cost.forward, 2);
+  assert.equal(desktop.fixedScene.continuation.reason, 'no-visible-progress');
+  assert.equal(desktop.fixedScene.recordings.repeat, 'saved');
+  assert.equal(inputs.length, 4);
+  assert.equal(visits.length, 4);
+  const story = await loadFixedStory(result, root);
+  assert.equal(story.fixedOpening.steps, 1, 'two stationary frames must not invent two more scenes');
+  assert.ok(story.fixedOpening.palette.includes('#87ceeb'));
+  const { capture, measured } = generationInput(result);
+  const packets = join(root, 'packets'), responses = join(root, 'responses');
+  await mkdir(packets);
+  await mkdir(responses);
+  const prepared = await prepareSpecialists({ capture, measured, directory: root, out: packets,
+    policy: { roles: ['art', 'motion'], maxCalls: 2 } });
+  await writeFile(join(packets, 'packets.json'), JSON.stringify(prepared.packets));
+  const motion = prepared.packets.roles.motion;
+  assert.equal(prepared.packets.plan.roles.motion.status, 'selected');
+  assert.deepEqual(motion.scenes.map(s => s.id), ['desktop-initial', 'desktop-step-1']);
+  const finding = { field: 'scene', profile: 'desktop', confidence: 'observed',
+    evidence: ['desktop-initial', 'desktop-step-1'], storySource: motion.storySource };
+  const project = async next => {
+    await writeFile(join(responses, 'motion.json'), JSON.stringify({ version: 2, role: 'motion', findings: [next] }));
+    const { interpretations } = await assessResponses(root, capture, measured, { packets, responses });
+    return buildSpec(portableBrief(measured), interpretations, story.fixedOpening);
+  };
+  const valid = { ...finding, detail: ['subject-changes', 'title-center'] };
+  const projected = await project(valid);
+  assert.deepEqual(projected.profiles.desktop.fixedOpening.scenes, [{ ordinal: 1, traits: valid.detail }]);
+  const prompt = reusePrompt(projected, 'Example');
+  assert.match(prompt, /Beat 1: subject changes; title center/);
+  assert.doesNotMatch(prompt, /desktop-fixed-|desktop-step-|storySource|Morning|Evening/);
+  for (const bad of [{ ...valid, storySource: 'another' }, { ...valid, evidence: [...finding.evidence].reverse() }]) {
+    assert.equal((await project(bad)).profiles.desktop.fixedOpening.scenes, undefined);
+  }
+  const unsafe = await project({ ...finding, detail: ['https://private.example/'] });
+  assert.doesNotMatch(reusePrompt(unsafe, 'Example'), /private\.example|desktop-fixed-|Morning|Evening/);
+  await writeFile(join(root, 'desktop-fixed-step-1.png'), 'changed');
+  await assert.rejects(loadFixedStory(result, root), /image changed/);
+});
+
+test('a persistently different late opening stops both wheel visits', async t => {
+  const { inputs, visits, result } = await lateOpening(t, 10000);
+  assert.equal(visits.length, 4);
+  assert.equal(inputs.length, 0);
+  assert.equal(assessCoverage(result).profiles.desktop.wheelReveal.status, 'unverified');
+});
+
+test('a late fixed opening uses the same settled scene on each visit and on replay', async t => {
+  const { root, inputs, visits, result } = await lateOpening(t, 300);
   const proof = assessCoverage(result).profiles.desktop.wheelReveal;
   assert.equal(proof.status, 'measured', proof.reason);
   assert.equal(inputs.length, 2);
@@ -333,8 +413,10 @@ test('a late fixed opening uses the same settled scene on each visit and on repl
   entry.recovery.attempts.push({ status: 'unresolved', selected: null, firstSample: boundary, sampleCount: entry.samples.length - boundary });
   assert.equal(fixedSchedule(entry).limit, 15000);
   for (const corrupt of [
-    trace => trace.trials[1].openingDifference = .1,
-    trace => trace.trials[1].openingMs += 500,
+    trace => trace.trials.forEach(t => Object.assign(t.before, { difference: .018, largestComponent: .001 })),
+    trace => trace.trials[0].openingFrames[1].difference = .1,
+    trace => trace.trials[1].openingFrames[0].ms += 500,
+    trace => trace.trials[2].openingFrames.pop(),
     trace => trace.trials[1].before.ms = 1800,
     trace => trace.trials[1].events[0].ms = trace.trials[1].before.endMs,
     trace => trace.cost.elapsedMs = 30001,
@@ -344,6 +426,11 @@ test('a late fixed opening uses the same settled scene on each visit and on repl
     corrupt(stale.runs.desktop.fixedScene);
     assert.equal(assessCoverage(stale).profiles.desktop.wheelReveal.status, 'unverified');
   }
+  const first = replay.runs.desktop.fixedScene.trials[1].openingFrames[0];
+  assert.ok(first.difference > .01);
+  await writeFile(join(root, first.image), 'changed');
+  await verifyFixedFrames(replay, root);
+  assert.equal(assessCoverage(replay).profiles.desktop.wheelReveal.status, 'unverified');
 });
 
 async function fixedCheckpoint(directory, target, options) {

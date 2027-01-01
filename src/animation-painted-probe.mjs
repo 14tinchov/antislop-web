@@ -10,15 +10,17 @@ export function paintedDifference(a,b,box,viewport,withoutPanel) {
   const y0=Math.max(0,Math.ceil((y+h*.15)*sy)),y1=Math.min(a.height,Math.floor((y+h*.85)*sy));
   return paintedFraction(a,b,[x0,y0,x1,y1],withoutPanel);
 }
+export function pixelDiffers(a,b,i) {
+  return Math.max(Math.abs(a.data[i]-b.data[i]),Math.abs(a.data[i+1]-b.data[i+1]),
+    Math.abs(a.data[i+2]-b.data[i+2]))>18;
+}
 export function paintedFraction(a,b,[x0,y0,x1,y1]=[0,0,a.width,a.height],withoutPanel) {
   if(a.width!==b.width||a.height!==b.height)return null;
   if(withoutPanel && (withoutPanel.width!==b.width || withoutPanel.height!==b.height))return null;
-  const differs = (image,i) => Math.max(Math.abs(image.data[i]-b.data[i]),
-    Math.abs(image.data[i+1]-b.data[i+1]),Math.abs(image.data[i+2]-b.data[i+2]))>18;
   let count=0,changed=0;
   for(let iy=y0;iy<y1;iy++)for(let ix=x0;ix<x1;ix++){
     const i=(iy*a.width+ix)*4;
-    if(differs(a,i) && (!withoutPanel || differs(withoutPanel,i)))changed++;
+    if(pixelDiffers(a,b,i) && (!withoutPanel || pixelDiffers(withoutPanel,b,i)))changed++;
     count++;
   }
   return count?Math.round(changed/count*10000)/10000:null;

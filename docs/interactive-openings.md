@@ -93,8 +93,9 @@ fresh color to the same text ranges. At least 16 pixels in one landmark
 must change when hidden and show that color when marked. This excludes
 motion behind the text and generated text on an opaque loader.
 
-The command also checks limited mode, `--full` alone, and an attempt to add
-wheel permission on resume. None may start a trial. A measured first transition
+Default capture and `--full` record both wheel trials in `desktop-opening-wheel.webm`
+and `desktop-opening-repeat.webm`. Limited mode without a wheel grant and an
+attempt to add wheel permission on resume must not start a trial. A measured first transition
 does not establish native scroll, a complete journey, or video coverage.
 
 ## Decision table

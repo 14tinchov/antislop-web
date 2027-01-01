@@ -123,11 +123,11 @@ try {
   await cost('reference', 9, 3);
   await inspect('chapters');
   await inspect('reference');
-  await extract('full', '--full');
-  await cost('full', 9, 3);
+  await extract('full');
+  await cost('full', 16, 3);
   await inspect('full');
   for (const [name, flags, expectedVisits] of [
-    ['limited', [], 6],
+    ['limited', ['--no-motion-video'], 6],
     ['opt-out', ['--full', '--no-motion-video'], 8],
   ]) {
     await extract(name, ...flags);
@@ -144,14 +144,14 @@ try {
   await assert.rejects(extract('implicit-full', '--resume', 'full', '--full-scroll'), { code: 1 });
   await assert.rejects(extract('expanded', '--resume', 'opt-out', '--full'), { code: 1 });
   await assert.rejects(run('compare', url, '--reference', 'reference', '--out', 'implicit-compare'), { code: 1 });
-  await assert.rejects(run('compare', url, '--reference', 'full', '--out', 'implicit-full-compare'), { code: 1 });
+  await assert.rejects(run('compare', url, '--reference', 'full', '--no-motion-video', '--out', 'limited-compare'), { code: 1 });
   await assert.rejects(run('compare', url, '--reference', 'limited', '--wheel-reveal', '--out', 'expanded-wheel'),
     { code: 1, stderr: /Match --wheel-reveal/ });
   assert.equal(visits, before);
-  for (const [reference, flag] of [['reference', '--motion-video'], ['full', '--full']]) {
+  for (const [reference, flags] of [['reference', ['--motion-video']], ['full', []]]) {
     const candidate = `${reference}-candidate`;
-    await run('compare', url, '--reference', reference, flag, '--out', candidate);
-    await cost(candidate, 9, 3);
+    await run('compare', url, '--reference', reference, ...flags, '--out', candidate);
+    await cost(candidate, reference === 'full' ? 16 : 9, 3);
     await inspect(candidate);
     const comparison = await json(`${candidate}/comparison.json`);
     for (const profile of ['desktop', 'mobile']) {
@@ -174,14 +174,14 @@ try {
   assert.equal(profiles.desktop.provenance, 'captured');
   assert.equal(profiles.mobile.provenance, 'reused');
 
-  const interrupted = extract('interrupted', '--full');
+  const interrupted = extract('interrupted', '--motion-video');
   const stopAtTablet = () => { if (visits === 6) interrupted.child.kill('SIGKILL'); };
   server.on('request', stopAtTablet);
   await assert.rejects(interrupted, { signal: 'SIGKILL' });
   server.off('request', stopAtTablet);
   assert.equal((await json('interrupted/manifest.json')).state, 'capturing');
   visits = 0;
-  await extract('resumed', '--full', '--resume', 'interrupted');
+  await extract('resumed', '--motion-video', '--resume', 'interrupted');
   await cost('resumed', 4, 3);
   assert.equal((await json('resumed/manifest.json')).profiles.desktop.provenance, 'reused');
   await inspect('resumed');
@@ -190,10 +190,10 @@ try {
   const chromiumDir = registry.findExecutable('chromium').directory;
   await mkdir(browsers);
   await symlink(chromiumDir, join(browsers, basename(chromiumDir)), 'dir');
-  await assert.rejects(exec(process.execPath, [cli, 'extract', url, '--out', 'missing', '--full',
+  await assert.rejects(exec(process.execPath, [cli, 'extract', url, '--out', 'missing',
     '--settle-ms', '0', '--viewport', 'desktop=600x400'],
     { cwd, env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsers } }), { code: 2 });
-  await cost('missing', 9, 0);
+  await cost('missing', 16, 0);
   const missing = JSON.parse(await run('coverage', 'missing')).profiles;
   for (const phase of [missing.desktop.motionVideo, missing.mobile.motionVideo, missing.desktop.narrativeVideo]) {
     assert.equal(phase.status, 'unverified');
@@ -203,7 +203,7 @@ try {
   server.close();
   await once(server, 'close');
 }
-await extract('offline', '--full', '--resume', 'retry');
+await extract('offline', '--motion-video', '--resume', 'retry');
 await cost('offline', 0, 3);
 for (const profile of Object.values((await json('offline/manifest.json')).profiles))
   assert.equal(profile.provenance, 'reused');

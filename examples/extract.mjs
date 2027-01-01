@@ -22,7 +22,7 @@ await once(server, 'listening');
 try {
   const url = `http://127.0.0.1:${server.address().port}/`;
   const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
-  const child = spawn(process.execPath, [cli, 'extract', url, '--out', output, '--settle-ms', '300'], {
+  const child = spawn(process.execPath, [cli, 'extract', url, '--no-motion-video', '--out', output, '--settle-ms', '300'], {
     stdio: 'inherit',
   });
   const [code] = await once(child, 'exit');

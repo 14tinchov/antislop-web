@@ -144,7 +144,7 @@ try {
         assert.equal(new Set(frames.initial.subarray(center, center + 3)).size, 1);
       }
     }
-    await run('extract', url, '--out', variant, '--settle-ms', '400');
+    await run('extract', url, '--no-motion-video', '--out', variant, '--settle-ms', '400');
     for (const profile of Object.keys(profiles)) {
       assert.ok((await pixels(`${variant}/${profile}-initial.png`)).equals(await pixels(`${variant}-${profile}-initial.png`)),
         `${profile} ${variant} capture differs from painted input`);

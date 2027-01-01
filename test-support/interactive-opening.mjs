@@ -48,10 +48,10 @@ const pages = new Map([
   ['visible-dialog-child', active + `<div inert style="visibility:hidden"><aside role="dialog" aria-modal="true">
     <div style="visibility:visible;position:fixed;inset:10%;background:white;pointer-events:none">Continue</div>
   </aside></div>`],
-  ['delayed-stage', active + `<script>
+  ['delayed-stage', delay => active + `<script>
     const scene = document.querySelector('#stage');
     scene.style.background = 'navy';
-    setTimeout(() => scene.style.background = 'skyblue', 2400);
+    setTimeout(() => scene.style.background = 'skyblue', ${delay});
     addEventListener('pointermove', () => document.querySelector('#info').remove());
   </script>`],
   ['ambient', stage + content + particles],
@@ -95,7 +95,7 @@ const pages = new Map([
   ['missing', content + '<img hidden src="/missing.png" alt="">'],
 ]);
 
-export async function serveOpenings(t, { recordInputs = false } = {}) {
+export async function serveOpenings(t, { recordInputs = false, stageDelay = () => 2400 } = {}) {
   const visits = [];
   const inputs = [];
   const server = createServer(({ url }, res) => {
@@ -103,7 +103,8 @@ export async function serveOpenings(t, { recordInputs = false } = {}) {
       inputs.push(url.slice('/input/'.length));
       return res.writeHead(204).end();
     }
-    const body = pages.get(url.slice(1));
+    const template = pages.get(url.slice(1));
+    const body = typeof template === 'function' ? template(stageDelay(visits.length)) : template;
     if (!body) return res.writeHead(url === '/favicon.ico' ? 204 : 404).end();
     visits.push(url);
     res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>

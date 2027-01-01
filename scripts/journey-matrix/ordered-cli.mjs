@@ -103,7 +103,7 @@ async function provenance(name, desktop) {
 }
 
 try {
-  await extract('core', url);
+  await extract('core', url, '--no-motion-video');
   assert.equal(visits, 6, 'Default capture must keep the core visit count');
   console.log('Core HTML visits:', visits);
   await inspect('core');

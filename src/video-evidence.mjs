@@ -15,12 +15,16 @@ export async function readRegular(directory, filename) {
   }
 }
 
-export const videoFile = /-(?:motion-frame-\d+\.png|(?:motion|narrative)\.webm)$/;
+export const videoFile = /-(?:motion-frame-\d+\.png|(?:motion|narrative|opening-(?:wheel|repeat))\.webm)$/;
 const frameFile = (name, id) => `${name}-motion-frame-${String(id).padStart(3, '0')}.png`;
 
 export function videoFiles(name, run) {
   const recording = run?.orderedScroll?.motionVideo;
   const files = [];
+  if (name === 'desktop' && run?.fixedScene?.recordings) {
+    for (const role of ['wheel', 'repeat'])
+      if (run.fixedScene.recordings[role] === 'saved') files.push(`desktop-opening-${role}.webm`);
+  }
   if (recording?.status === 'captured') {
     files.push(`${name}-motion.webm`);
     for (const frame of recording.frames) files.push(frameFile(name, frame.id));

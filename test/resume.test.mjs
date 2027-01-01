@@ -131,6 +131,8 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
   const failed = Object.fromEntries(Object.keys(runs).map(name => [name, { status: 'failed' }]));
   await save('ordered-reference', { fullScroll: true }, failed);
   await save('video-reference', { fullScroll: true, motionVideo: true, narrativeVideo: true }, failed);
+  await save('complete-reference', { fullScroll: true, motionVideo: true, narrativeVideo: true,
+    wheelReveal: true, pointerFollow: true, mobileOpening: true, gestureFrames: true }, failed);
   const video = { status: 'captured', video: 'recording.webm' };
   const advanced = [
     ['fullScroll', { fullScroll: true }],
@@ -192,20 +194,20 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
     await t.test(args.join(' '), async () => {
       await assert.rejects(run(process.execPath, ['--import', offline, cli, ...args], {
         cwd: root, env: { PATH: root, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') },
-      }), { code: 1, stderr: /video|scroll|journey/i, stdout: '' });
+      }), { code: 1, stderr: /video|scroll|journey|wheel-reveal|cannot expand capture permissions/i, stdout: '' });
       assert.deepEqual(await files(), before);
     });
   }
 
   for (const [flags, reference, fullScroll, motionVideo] of [
-    [[], 'ordinary', false, false],
+    [[], 'complete-reference', true, true],
     [['--no-motion-video'], 'ordinary', false, false],
     [['--full-scroll'], 'ordered-reference', true, false],
     [['--full', '--no-motion-video'], 'ordered-reference', true, false],
     [['--motion-video'], 'video-reference', true, true],
-    [['--full'], 'video-reference', true, true],
+    [['--full'], 'complete-reference', true, true],
   ]) {
-    await t.test(`capture scope for ${flags.join(' ') || 'limited capture'}`, async () => {
+    await t.test(`capture scope for ${flags.join(' ') || 'default capture'}`, async () => {
       const stopAtBrowser = async (command, ...args) => {
         const directory = await mkdtemp(join(root, 'allowed-'));
         const output = join(directory, 'capture');
@@ -217,6 +219,8 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
       const { options } = JSON.parse(await readFile(join(output, 'manifest.json')));
       assert.equal(options.fullScroll, fullScroll);
       assert.equal(options.motionVideo, motionVideo);
+      for (const key of ['wheelReveal', 'pointerFollow', 'mobileOpening', 'gestureFrames'])
+        assert.equal(options[key] === true, reference === 'complete-reference', key);
       await stopAtBrowser('extract', '--resume', output);
       await stopAtBrowser('compare', '--reference', reference);
       if (!motionVideo) {
@@ -235,7 +239,7 @@ test('coverage reopens ambiguous frames privately without granting capture', asy
   for (const route of ['opaque', 'active', 'inert']) {
     const dir = join(root, route);
     await assert.rejects(run(process.execPath, ['--import', retryClock, cli, 'extract',
-      `${origin}/${route}`, '--out', dir, '--opening-attempts', '1']), { code: 2 });
+      `${origin}/${route}`, '--no-motion-video', '--out', dir, '--opening-attempts', '1']), { code: 2 });
     const requests = visits.length;
     const saved = await hashes(dir);
     const coverage = async () => JSON.parse((await run(process.execPath, [cli, 'coverage', dir])).stdout).profiles;
@@ -354,7 +358,7 @@ test('extract resumes interrupted captures into a new directory', async t => {
   const env = { ...process.env, STYLE_CHROME: '0' };
   const offline = { ...env, PLAYWRIGHT_BROWSERS_PATH: join(root, 'no-browser') };
   await assert.rejects(run(process.execPath, [
-    '--import', interrupt, cli, 'extract', url, '--settle-ms', '300', '--out', source,
+    '--import', interrupt, cli, 'extract', url, '--no-motion-video', '--settle-ms', '300', '--out', source,
   ], { env }), { code: 73 });
   assert.deepEqual(visits, new Set([390, 768, 1440]));
   assert.equal(mobileVisits, 2);
@@ -368,7 +372,7 @@ test('extract resumes interrupted captures into a new directory', async t => {
     visits.clear();
     mobileVisits = 0;
     const preload = loader === 'none' || !browser ? [] : ['--import', retryClock];
-    await run(process.execPath, [...preload, cli, 'extract', target, '--resume', from, '--out', out, ...args],
+    await run(process.execPath, [...preload, cli, 'extract', target, '--no-motion-video', '--resume', from, '--out', out, ...args],
       { env: browser ? env : offline });
   }
 
@@ -417,7 +421,7 @@ test('extract resumes interrupted captures into a new directory', async t => {
     };
     assert.equal((await coverage(source)).heroMotion.status, 'not-applicable');
     mobileVisits = 0;
-    await run(process.execPath, [cli, 'extract', url, '--settle-ms', '300', '--out', timed, ...args], { env });
+    await run(process.execPath, [cli, 'extract', url, '--no-motion-video', '--settle-ms', '300', '--out', timed, ...args], { env });
     assert.equal(mobileVisits, 3, 'core, touch and one timed opening');
     const { runs, settings } = JSON.parse(gunzipSync(await readFile(join(timed, 'evidence.json.gz'))));
     assert.equal(settings.mobileOpening, true);
@@ -464,7 +468,7 @@ test('extract resumes interrupted captures into a new directory', async t => {
     failTouchProbe = true;
     try {
       await assert.rejects(run(process.execPath, [cli, 'compare', url, '--reference', join(root, 'resized'),
-        '--out', out, '--gesture-frames', '--mobile-opening'], { env }),
+        '--out', out, '--no-motion-video', '--gesture-frames', '--mobile-opening'], { env }),
       { code: 2, stderr: /mobile: .*opening timing.*\nmobile: .*gesture/i });
     } finally {
       failTouchProbe = false;

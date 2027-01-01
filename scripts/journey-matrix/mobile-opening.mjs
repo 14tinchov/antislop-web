@@ -58,8 +58,8 @@ console.error('Private evidence:', cwd);
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const url = `http://127.0.0.1:${server.address().port}/`;
-const extract = (name, ...args) => run('extract', url, '--settle-ms', '0', '--out', name, ...args);
-const compare = (input, name) => run('compare', input, '--reference', 'reference', '--mobile-opening', '--out', name);
+const extract = (name, ...args) => run('extract', url, '--no-motion-video', '--settle-ms', '0', '--out', name, ...args);
+const compare = (input, name) => run('compare', input, '--no-motion-video', '--reference', 'reference', '--mobile-opening', '--out', name);
 try {
   await extract('default');
   const baseline = visits;
