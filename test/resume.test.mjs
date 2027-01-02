@@ -131,6 +131,7 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
   const failed = Object.fromEntries(Object.keys(runs).map(name => [name, { status: 'failed' }]));
   await save('ordered-reference', { fullScroll: true }, failed);
   await save('video-reference', { fullScroll: true, motionVideo: true, narrativeVideo: true }, failed);
+  await save('wheel-video', { fullScroll: true, motionVideo: true, narrativeVideo: true, wheelReveal: true }, failed);
   await save('complete-reference', { fullScroll: true, motionVideo: true, narrativeVideo: true,
     wheelReveal: true, pointerFollow: true, mobileOpening: true, gestureFrames: true }, failed);
   const video = { status: 'captured', video: 'recording.webm' };
@@ -197,6 +198,17 @@ test('unauthorized video and unproven journeys fail before browser launch, conne
       }), { code: 1, stderr: /video|scroll|journey|wheel-reveal|cannot expand capture permissions/i, stdout: '' });
       assert.deepEqual(await files(), before);
     });
+  }
+
+  for (const [flags, missing] of [
+    [[], 'pointer-follow'],
+    [['--motion-video', '--wheel-reveal', '--mobile-opening'], 'mobile-opening'],
+    [['--motion-video', '--wheel-reveal', '--gesture-frames'], 'gesture-frames'],
+  ]) {
+    await assert.rejects(run(process.execPath, ['--import', offline, cli, 'compare', target,
+      '--reference', 'wheel-video', ...flags, ...out], { cwd: root }),
+    { code: 1, stderr: new RegExp(`Match --${missing}`) });
+    assert.deepEqual(await files(), before);
   }
 
   for (const [flags, reference, fullScroll, motionVideo] of [
@@ -464,11 +476,15 @@ test('extract resumes interrupted captures into a new directory', async t => {
 
   await t.test('compare reports missing gesture and mobile entry frames without retrying either visit', async () => {
     const out = join(root, 'comparison');
+    const reference = join(root, 'gesture-reference');
+    const flags = ['--no-motion-video', '--gesture-frames', '--mobile-opening'];
+    await run(process.execPath, [cli, 'extract', url, '--viewport', 'mobile=400x860',
+      '--settle-ms', '300', '--out', reference, ...flags], { env });
     visits.clear();
     failTouchProbe = true;
     try {
-      await assert.rejects(run(process.execPath, [cli, 'compare', url, '--reference', join(root, 'resized'),
-        '--out', out, '--no-motion-video', '--gesture-frames', '--mobile-opening'], { env }),
+      await assert.rejects(run(process.execPath, [cli, 'compare', url, '--reference', reference,
+        '--out', out, ...flags], { env }),
       { code: 2, stderr: /mobile: .*opening timing.*\nmobile: .*gesture/i });
     } finally {
       failTouchProbe = false;

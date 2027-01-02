@@ -415,7 +415,11 @@ async function continueFixedScene({ page, camera, viewport, previous, monitor, c
   const steps = [];
   const report = reason => ({ status: 'review-only', reason, visit, steps });
   let stalls = 0;
-  const deadline = performance.now() + 60000;
+  const limitMs = 60000;
+  const deadline = performance.now() + limitMs;
+  const timeout = AbortSignal.timeout(limitMs);
+  const stop = () => { void page.context().close().catch(() => {}); };
+  timeout.addEventListener('abort', stop, { once: true });
   try {
     while (steps.length < continuationLimit && performance.now() + 3000 < deadline) {
       const start = await check();
@@ -450,7 +454,10 @@ async function continueFixedScene({ page, camera, viewport, previous, monitor, c
     }
     return report('limit');
   } catch (error) {
+    if (timeout.aborted) return report('limit');
     return report(error instanceof Refusal ? error.message : 'interrupted');
+  } finally {
+    timeout.removeEventListener('abort', stop);
   }
 }
 

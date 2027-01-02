@@ -392,12 +392,22 @@ async function main() {
   const target = captures ? await location(input, command === 'compare') : null;
   const completeCapture = mode === 'complete';
   const motionVideo = completeCapture || mode === 'video';
-  const wheelReveal = completeCapture || values['wheel-reveal'] === true;
+  const probes = {
+    wheelReveal: completeCapture || values['wheel-reveal'] === true,
+    pointerFollow: completeCapture || values['pointer-follow'] === true,
+    mobileOpening: completeCapture || values['mobile-opening'] === true,
+    gestureFrames: completeCapture || values['gesture-frames'] === true,
+  };
   const fullScroll = mode !== 'limited';
   const reference = referenceRequired
     ? await readEvidence(values.reference, command === 'compare' ? { motionVideo } : undefined) : null;
-  if (command === 'compare' && wheelReveal !== (reference.settings?.wheelReveal === true)) {
-    throw new Error('Match --wheel-reveal to the reference before comparing.');
+  if (command === 'compare') {
+    for (const [key, enabled] of Object.entries(probes)) {
+      if (enabled !== (reference.settings?.[key] === true)) {
+        const flag = key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+        throw new Error(`Match --${flag} to the reference before comparing.`);
+      }
+    }
   }
   if (command === 'compare' && (fullScroll !== (reference.settings?.fullScroll === true) ||
       motionVideo !== (reference.settings?.motionVideo === true))) {
@@ -417,13 +427,10 @@ async function main() {
   if (!captures) return planOrReview(command, input, values, captured, reference);
   const referenceWait = reference?.settings?.firstViewWaitMs;
   const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
-  const options = { profiles, motionVideo, fullScroll,
+  const options = { profiles, motionVideo, fullScroll, ...probes,
     settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
-    ...((completeCapture || values['mobile-opening']) && { mobileOpening: true }),
-    screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
-    pointerFollow: completeCapture || values['pointer-follow'] === true,
-    gestureFrames: completeCapture || values['gesture-frames'] === true, wheelReveal };
+    screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout) };
   const attempt = reference ? null : await startAttempt(target.href, values.out, options, values.resume, values.viewport?.[0]);
   const evidence = await capture(target, values.out, attempt?.options ?? options, attempt);
   const output = reference ? 'comparison.json' : 'prompt.md';

@@ -390,6 +390,18 @@ test('full capture records the continuation but stops at a stationary scene', as
   await assert.rejects(loadFixedStory(result, root), /image changed/);
 });
 
+test('a continuation deadline closes the recording without losing the verified opening', async t => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', ms => timeout(ms === 60000 ? 250 : ms));
+  const { result, visits } = await lateOpening(t, 0, true);
+  const fixed = result.runs.desktop.fixedScene;
+  assert.equal(fixed.continuation.reason, 'limit');
+  assert.equal(fixed.continuation.steps.length, 0);
+  assert.equal(fixed.recordings.repeat, 'saved');
+  assert.equal(assessCoverage(result).profiles.desktop.wheelReveal.status, 'measured');
+  assert.equal(visits.length, 4);
+});
+
 test('a persistently different late opening stops both wheel visits', async t => {
   const { inputs, visits, result } = await lateOpening(t, 10000);
   assert.equal(visits.length, 4);
