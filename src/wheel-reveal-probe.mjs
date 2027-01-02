@@ -333,7 +333,7 @@ async function fixedTrial(page, role, trace, source, budget, out, measure, sched
     return start();
   }, key);
   const timeOrigin = await page.evaluate(() => performance.timeOrigin);
-  const camera = barrier ? await page.context().newCDPSession(page) : null;
+  const camera = await page.context().newCDPSession(page);
   async function check(before, observationOnly = false) {
     const state = await fixedStage(page, identity, timeOrigin, monitor, observationOnly);
     if (interrupted || navigations !== 1 || dialog) throw new Refusal('Navigation or a dialog interrupted the opening.');
@@ -346,14 +346,14 @@ async function fixedTrial(page, role, trace, source, budget, out, measure, sched
     await monitor.evaluate((m, at) => m.wait(at), at);
     const before = phase !== 'after';
     const start = await check(before);
-    const bytes = camera ? await snapshot(camera) : await page.screenshot({ timeout: 1800 });
+    const bytes = await snapshot(camera);
     const end = await check(before);
     if (start.signature !== end.signature)
       throw new Refusal(`The fixed scene changed during ${role} ${phase}.`);
     if (start.clock > at + 300 || end.clock - start.clock > 500)
       throw new Refusal(`Missed ${role} ${phase} sampling window: ${Math.round(start.clock - at)} ms late, ${Math.round(end.clock - start.clock)} ms duration.`);
     const slot = phase.startsWith('opening-');
-    if (camera && !slot) await monitor.evaluate((m, at) => m.wait(at), at + 800);
+    if (barrier && !slot) await monitor.evaluate((m, at) => m.wait(at), at + 800);
     const image = `desktop-fixed-${role}-${phase}.png`;
     await writeFile(join(out, image), bytes);
     const png = PNG.sync.read(bytes);
@@ -478,7 +478,9 @@ export async function captureFixedScene({ page, target, entry, original, context
     await page.close();
     const barrier = schedule.version === 4 ? openingBarrier(trace.source, schedule, budget.signal) : null;
     async function visit(role, index) {
-      if (barrier && index) await delay(index * 200, undefined, { signal: budget.signal });
+      // Separate encoder startup and paint probes while sampling at the same document age.
+      if (index && (barrier || motionVideo))
+        await delay(index * (barrier ? 200 : 350), undefined, { signal: budget.signal });
       budget.take('contexts');
       const record = motionVideo && role !== 'idle';
       const canRecord = record && hasVideoEncoder();

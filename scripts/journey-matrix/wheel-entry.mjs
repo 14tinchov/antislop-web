@@ -46,13 +46,19 @@ const cases = [
 
 async function inspect(t, dir, flags, measured) {
   const profiles = await coverage(dir);
+  const evidence = JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
+  const { settings, runs } = evidence;
+  if (runs.desktop.fixedScene?.trials.length) {
+    t.diagnostic(JSON.stringify(runs.desktop.fixedScene.trials.map(({ role, readyMs, loadMs, before, after, events }) =>
+      ({ role, readyMs, loadMs, before: before.ms, input: events[0]?.ms, after: after.ms }))));
+  }
   const video = !flags.length || (flags.includes('--full') && !flags.includes('--no-motion-video'));
   const ordered = video || flags.includes('--full-scroll') || flags.includes('--full');
   const gap = requested => requested ? 'unverified' : 'not-applicable';
   for (const name of ['desktop', 'tablet', 'mobile']) {
     const profile = profiles[name];
     const desktop = name === 'desktop';
-    assert.equal(profile.opening.status, desktop && measured ? 'measured' : 'unverified', name);
+    assert.equal(profile.opening.status, desktop && measured ? 'measured' : 'unverified', `${name}: ${profile.wheelReveal.reason}`);
     assert.equal(profile.wheelReveal.status, desktop && measured ? 'measured' : gap(desktop && (video || flags.includes('--wheel-reveal'))), name);
     assert.equal(profile.scroll.status, 'unverified', name);
     assert.equal(profile.orderedScroll.status, gap(ordered && name !== 'tablet'), name);
@@ -65,9 +71,7 @@ async function inspect(t, dir, flags, measured) {
     video ? ['desktop-opening-repeat.webm', 'desktop-opening-wheel.webm'] : []);
   let bytes = 0;
   for (const file of files) bytes += (await stat(join(dir, file))).size;
-  const evidence = JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
   await verifyFixedFrames(evidence, dir);
-  const { settings, runs } = evidence;
   assert.deepEqual(settings.profiles, { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] });
   if (measured) assert.equal(runs.desktop.samples.find(sample => sample.tag === 'h1').text, 'Morning');
   t.diagnostic(JSON.stringify({ dir, bytes, proof: profiles.desktop.wheelReveal }));
@@ -179,10 +183,6 @@ describe('fixed opening', () => {
     if (response) t.diagnostic(JSON.stringify({ response, change: original.fixedScene.change }));
     const proof = desktop.wheelReveal;
     t.diagnostic(JSON.stringify({ visits, inputs }));
-    if (proof.cost?.contexts) {
-      t.diagnostic(JSON.stringify(original.fixedScene.trials.map(({ role, readyMs, loadMs, before, after, events }) =>
-        ({ role, readyMs, loadMs, before: before.ms, input: events[0]?.ms, after: after.ms }))));
-    }
     assert.equal(visits.length, requests, 'offline coverage');
     const blocked = !granted || ['dialog', 'opaque'].includes(name) || /^(gradient|pseudo)-/.test(name);
     if (granted) {

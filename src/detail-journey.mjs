@@ -106,7 +106,9 @@ export async function captureDetailJourney(browser, { html, profile, viewport, t
     const pages = await Promise.all(states.map(() => context.newPage()));
     context.on('page', popup => { reject('popup'); void popup.close().catch(() => {}); });
     const source = fixture(html);
-    await Promise.all(pages.map(page => {
+    await Promise.all(pages.map(async page => {
+      // Chromium can deliver its initial viewport resize after setContent installs the journey guard.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       page.on('download', download => { reject('download'); void download.cancel().catch(() => {}); });
       page.on('framenavigated', () => reject('navigation'));
       page.on('frameattached', () => reject('frame'));

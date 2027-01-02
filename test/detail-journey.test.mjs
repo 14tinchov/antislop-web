@@ -77,6 +77,7 @@ const cases = [
   ['navigation with matching paint', 'detail', { enter: "show('detail'); location.hash = 'outside'" }],
   ['external navigation', 'detail', { enter: "show('detail'); location.href = 'https://outside.invalid/'" }],
   ['scroll with matching fixed paint', 'detail', { enter: "show('detail'); window.scrollTo(0, 100)" }],
+  ['resize during the journey', 'detail', { enter: "show('detail'); dispatchEvent(new Event('resize'))" }],
   ['interrupted after detail', 'pose', { turn: "show('opening')" }],
   ['stale overlay on return', 'return', { back: "show('opening'); overlay.style.background = 'black'" }],
 ];
@@ -105,7 +106,7 @@ for (const profile of ['desktop', 'mobile']) {
           html: fixture(profile, options), profile, viewport, targets: options.targets ?? targets, regions, references,
         });
         assert.equal(result.profile, profile);
-        assert.deepEqual(result.confirmed, gap ? states.slice(0, states.indexOf(gap)) : states);
+        assert.deepEqual(result.confirmed, gap ? states.slice(0, states.indexOf(gap)) : states, result.firstGap?.reason);
         if (gap) {
           assert.equal(result.firstGap.state, gap);
           assert.match(result.firstGap.reason, /\S/);
