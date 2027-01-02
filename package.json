@@ -35,6 +35,7 @@
     "src/entry-availability.mjs",
     "src/entry-checks.mjs",
     "src/fixed-scene.mjs",
+    "src/fixed-story.mjs",
     "src/hero-motion.mjs",
     "src/hero-visual.mjs",
     "src/human-review.mjs",

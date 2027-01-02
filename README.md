@@ -204,13 +204,14 @@ the prompt. Keep `runs/first` private.
 
 ## Capture modes
 
-`extract` and `compare` sample scroll checkpoints on desktop, tablet, and
+`extract` and `compare` run full capture by default. Obtain permission for
+the extra visits, input probes and private recordings before running them.
+They sample scroll checkpoints on desktop, tablet, and
 mobile. They also sample opening motion and reduced motion on desktop.
-`--gesture-frames` saves images before and after a desktop wheel gesture
+The default includes `--gesture-frames` to save images before and after a desktop wheel gesture
 and a mobile swipe. These images do not show the entire scroll sequence.
 
-To measure mobile entrance order and timing, add `--mobile-opening` to
-`extract` and to each `compare` command, including the independent reference.
+Mobile entrance order and timing (`--mobile-opening`) are included by default.
 Allow one extra mobile visit per capture for timed screenshots and page
 measurements. This visit does not scroll, record video, or retry. The usual
 scroll checkpoints still run separately.
@@ -230,8 +231,8 @@ check also withholds timing if the page exceeds its 2,000-element inspection
 limit.
 
 To check whether a downward wheel gesture replaces a desktop opening panel
-without moving the document, add `--wheel-reveal` to `extract` and each
-`compare` command. Use this option only with permission for three additional
+without moving the document, the default includes `--wheel-reveal`.
+Use this option only with permission for three additional
 desktop visits. One visit stays idle. Two receive the same wheel gesture.
 The probe normally has a 15-second limit. A fixed opening that changes
 late in the initial capture can take up to 30 seconds for the same three
@@ -240,7 +241,15 @@ visits. Check `profiles.desktop.wheelReveal.cost` for the actual counts.
 For a fixed scene, the probe compares the same opening before each trial
 and checks for a repeated visual change beyond idle motion. This result
 describes the first response only. It does not establish a panel replacement
-or a complete journey. `export-spec` can still use the layout measured
+or a complete journey. With video enabled, `desktop-opening-wheel.webm` and
+`desktop-opening-repeat.webm` record both input trials for private inspection.
+A clip alone does not confirm a response.
+For a confirmed late fixed scene, full capture keeps recording in the repeat
+tab for up to 16 more forward wheel inputs within a one-minute budget.
+It stops after two consecutive small visual changes or on a failed stage
+check. Inspect `run.fixedScene.continuation` in `desktop-run.json`. This
+private footage does not establish the end of the page or a portable animation.
+`export-spec` can still use the layout measured
 before the confirming gesture. Check `orderedScroll`, `motionVideo` and
 `narrativeVideo` separately in `coverage`.
 
@@ -259,8 +268,7 @@ in `journeys`. These checks do not establish a path or journey completion.
 
 ### Check artwork that follows the pointer
 
-With permission for three extra desktop visits, add `--pointer-follow` to
-`extract` and each `compare`. Repeat the flag when you resume the capture.
+The default includes `--pointer-follow`, which can use three extra desktop visits.
 One visit parks the pointer. Two move it from the artwork center toward
 the right edge, pause, return to the center, pause again, and leave.
 The probe does not click or drag.
@@ -310,23 +318,30 @@ Regenerate incompatible plans and portable designs from verified captures.
 
 ### Record a scroll journey
 
-For a full extraction, use `--full` only with permission to record extra visits.
+Full capture requires no mode flags. `--full` is an alias for the default.
 It records the ordered desktop and mobile journeys by default. A separate
 desktop visit records forward travel without the ordered pauses and reversals.
 Recording starts after the browser selects the scroll surface. It requires
 the FFmpeg build installed with Playwright Chromium.
 Keep the videos, timed frames, and comparisons private.
 
+For a confirmed late fixed scene, the repeat visit also saves private PNGs
+after trusted inputs. Run `prepare` with `--roles art,motion --max-calls 2`
+for an authorized host review. Use the labels and ordered image pairs in
+`hostPrompt`. Supply those packets and responses to `export-spec`. The
+portable `fixedOpening` includes the opening palette and the first confirmed
+response. Reviewed scenes describe visual changes in order. They do not
+establish exact camera coordinates, event timing or a complete journey.
+
 To allow ordered visits without video, use `--full --no-motion-video` or
-`--full-scroll`. For a limited capture, use `--no-motion-video` alone or omit
-all these flags. Existing `--motion-video` commands still request the same
-recordings as `--full`.
+`--full-scroll`. For a limited capture, use `--no-motion-video` alone.
+`--motion-video` requests the journey recordings without the extra probes.
 
 ```sh
-npm run style -- extract "$URL" --full --out runs/video
+npm run style -- extract "$URL" --out runs/video
 npm run style -- coverage runs/video
 npm run style -- analyze runs/video --no-model --out runs/video-analysis
-npm run style -- compare "$CANDIDATE" --reference runs/video --full --out runs/comparison
+npm run style -- compare "$CANDIDATE" --reference runs/video --out runs/comparison
 ```
 
 Check `motionVideo` on desktop and mobile. Check `narrativeVideo` on desktop.
@@ -404,7 +419,7 @@ Each state has a status and a reason:
 - `unverified` means the run requested the state but the evidence is missing
   or inconclusive. A persistent loader can leave the opening unverified.
 - `not-applicable` means the state was outside the recorded scope. For example,
-  mobile skips hover and, by default, timed hero frames.
+  mobile skips hover.
 
 `next` recommends one measurement and explains the gap. It is `null` when
 there are no outstanding measurements. A successful command means the report
@@ -638,14 +653,14 @@ Illustrative request for the fresh coding session:
 To compare the local example against the first capture, run:
 
 ```sh
-npm run style -- compare examples/synthetic.html --reference runs/first --out runs/comparison
+npm run style -- compare examples/synthetic.html --reference runs/first --no-motion-video --out runs/comparison
 ```
 
 Inspect `runs/comparison/comparison.json` for per-profile differences.
 For an authorized website, set `URL` to its HTTP or HTTPS address:
 
 ```sh
-npm run style -- extract "$URL" --out runs/reference --gesture-frames
+npm run style -- extract "$URL" --out runs/reference
 ```
 
 `extract` and `compare` run locally. Both accept `--settle-ms`,

@@ -23,7 +23,7 @@ async function check(server, name, scheme, partial) {
   await once(server, 'listening');
   try {
     const url = `${scheme}://127.0.0.1:${server.address().port}/ERR_CERT_INVALID`;
-    const result = await run('extract', url, '--out', name, '--settle-ms', '0').catch(error => {
+    const result = await run('extract', url, '--no-motion-video', '--out', name, '--settle-ms', '0').catch(error => {
       if (!partial || error.code !== 2) throw error;
       return error;
     });

@@ -1,11 +1,16 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { rename, rm, stat } from 'node:fs/promises';
 import { registry } from 'playwright-core/lib/server/registry/index';
 
 const fps = 25;
 const frameMs = 1000 / fps;
 const screenshot = { type: 'jpeg', quality: 85, timeout: 5000 };
+
+export function hasVideoEncoder() {
+  return existsSync(registry.findExecutable('ffmpeg').executablePath());
+}
 
 export function journeyFrameTimes(times) {
   return [...new Set(times.map(ms => Math.floor(ms / frameMs) * frameMs))];

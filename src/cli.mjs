@@ -37,20 +37,24 @@ const usage = `Usage:
   Repeat the flag on --resume to reuse compatible frames. A resume cannot add this permission.
   Missing, obscured, sparse or truncated samples leave timing unverified (exit 2).
   Check profiles.mobile.heroMotion in coverage separately from opening availability.
-  extract and compare use limited capture unless you authorize more visits.
-  --full or --motion-video adds ordered desktop wheel and mobile touch journeys,
+  extract and compare default to full capture, including all four probes above.
+  Authorize the extra visits and private recordings before running.
+  Default capture and --full include ordered desktop wheel and mobile touch journeys,
   private video and timed frames on both profiles, and a separate desktop visit.
+  --motion-video requests the journeys and recordings without the extra probes.
   --full --no-motion-video or --full-scroll adds only the ordered journeys.
   --no-motion-video alone keeps the limited capture.
   Do not combine --motion-video and --no-motion-video.
   Repeat the same capture scope on --resume and compare.`;
 
-function captureMode(values) {
+function captureMode(values, captures) {
   if (values['motion-video'] && values['no-motion-video']) {
     throw new Error('Cannot combine --motion-video and --no-motion-video.');
   }
-  if (values['motion-video'] || (values.full && !values['no-motion-video'])) return 'video';
-  return values.full || values['full-scroll'] ? 'ordered' : 'limited';
+  if (values['motion-video']) return 'video';
+  if (values['no-motion-video'] || (values['full-scroll'] && !values.full))
+    return values.full || values['full-scroll'] ? 'ordered' : 'limited';
+  return captures || values.full ? 'complete' : 'limited';
 }
 
 async function readEvidence(directory, permissions) {
@@ -94,6 +98,7 @@ async function humanReview(directory, options) {
 
 async function exportSpec(directory, options) {
   const { buildSpec } = await import('./portable-spec.mjs');
+  const { loadFixedStory } = await import('./fixed-story.mjs');
   const { capture, measured, diagnosis } = generationInput(await readEvidence(directory));
   if (diagnosis) throw new Error(`Invalid portable spec. ${diagnosis.trim()}`);
   const brief = portableBrief(measured);
@@ -103,7 +108,8 @@ async function exportSpec(directory, options) {
     const { assessResponses } = await import('./compose.mjs');
     interpretations = (await assessResponses(directory, capture, measured, options)).interpretations;
   }
-  const spec = buildSpec(brief, interpretations);
+  const story = await loadFixedStory(capture, directory);
+  const spec = buildSpec(brief, interpretations, story?.fixedOpening);
   return writeArtifact(options.out, 'portable-spec.json', JSON.stringify(spec, null, 2) + '\n');
 }
 
@@ -294,7 +300,7 @@ async function main() {
     return console.log(JSON.stringify(await checkAssets(input)));
   }
   const captures = command === 'extract' || command === 'compare';
-  const mode = captureMode(values);
+  const mode = captureMode(values, captures);
   if (!captures && (mode !== 'limited' || values['no-motion-video'] ||
       values['wheel-reveal'] || values['mobile-opening'] || values['pointer-follow'])) throw new Error(usage);
   if (values.notes !== undefined && (command !== 'human-review' || !values.notes.trim())) throw new Error(usage);
@@ -384,18 +390,30 @@ async function main() {
     throw new Error('--screenshot-timeout-ms must be an integer between 8000 and 120000.');
   }
   const target = captures ? await location(input, command === 'compare') : null;
-  const motionVideo = mode === 'video';
+  const completeCapture = mode === 'complete';
+  const motionVideo = completeCapture || mode === 'video';
+  const probes = {
+    wheelReveal: completeCapture || values['wheel-reveal'] === true,
+    pointerFollow: completeCapture || values['pointer-follow'] === true,
+    mobileOpening: completeCapture || values['mobile-opening'] === true,
+    gestureFrames: completeCapture || values['gesture-frames'] === true,
+  };
   const fullScroll = mode !== 'limited';
   const reference = referenceRequired
     ? await readEvidence(values.reference, command === 'compare' ? { motionVideo } : undefined) : null;
-  if (command === 'compare' && (values['wheel-reveal'] === true) !== (reference.settings?.wheelReveal === true)) {
-    throw new Error('Match --wheel-reveal to the reference before comparing.');
+  if (command === 'compare') {
+    for (const [key, enabled] of Object.entries(probes)) {
+      if (enabled !== (reference.settings?.[key] === true)) {
+        const flag = key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+        throw new Error(`Match --${flag} to the reference before comparing.`);
+      }
+    }
   }
   if (command === 'compare' && (fullScroll !== (reference.settings?.fullScroll === true) ||
       motionVideo !== (reference.settings?.motionVideo === true))) {
     throw new Error(reference.settings?.fullScroll === true
       ? 'Use --full-scroll without video to compare an ordered reference.'
-      : 'Omit scroll and video flags to compare a limited reference.');
+      : 'Use --no-motion-video to compare a limited reference.');
   }
   const captured = captures ? null : await readEvidence(input);
   const profiles = command === 'compare' ? profilesFor(reference.settings?.profiles) : undefined;
@@ -409,13 +427,10 @@ async function main() {
   if (!captures) return planOrReview(command, input, values, captured, reference);
   const referenceWait = reference?.settings?.firstViewWaitMs;
   const inheritedWait = Number.isInteger(referenceWait) && referenceWait >= 0 && referenceWait <= 30_000 ? referenceWait : undefined;
-  const options = { profiles, motionVideo, fullScroll,
+  const options = { profiles, motionVideo, fullScroll, ...probes,
     settleMs: wait === undefined ? inheritedWait : Number(wait),
     ...(openingAttempts && { openingAttempts: Number(openingAttempts[0]) }),
-    ...(values['mobile-opening'] && { mobileOpening: true }),
-    screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout),
-    pointerFollow: values['pointer-follow'] === true,
-    gestureFrames: values['gesture-frames'] === true, wheelReveal: values['wheel-reveal'] === true };
+    screenshotTimeoutMs: screenshotTimeout === undefined ? undefined : Number(screenshotTimeout) };
   const attempt = reference ? null : await startAttempt(target.href, values.out, options, values.resume, values.viewport?.[0]);
   const evidence = await capture(target, values.out, attempt?.options ?? options, attempt);
   const output = reference ? 'comparison.json' : 'prompt.md';
@@ -440,11 +455,20 @@ async function main() {
   const runs = Object.entries(evidence.runs);
   let complete = 0;
   for (const [name, run] of runs) {
+    if (run.fixedScene?.status === 'verified') {
+      console.log(`${name}: Measured fixed opening and first wheel response.`);
+      const follow = run.fixedScene.continuation;
+      if (follow) console.log(`${name}: ${follow.steps.length} additional wheel inputs for private review (${follow.reason}).`);
+    }
+    for (const [role, status] of Object.entries(run.fixedScene?.recordings ?? {})) {
+      if (status === 'saved') console.log(join(values.out, `desktop-opening-${role}.webm`));
+      else console.error(`desktop: Opening recording failed (${role}). Check the Playwright FFmpeg installation.`);
+    }
     const gaps = captureGaps(name, run, evidence.settings, { checkOpening: command === 'extract' });
     if (!gaps.length) complete++;
     for (const gap of gaps) console.error(`${name}: ${gap}`);
   }
-  console.log(`${join(values.out, output)} (${complete}/${runs.length} profiles captured)`);
+  console.log(`${join(values.out, output)} (${complete}/${runs.length} profiles captured in full)`);
   if (complete < runs.length) process.exitCode = 2;
 }
 

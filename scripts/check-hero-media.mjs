@@ -56,7 +56,7 @@ const server = createServer(({ url }, response) => {
 try {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const capture = name => run('extract', `http://127.0.0.1:${server.address().port}/${name}`,
+  const capture = name => run('extract', `http://127.0.0.1:${server.address().port}/${name}`, '--no-motion-video',
     '--out', name, '--settle-ms', '300');
   await capture('reference');
   await writeFile(join(cwd, 'plan.json'), await run('visual-plan', 'reference'));

@@ -86,6 +86,8 @@ export function specialistPlanner(capture, skills, policy = {}, hero) {
   const { profiles } = assessCoverage(capture);
   const maxCalls = policy.noModel ? 0 : policy.maxCalls ?? skills.length;
   const plan = { policy, limits: { maxCalls }, plannedCalls: 0, roles: {} };
+  const inScope = role => !policy.roles || policy.roles.includes(role);
+  const canSelect = role => inScope(role) && plan.plannedCalls < maxCalls;
 
   function consider(role, packet, images) {
     const gaps = packet.omissions.map(({ id, reason }) => `${id}: ${reason}`);
@@ -93,9 +95,9 @@ export function specialistPlanner(capture, skills, policy = {}, hero) {
     const phase = packet.limits.phase;
     const partialHero = phase && hero?.status === 'partial';
     if (partialHero) gaps.push(`desktop.${phase}: incomplete hero capture`);
-    const inputs = phases[role] ?? ['opening'];
+    const inputs = packet.storySource ? ['wheelReveal'] : phases[role] ?? ['opening'];
     for (const [profile, coverage] of Object.entries(profiles)) {
-      if (phase && profile !== 'desktop') continue;
+      if ((phase || packet.storySource) && profile !== 'desktop') continue;
       for (const key of inputs) if (coverage[key].status === 'unverified')
         gaps.push(`${profile}.${key}: ${coverage[key].reason}`);
       const run = capture.runs[profile];
@@ -106,7 +108,9 @@ export function specialistPlanner(capture, skills, policy = {}, hero) {
         continue;
       }
       if (!packet.scenes.some(scene => scene.profile === profile)) continue;
-      if (phase) {
+      if (packet.storySource) {
+        signals.push('desktop.fixed-scene-changed');
+      } else if (phase) {
         if (coverage.viewport.status === 'measured' && hero?.status === 'sampled' &&
             (phase !== 'entry' || coverage.heroMotion.status === 'measured') && heroChange(packet, images))
           signals.push(`${profile}.${phase}-paint-change`);
@@ -118,7 +122,7 @@ export function specialistPlanner(capture, skills, policy = {}, hero) {
     }
     let reason;
     if (policy.noModel) reason = 'no-model';
-    else if (policy.roles && !policy.roles.includes(role)) reason = 'outside-scope';
+    else if (!inScope(role)) reason = 'outside-scope';
     else if (partialHero) reason = 'incomplete-capture';
     else if (packet.status !== 'ready') reason = packet.reason;
     else if (!signals.length) reason = 'no-supported-change';
@@ -127,5 +131,5 @@ export function specialistPlanner(capture, skills, policy = {}, hero) {
       signals, gaps, attachments: reason ? [] : [packet.sheet], limits: packet.limits };
     if (!reason) plan.plannedCalls++;
   }
-  return { plan, consider };
+  return { plan, consider, canSelect };
 }

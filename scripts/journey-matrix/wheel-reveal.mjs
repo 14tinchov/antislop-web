@@ -72,8 +72,8 @@ try {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = `http://127.0.0.1:${server.address().port}/`;
-  const compare = (input, name) => run('compare', input, '--reference', 'reference', '--wheel-reveal', '--out', name);
-  await run('extract', url, '--wheel-reveal', '--settle-ms', '0', '--viewport', 'desktop=600x400', '--out', 'reference');
+  const compare = (input, name) => run('compare', input, '--no-motion-video', '--reference', 'reference', '--wheel-reveal', '--out', name);
+  await run('extract', url, '--no-motion-video', '--wheel-reveal', '--settle-ms', '0', '--viewport', 'desktop=600x400', '--out', 'reference');
   const reference = await inspect('reference');
   assert.equal(reference.result.status, 'measured');
   await compare(url, 'holdout');

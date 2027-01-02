@@ -8,7 +8,7 @@ import { browserChannel, defaultProfiles } from './capture.mjs';
 import { compatibleCheckpoint, documentFailure, filterUnverifiedJourneys, rejectVideo, validateResume, videoGap } from './capture-scope.mjs';
 import { mobileOpeningGap, openingGap } from './coverage.mjs';
 import { privateOpeningPair, visualDelta } from './entry-availability.mjs';
-import { fixedSceneGap } from './fixed-scene.mjs';
+import { fixedSceneGap, verifyFixedFrames } from './fixed-scene.mjs';
 import { traversalGap } from './scroll-journey.mjs';
 import { stalledInput } from './scene-input.mjs';
 import { readRegular, validRecordingFile, videoFile, videoFiles } from './video-evidence.mjs';
@@ -117,8 +117,9 @@ function matchesFixedOpening({ name, run, browser, files }, { target, options },
   if (options.fullScroll ? trace?.status !== 'unavailable' || trace.termination !== 'error' : trace) return false;
   const settings = { ...options, deviceScaleFactor: 1 };
   if (fixedSceneGap(run, options.profiles.desktop, { target, settings, browser, runs: { desktop: run } })) return false;
-  const { source, trials } = run.fixedScene;
-  return [source, ...trials.flatMap(t => [t.before, t.after])].every(({ image, paint }) =>
+  const { source, trials, version } = run.fixedScene;
+  const frames = trials.flatMap(t => version >= 3 ? [...t.openingFrames, t.before, t.after] : [t.before, t.after]);
+  return [source, ...frames].every(({ image, paint }) =>
     files.includes(image) && artifacts[image]?.sha256 === paint);
 }
 
@@ -239,11 +240,12 @@ function profileFile(name, file) {
   if (file === revealFile) return true;
   const tail = file.slice(name.length + 1);
   return /^(availability|viewport-recovery|run)\.json$/.test(tail) ||
-    /^(motion|narrative)\.webm$/.test(tail) ||
+    /^(motion|narrative|opening-(wheel|repeat))\.webm$/.test(tail) ||
     /^(arrival|initial|after-one-screen|middle|bottom|reduced-motion|focus|hover|menu)\.png$/.test(tail) ||
     /^(availability-\d+|viewport-(return|landscape)-\d+|hero-(entry|scroll|hold)-\d+)\.png$/.test(tail) ||
     /^(before-)?(wheel|touch-swipe)\.png$/.test(tail) ||
-    (name === 'desktop' && /^fixed-(idle|wheel|repeat)-(before|after)\.png$/.test(tail)) ||
+    (name === 'desktop' && /^fixed-(idle|wheel|repeat)-(opening-[0-2]|before|after)\.png$/.test(tail)) ||
+    (name === 'desktop' && /^fixed-step-([1-9]|1[0-6])\.png$/.test(tail)) ||
     /^(ordered-)?consent-(before|after)\.png$/.test(tail) ||
     /^navigation-(early|intermediate|settled|return)\.png$/.test(tail) ||
     /^painted-(initial|hold|hover|(forward|reverse)-(active|settled))\.png$/.test(tail) ||
@@ -344,6 +346,9 @@ async function createAttempt(target, out, requested, resume, viewport, compatibl
     if (run.fixedScene || row.fixedOpeningAttemptId) {
       if (row.provenance === 'captured' && row.fixedOpeningAttemptId !== previous.attemptId) return null;
       if (!matchesFixedOpening(snapshot, manifest, row.artifacts, row.fixedOpeningAttemptId)) return null;
+      if (run.fixedScene.version >= 3 && !await verifyFixedFrames({
+        target, browser: row.browser, settings: { ...options, deviceScaleFactor: 1 }, runs: { desktop: run },
+      }, source)) return null;
       rejectVideo(snapshot, settings.motionVideo ? new Map([[snapshot.settings, ['motionVideo']]]) : undefined);
     } else if (compatible && !compatible(name, snapshot, settings)) return null;
     if (row.eligible && captureGaps(name, run, options).length) return null;

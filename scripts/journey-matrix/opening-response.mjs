@@ -16,7 +16,7 @@ for (const [active, inactive] of [['active', 'inert'], ['particles', 'ambient']]
     const { origin, inputs } = await serveOpenings(t, { recordInputs: true });
     async function capture(route, name, granted = true) {
       const flags = granted ? ['--wheel-reveal'] : [];
-      await assert.rejects(run('extract', `${origin}/${route}`, '--out', name, ...flags), { code: 2 });
+      await assert.rejects(run('extract', `${origin}/${route}`, '--no-motion-video', '--out', name, ...flags), { code: 2 });
       assert.equal(inputs.splice(0).length, granted ? 2 : 0);
     }
     await capture(active, 'reference');

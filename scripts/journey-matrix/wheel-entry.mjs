@@ -26,10 +26,10 @@ const coverage = async dir => JSON.parse((await run('coverage', dir)).stdout).pr
 const partial = command => assert.rejects(command, { code: 2 });
 
 const modes = [
-  ['limited', []],
-  ['full', ['--full']],
-  ['mobile-opening', ['--mobile-opening']],
-  ['wheel', ['--wheel-reveal']],
+  ['limited', ['--no-motion-video']],
+  ['default', []],
+  ['mobile-opening', ['--mobile-opening', '--no-motion-video']],
+  ['wheel', ['--wheel-reveal', '--no-motion-video']],
   ['ordered', ['--wheel-reveal', '--full-scroll']],
   ['opt-out', ['--wheel-reveal', '--full', '--no-motion-video']],
   ['video', ['--wheel-reveal', '--full']],
@@ -37,36 +37,41 @@ const modes = [
 const cases = [
   ...['active', 'inert'].flatMap(route => modes.map(([mode, flags]) =>
     [mode === 'wheel' ? route : `${route}-${mode}`, route, flags])),
-  ['choice', 'choice', ['--mobile-opening']],
+  ['choice', 'choice', ['--mobile-opening', '--no-motion-video']],
   ...['particles', 'ambient', 'drift', 'dialog', 'opaque',
     'gradient-auto', 'gradient-0', 'gradient-10', 'pseudo-body', 'pseudo-button', 'pseudo-loading', 'pseudo-animated',
     'interrupted', 'replaced', 'reload']
-    .map(route => [route, route, ['--wheel-reveal']]),
+    .map(route => [route, route, ['--wheel-reveal', '--no-motion-video']]),
 ];
 
 async function inspect(t, dir, flags, measured) {
   const profiles = await coverage(dir);
-  const ordered = flags.includes('--full-scroll') || flags.includes('--full');
-  const video = flags.includes('--full') && !flags.includes('--no-motion-video');
+  const evidence = JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
+  const { settings, runs } = evidence;
+  if (runs.desktop.fixedScene?.trials.length) {
+    t.diagnostic(JSON.stringify(runs.desktop.fixedScene.trials.map(({ role, readyMs, loadMs, before, after, events }) =>
+      ({ role, readyMs, loadMs, before: before.ms, input: events[0]?.ms, after: after.ms }))));
+  }
+  const video = !flags.length || (flags.includes('--full') && !flags.includes('--no-motion-video'));
+  const ordered = video || flags.includes('--full-scroll') || flags.includes('--full');
   const gap = requested => requested ? 'unverified' : 'not-applicable';
   for (const name of ['desktop', 'tablet', 'mobile']) {
     const profile = profiles[name];
     const desktop = name === 'desktop';
-    assert.equal(profile.opening.status, desktop && measured ? 'measured' : 'unverified', name);
-    assert.equal(profile.wheelReveal.status, desktop && measured ? 'measured' : gap(desktop && flags.includes('--wheel-reveal')), name);
+    assert.equal(profile.opening.status, desktop && measured ? 'measured' : 'unverified', `${name}: ${profile.wheelReveal.reason}`);
+    assert.equal(profile.wheelReveal.status, desktop && measured ? 'measured' : gap(desktop && (video || flags.includes('--wheel-reveal'))), name);
     assert.equal(profile.scroll.status, 'unverified', name);
     assert.equal(profile.orderedScroll.status, gap(ordered && name !== 'tablet'), name);
     assert.equal(profile.motionVideo.status, gap(video && name !== 'tablet'), name);
     assert.equal(profile.narrativeVideo.status, gap(video && desktop), name);
   }
-  assert.equal(profiles.mobile.heroMotion.status, gap(flags.includes('--mobile-opening')));
+  assert.equal(profiles.mobile.heroMotion.status, gap(video || flags.includes('--mobile-opening')));
   const files = await readdir(dir);
-  assert.ok(!files.some(file => file.endsWith('.webm')));
+  assert.deepEqual(files.filter(file => file.endsWith('.webm')).sort(),
+    video ? ['desktop-opening-repeat.webm', 'desktop-opening-wheel.webm'] : []);
   let bytes = 0;
   for (const file of files) bytes += (await stat(join(dir, file))).size;
-  const evidence = JSON.parse(gunzipSync(await readFile(join(dir, 'evidence.json.gz'))));
   await verifyFixedFrames(evidence, dir);
-  const { settings, runs } = evidence;
   assert.deepEqual(settings.profiles, { desktop: [1440, 900], tablet: [768, 1024], mobile: [390, 844] });
   if (measured) assert.equal(runs.desktop.samples.find(sample => sample.tag === 'h1').text, 'Morning');
   t.diagnostic(JSON.stringify({ dir, bytes, proof: profiles.desktop.wheelReveal }));
@@ -148,7 +153,7 @@ describe('fixed opening', () => {
   if (process.argv[3]) test('legacy captured opening', async t => {
     const fixture = await serveOpenings(t, { recordInputs: true });
     const dir = join(root, 'legacy');
-    const flags = ['--wheel-reveal'];
+    const flags = ['--wheel-reveal', '--no-motion-video'];
     const base = resolve(process.argv[3], 'src/cli.mjs');
     await partial(exec(process.execPath, [base, 'extract', `${fixture.origin}/active`, ...flags, '--out', dir], { cwd: root }));
     const { profiles } = await json(dir, 'manifest.json');
@@ -156,7 +161,7 @@ describe('fixed opening', () => {
     assert.equal(profiles.desktop.fixedOpeningAttemptId, undefined);
     checkVisits(fixture, 'active', 6, 2);
     const retry = (...args) => run('extract', `${fixture.origin}/active`, '--resume', dir, ...args);
-    await assert.rejects(retry('--out', 'legacy-no-grant'), { code: 1, stderr: /Repeat --wheel-reveal/ });
+    await assert.rejects(retry('--no-motion-video', '--out', 'legacy-no-grant'), { code: 1, stderr: /Repeat --wheel-reveal/ });
     await assert.rejects(retry(...flags, '--viewport', 'desktop=1280x800', '--out', 'legacy-resized'),
       { code: 1, stderr: /same desktop settings/ });
     checkVisits(fixture, 'active', 0, 0);
@@ -169,7 +174,7 @@ describe('fixed opening', () => {
     const target = `${origin}/${route}`;
     await partial(run('extract', target, ...flags, '--out', dir));
     const requests = visits.length;
-    const granted = flags.includes('--wheel-reveal');
+    const granted = !flags.length || flags.includes('--wheel-reveal');
     const measured = granted && ['active', 'particles'].includes(route);
     const { desktop, run: original, response } = await inspect(t, dir, flags, measured);
     const negative = granted && ['inert', 'ambient'].includes(route);
@@ -178,10 +183,6 @@ describe('fixed opening', () => {
     if (response) t.diagnostic(JSON.stringify({ response, change: original.fixedScene.change }));
     const proof = desktop.wheelReveal;
     t.diagnostic(JSON.stringify({ visits, inputs }));
-    if (proof.cost?.contexts) {
-      t.diagnostic(JSON.stringify(original.fixedScene.trials.map(({ role, readyMs, loadMs, before, after, events }) =>
-        ({ role, readyMs, loadMs, before: before.ms, input: events[0]?.ms, after: after.ms }))));
-    }
     assert.equal(visits.length, requests, 'offline coverage');
     const blocked = !granted || ['dialog', 'opaque'].includes(name) || /^(gradient|pseudo)-/.test(name);
     if (granted) {
@@ -212,8 +213,8 @@ describe('fixed opening', () => {
     if (name === 'active-video') {
       await assert.rejects(run('extract', `${origin}/inert`, '--resume', dir, ...flags, '--out', 'wrong-target'),
         { code: 1, stderr: /same URL/ });
-      await assert.rejects(run('extract', target, '--resume', dir, '--wheel-reveal', '--out', 'wrong-scope'), { code: 1 });
-      await assert.rejects(run('compare', target, '--reference', dir, '--wheel-reveal', '--out', 'wrong-compare'), { code: 1 });
+      await assert.rejects(run('extract', target, '--resume', dir, '--no-motion-video', '--wheel-reveal', '--out', 'wrong-scope'), { code: 1 });
+      await assert.rejects(run('compare', target, '--reference', dir, '--no-motion-video', '--wheel-reveal', '--out', 'wrong-compare'), { code: 1 });
     }
     if (['active', 'inert', 'pseudo-animated'].includes(name)) {
       const prepare = async suffix => {
@@ -258,7 +259,7 @@ describe('fixed opening', () => {
   test('stale desktop preserves independently measured tablet', async t => {
     const { origin, visits, inputs } = await serveOpenings(t, { recordInputs: true });
     const dir = join(root, 'mixed');
-    await partial(run('extract', `${origin}/mixed-opening`, '--wheel-reveal', '--out', dir));
+    await partial(run('extract', `${origin}/mixed-opening`, '--no-motion-video', '--wheel-reveal', '--out', dir));
     const { desktop, tablet } = await coverage(dir);
     assert.equal(desktop.wheelReveal.status, 'measured');
     assert.equal(tablet.opening.status, 'measured');
